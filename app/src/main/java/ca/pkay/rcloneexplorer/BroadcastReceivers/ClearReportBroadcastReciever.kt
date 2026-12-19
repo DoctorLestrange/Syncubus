@@ -11,8 +11,8 @@ import kotlinx.coroutines.runBlocking
 
 class ClearReportBroadcastReciever: BroadcastReceiver() {
 
-    override fun onReceive(context: Context?, intent: Intent) {
-        val action = intent.action
+    override fun onReceive(context: Context?, intent: Intent?) {
+        val action = intent?.action
         if (action == ReportNotifications.REPORT_SUCCESS_DELETE_INTENT) {
             if(context != null){
                 runBlocking {

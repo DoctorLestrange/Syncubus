@@ -60,7 +60,7 @@ class SyncServiceNotifications(var mContext: Context) {
             showFailedNotification(content, notificationId, taskid)
             return
         }
-        if(mReportManager.getFailures()<=1) {
+        if(mReportManager.getFailures() == 0) {
             showFailedNotification(content, notificationId, taskid)
             mReportManager.lastFailedNotification(notificationId)
             mReportManager.addToFailureReport(title, content)
@@ -78,7 +78,7 @@ class SyncServiceNotifications(var mContext: Context) {
         val i = Intent(mContext, SyncRestartAction::class.java)
         i.putExtra(EXTRA_TASK_ID, taskid)
 
-        val retryPendingIntent = PendingIntent.getService(mContext, taskid.toInt(), i, GenericSyncNotification.getFlags())
+        val retryPendingIntent = PendingIntent.getBroadcast(mContext, taskid.toInt(), i, GenericSyncNotification.getFlags())
         val builder = NotificationCompat.Builder(mContext, CHANNEL_FAIL_ID)
             .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
             .setContentTitle(mContext.getString(R.string.operation_failed))
@@ -105,7 +105,7 @@ class SyncServiceNotifications(var mContext: Context) {
             return
         }
         var title = mContext.getString(R.string.operation_failed_cancelled)
-        if(mReportManager.getFailures()<=1) {
+        if(mReportManager.getFailures() == 0) {
             showCancelledNotification(content, notificationId, taskid)
             mReportManager.lastFailedNotification(notificationId)
             mReportManager.addToFailureReport(title, content)
@@ -123,7 +123,7 @@ class SyncServiceNotifications(var mContext: Context) {
         val i = Intent(mContext, SyncRestartAction::class.java)
         i.putExtra(EXTRA_TASK_ID, taskid)
 
-        val retryPendingIntent = PendingIntent.getService(mContext, taskid.toInt(), i, GenericSyncNotification.getFlags())
+        val retryPendingIntent = PendingIntent.getBroadcast(mContext, taskid.toInt(), i, GenericSyncNotification.getFlags())
         val builder = NotificationCompat.Builder(mContext, CHANNEL_FAIL_ID)
             .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
             .setContentTitle(mContext.getString(R.string.operation_failed_cancelled))
@@ -152,7 +152,7 @@ class SyncServiceNotifications(var mContext: Context) {
             return
         }
 
-        if(mReportManager.getSucesses()<=1) {
+        if(mReportManager.getSucesses() == 0) {
             showSuccessNotification(title, content, notificationId)
             mReportManager.lastSuccededNotification(notificationId)
             mReportManager.addToSuccessReport(title, content)
