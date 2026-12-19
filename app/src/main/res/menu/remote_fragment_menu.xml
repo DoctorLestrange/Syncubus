@@ -3,6 +3,12 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <item
+        android:id="@+id/action_global_search"
+        android:icon="@drawable/ic_search"
+        android:title="@string/global_search"
+        app:showAsAction="ifRoom" />
+
+    <item
         android:id="@+id/action_hidden_remotes"
         android:title="@string/hidden_remotes"
         app:showAsAction="never" />

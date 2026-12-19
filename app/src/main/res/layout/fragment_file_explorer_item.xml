@@ -57,6 +57,18 @@
                 android:singleLine="true"
                 android:textSize="16sp"
                 tools:text="Test File" />
+
+            <TextView
+                android:id="@+id/file_subpath"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="start"
+                android:singleLine="true"
+                android:textColor="?attr/colorSecondary"
+                android:textSize="12sp"
+                android:visibility="gone"
+                tools:text="Documents/2026"
+                tools:visibility="visible" />
             <!-- android:textAppearance="@color/textAppearanceListItem" -->
 
             <LinearLayout

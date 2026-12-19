@@ -23,7 +23,9 @@ import com.bumptech.glide.request.RequestOptions;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import ca.pkay.rcloneexplorer.Items.FileItem;
 import ca.pkay.rcloneexplorer.Items.RemoteItem;
@@ -36,6 +38,7 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
 
     private static final String TAG = "FileExplorerRVA";
     private List<FileItem> files;
+    private Map<String, String> relativeParentPaths = new HashMap<>();
     private View emptyView;
     private View noSearchResultsView;
     private OnClickListener listener;
@@ -140,6 +143,15 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
         }
         
         holder.fileName.setText(item.getName());
+        if (holder.fileSubPath != null) {
+            String subPath = isInSearchMode ? relativeParentPaths.get(item.getPath()) : null;
+            if (subPath != null && !subPath.isEmpty()) {
+                holder.fileSubPath.setText(subPath);
+                holder.fileSubPath.setVisibility(View.VISIBLE);
+            } else {
+                holder.fileSubPath.setVisibility(View.GONE);
+            }
+        }
 
         if (isInSelectMode) {
             if (selectedItems.contains(item)) {
@@ -423,6 +435,14 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
         notifyDataSetChanged();
     }
 
+    public void setRelativeParentPaths(Map<String, String> paths) {
+        this.relativeParentPaths = paths != null ? new HashMap<>(paths) : new HashMap<>();
+    }
+
+    public void clearRelativeParentPaths() {
+        this.relativeParentPaths.clear();
+    }
+
     public void setCanSelect(Boolean canSelect) {
         this.canSelect = canSelect;
     }
@@ -456,6 +476,7 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
         public final ImageView fileIcon;
         public final ImageView dirIcon;
         public final TextView fileName;
+        public final TextView fileSubPath;
         public final TextView fileModTime;
         public final TextView fileSize;
         public final TextView interpunct;
@@ -469,6 +490,7 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
             this.fileIcon = view.findViewById(R.id.file_icon);
             this.dirIcon = view.findViewById(R.id.dir_icon);
             this.fileName = view.findViewById(R.id.file_name);
+            this.fileSubPath = view.findViewById(R.id.file_subpath);
             this.fileModTime = view.findViewById(R.id.file_modtime);
             this.fileSize = view.findViewById(R.id.file_size);
             this.fileOptions = view.findViewById(R.id.file_options);

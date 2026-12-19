@@ -68,7 +68,8 @@
                                 android:imeOptions="actionSearch"
                                 android:inputType="text"
                                 android:lines="1"
-                                android:textColor="@color/white" />
+                                android:textColor="?attr/colorOnPrimary"
+                                android:textColorHint="?attr/colorOnPrimary" />
 
                             <ImageButton
                                 android:id="@+id/search_clear"

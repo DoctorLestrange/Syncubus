@@ -90,6 +90,13 @@ import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService;
 import ca.pkay.rcloneexplorer.util.ActivityHelper;
 import ca.pkay.rcloneexplorer.util.FLog;
 import ca.pkay.rcloneexplorer.util.LargeParcel;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.inputmethod.EditorInfo;
+import android.widget.ProgressBar;
+import com.google.android.material.chip.Chip;
+import java.util.HashMap;
+import ca.pkay.rcloneexplorer.search.RemoteSearchEngine;
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager;
 import ca.pkay.rcloneexplorer.workmanager.SyncManager;
 import de.felixnuesse.ui.BreadcrumbView;
@@ -113,6 +120,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     public static final int STREAMING_INTENT_RESULT = 468;
     private static final String TAG = "FileExplorerFragment";
     private static final String ARG_REMOTE = "remote_param";
+    private static final String ARG_INITIAL_PATH = "initial_path_param";
     private static final String SHARED_PREFS_SORT_ORDER = "ca.pkay.rcexplorer.sort_order";
     private static final int FILE_PICKER_UPLOAD_RESULT = 186;
     private static final int FILE_PICKER_DOWNLOAD_RESULT = 204;
@@ -147,6 +155,16 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     private View searchBar;
     private View searchButton;
     private View searchClear;
+    private View searchOptionsBar;
+    private Chip chipRecursiveSearch;
+    private ProgressBar searchProgress;
+    private TextView searchStatusText;
+    private Handler searchDebounceHandler;
+    private Runnable pendingSearchRunnable;
+    private RemoteSearchEngine remoteSearchEngine;
+    private boolean searchRecursive = true;
+    private final List<FileItem> recursiveSearchResults = new ArrayList<>();
+    private final Map<String, String> recursiveParentPaths = new HashMap<>();
     private AsyncTask fetchDirectoryTask;
     private boolean isRunning;
     private int sortOrder;
@@ -182,9 +200,16 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
     @SuppressWarnings("unused")
     public static FileExplorerFragment newInstance(RemoteItem remoteItem) {
+        return newInstance(remoteItem, null);
+    }
+
+    public static FileExplorerFragment newInstance(RemoteItem remoteItem, @Nullable String initialPath) {
         FileExplorerFragment fragment = new FileExplorerFragment();
         Bundle args = new Bundle();
         args.putParcelable(ARG_REMOTE, remoteItem);
+        if (initialPath != null && !initialPath.isEmpty()) {
+            args.putString(ARG_INITIAL_PATH, initialPath);
+        }
         fragment.setArguments(args);
         return fragment;
     }
@@ -212,8 +237,15 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
         String path;
         if (savedInstanceState == null) {
-            path = "//" + remoteName;
-            directoryObject.setPath(path);
+            String initialPath = getArguments().getString(ARG_INITIAL_PATH);
+            if (initialPath != null && !initialPath.isEmpty()) {
+                path = initialPath;
+                directoryObject.setPath(path);
+                buildStackFromPath(remoteName, path);
+            } else {
+                path = "//" + remoteName;
+                directoryObject.setPath(path);
+            }
         } else {
             path = savedInstanceState.getString(SAVED_PATH);
             if (path == null) {
@@ -270,6 +302,24 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         if (showThumbnails) {
             initializeThumbnailParams();
             startThumbnailService();
+        }
+
+        searchOptionsBar = view.findViewById(R.id.search_options_bar);
+        chipRecursiveSearch = view.findViewById(R.id.chip_recursive_search);
+        searchProgress = view.findViewById(R.id.search_progress);
+        searchStatusText = view.findViewById(R.id.search_status_text);
+        searchDebounceHandler = new Handler(Looper.getMainLooper());
+        remoteSearchEngine = new RemoteSearchEngine(context.getApplicationContext());
+        if (chipRecursiveSearch != null) {
+            chipRecursiveSearch.setChecked(searchRecursive);
+            chipRecursiveSearch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                searchRecursive = isChecked;
+                EditText field = searchBar != null ? searchBar.findViewById(R.id.search_field) : null;
+                String q = field != null ? field.getText().toString() : "";
+                if (isSearchMode) {
+                    searchDirContent(q);
+                }
+            });
         }
 
         swipeRefreshLayout = view.findViewById(R.id.file_explorer_srl);
@@ -767,8 +817,15 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         InputMethodManager keyboard = (InputMethodManager) getActivity().getSystemService(Context.INPUT_METHOD_SERVICE);
 
         if (isSearchMode) {
+            cancelRecursiveSearch();
             searchBar.setVisibility(View.INVISIBLE);
             searchButton.setVisibility(View.VISIBLE);
+            if (searchOptionsBar != null) {
+                searchOptionsBar.setVisibility(View.GONE);
+            }
+            recursiveSearchResults.clear();
+            recursiveParentPaths.clear();
+            recyclerViewAdapter.clearRelativeParentPaths();
             searchDirContent("");
             ((EditText)searchBar.findViewById(R.id.search_field)).setText("");
             recyclerViewAdapter.setSearchMode(false);
@@ -776,6 +833,12 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         } else {
             searchBar.setVisibility(View.VISIBLE);
             searchButton.setVisibility(View.INVISIBLE);
+            if (searchOptionsBar != null) {
+                searchOptionsBar.setVisibility(View.VISIBLE);
+            }
+            if (searchStatusText != null) {
+                searchStatusText.setText("");
+            }
             recyclerViewAdapter.setSearchMode(true);
             isSearchMode = true;
             EditText search = searchBar.findViewById(R.id.search_field);
@@ -846,7 +909,18 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         view.findViewById(R.id.select_move).setOnClickListener(v -> moveLocationSelected());
         view.findViewById(R.id.new_folder).setOnClickListener(v -> onCreateNewDirectory());
 
-        ((EditText)searchBar.findViewById(R.id.search_field)).addTextChangedListener(new TextWatcher() {
+        EditText searchField = searchBar.findViewById(R.id.search_field);
+        searchField.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                String q = v.getText().toString();
+                if (searchRecursive && !q.trim().isEmpty()) {
+                    startRecursiveSearch(q);
+                }
+                return true;
+            }
+            return false;
+        });
+        searchField.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
 
@@ -864,32 +938,165 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         });
     }
 
+    private void cancelRecursiveSearch() {
+        if (searchDebounceHandler != null && pendingSearchRunnable != null) {
+            searchDebounceHandler.removeCallbacks(pendingSearchRunnable);
+            pendingSearchRunnable = null;
+        }
+        if (remoteSearchEngine != null) {
+            remoteSearchEngine.cancel();
+        }
+        if (searchProgress != null) {
+            searchProgress.setVisibility(View.GONE);
+        }
+    }
+
     private void searchDirContent(String search) {
         List<FileItem> content = directoryObject.getDirectoryContent();
         List<FileItem> currentShown = recyclerViewAdapter.getCurrentContent();
         List<FileItem> results = new ArrayList<>();
 
         searchString = search;
+        cancelRecursiveSearch();
 
         if (search.isEmpty()) {
-            if (currentShown.equals(content)) {
-                return;
-            } else {
+            recursiveSearchResults.clear();
+            recursiveParentPaths.clear();
+            recyclerViewAdapter.clearRelativeParentPaths();
+            if (searchStatusText != null) {
+                searchStatusText.setText("");
+            }
+            if (!currentShown.equals(content)) {
                 recyclerViewAdapter.newData(content);
             }
+            return;
         }
 
+        // 1. Instant local match for current folder
+        String lowerSearch = search.toLowerCase();
         for (FileItem item : content) {
-            String fileName = item.getName().toLowerCase();
-            if (fileName.contains(search.toLowerCase())) {
+            if (item.getName().toLowerCase().contains(lowerSearch)) {
                 results.add(item);
             }
         }
+        recyclerViewAdapter.clearRelativeParentPaths();
+        if (!currentShown.equals(results)) {
+            recyclerViewAdapter.newData(results);
+        }
 
-        if (currentShown.equals(results)) {
+        // 2. Debounced recursive search via rclone lsjson --recursive
+        if (searchRecursive && isSearchMode) {
+            if (searchStatusText != null) {
+                searchStatusText.setText(R.string.search_recursive_pending);
+            }
+            pendingSearchRunnable = () -> startRecursiveSearch(search);
+            searchDebounceHandler.postDelayed(pendingSearchRunnable, 400);
+        } else if (searchStatusText != null) {
+            searchStatusText.setText(getString(R.string.search_match_count, results.size()));
+        }
+    }
+
+    private void startRecursiveSearch(final String query) {
+        if (context == null || !isAdded() || remoteSearchEngine == null || query.trim().isEmpty()) {
             return;
         }
-        recyclerViewAdapter.newData(results);
+        if (searchDebounceHandler != null && pendingSearchRunnable != null) {
+            searchDebounceHandler.removeCallbacks(pendingSearchRunnable);
+            pendingSearchRunnable = null;
+        }
+        recursiveSearchResults.clear();
+        recursiveParentPaths.clear();
+        if (searchProgress != null) {
+            searchProgress.setVisibility(View.VISIBLE);
+        }
+        if (searchStatusText != null) {
+            searchStatusText.setText(R.string.search_recursive_running);
+        }
+
+        RemoteSearchEngine.SearchOptions options = new RemoteSearchEngine.SearchOptions(
+                query,
+                RemoteSearchEngine.ItemFilter.BOTH,
+                RemoteSearchEngine.DEFAULT_MAX_TOTAL,
+                RemoteSearchEngine.DEFAULT_MAX_TOTAL,
+                RemoteSearchEngine.DEFAULT_TIMEOUT_SECONDS
+        );
+
+        remoteSearchEngine.searchDirectory(
+                remote,
+                directoryObject.getCurrentPath(),
+                startAtRoot,
+                options,
+                new RemoteSearchEngine.SearchCallback() {
+                    @Override
+                    public void onMatch(FileItem item, String relativeParentPath) {
+                        if (searchDebounceHandler == null) {
+                            return;
+                        }
+                        searchDebounceHandler.post(() -> {
+                            if (!isAdded() || !isSearchMode || !query.equals(searchString)) {
+                                return;
+                            }
+                            recursiveSearchResults.add(item);
+                            if (relativeParentPath != null && !relativeParentPath.isEmpty()) {
+                                recursiveParentPaths.put(item.getPath(), relativeParentPath);
+                            }
+                            recyclerViewAdapter.setRelativeParentPaths(recursiveParentPaths);
+                            recyclerViewAdapter.newData(new ArrayList<>(recursiveSearchResults));
+                            if (searchStatusText != null) {
+                                searchStatusText.setText(getString(R.string.search_match_count, recursiveSearchResults.size()));
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onRemoteComplete(RemoteSearchEngine.RemoteSearchOutcome outcome) {
+                        if (searchDebounceHandler == null) {
+                            return;
+                        }
+                        searchDebounceHandler.post(() -> {
+                            if (!isAdded() || !isSearchMode || !query.equals(searchString)) {
+                                return;
+                            }
+                            if (searchProgress != null) {
+                                searchProgress.setVisibility(View.GONE);
+                            }
+                            if (searchStatusText != null) {
+                                if (outcome.getTimedOut()) {
+                                    searchStatusText.setText(getString(R.string.search_timed_out_partial, outcome.getMatchCount()));
+                                } else if (outcome.getTruncated()) {
+                                    searchStatusText.setText(getString(R.string.search_capped_results, outcome.getMatchCount()));
+                                } else if (outcome.getErrorMessage() != null && outcome.getMatchCount() == 0) {
+                                    searchStatusText.setText(outcome.getErrorMessage());
+                                } else {
+                                    searchStatusText.setText(getString(R.string.search_match_count, outcome.getMatchCount()));
+                                }
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onAllComplete(int totalMatches, boolean cancelled) {
+                        if (searchDebounceHandler == null) {
+                            return;
+                        }
+                        searchDebounceHandler.post(() -> {
+                            if (!isAdded() || cancelled) {
+                                return;
+                            }
+                            if (searchProgress != null) {
+                                searchProgress.setVisibility(View.GONE);
+                            }
+                            if (isSearchMode && query.equals(searchString) && totalMatches == 0) {
+                                recyclerViewAdapter.clearRelativeParentPaths();
+                                recyclerViewAdapter.newData(new ArrayList<>());
+                                if (searchStatusText != null) {
+                                    searchStatusText.setText(R.string.no_search_results);
+                                }
+                            }
+                        });
+                    }
+                }
+        );
     }
 
     private void cancelMoveClicked() {
@@ -1108,6 +1315,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     @Override
     public void onDetach() {
         super.onDetach();
+        cancelRecursiveSearch();
         if (fetchDirectoryTask != null) {
             fetchDirectoryTask.cancel(true);
         }
@@ -1188,9 +1396,28 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     @Override
     public void onDirectoryClicked(FileItem fileItem, int position) {
         directoryPosition.put(directoryObject.getCurrentPath(), position);
-        breadcrumbView.addCrumb(fileItem.getName(), fileItem.getPath());
+        boolean wasRecursiveSearch = isSearchMode && searchRecursive;
+        if (wasRecursiveSearch) {
+            buildStackFromPath(remoteName, fileItem.getPath());
+            breadcrumbView.clearCrumbs();
+            breadcrumbView.addCrumb(remote.getDisplayName(), "//" + remoteName);
+            String[] segments = fileItem.getPath().split("/");
+            StringBuilder built = new StringBuilder();
+            for (String segment : segments) {
+                if (segment.isEmpty()) {
+                    continue;
+                }
+                if (built.length() > 0) {
+                    built.append("/");
+                }
+                built.append(segment);
+                breadcrumbView.addCrumb(segment, built.toString());
+            }
+        } else {
+            breadcrumbView.addCrumb(fileItem.getName(), fileItem.getPath());
+            pathStack.push(directoryObject.getCurrentPath());
+        }
         swipeRefreshLayout.setRefreshing(true);
-        pathStack.push(directoryObject.getCurrentPath());
         if (!isInMoveMode && !recyclerViewAdapter.isInSelectMode()) {
             fab.show();
         }

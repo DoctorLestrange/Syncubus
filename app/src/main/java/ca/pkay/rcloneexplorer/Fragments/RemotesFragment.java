@@ -39,6 +39,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import ca.pkay.rcloneexplorer.Activities.GlobalSearchActivity;
 import ca.pkay.rcloneexplorer.Activities.MainActivity;
 import ca.pkay.rcloneexplorer.AppShortcutsHelper;
 import ca.pkay.rcloneexplorer.Dialogs.RemotePropertiesDialog;
@@ -197,6 +198,11 @@ public class RemotesFragment extends Fragment implements RemotesRecyclerViewAdap
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         switch (item.getItemId()) {
+            case R.id.action_global_search:
+                if (getContext() != null) {
+                    startActivity(new Intent(getContext(), GlobalSearchActivity.class));
+                }
+                return true;
             case R.id.action_hidden_remotes:
                 showHiddenRemotesDialog();
                 return true;
