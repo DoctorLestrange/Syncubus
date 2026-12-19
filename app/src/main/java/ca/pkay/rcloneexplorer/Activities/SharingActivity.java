@@ -35,6 +35,7 @@ import ca.pkay.rcloneexplorer.Fragments.ShareRemotesFragment;
 import ca.pkay.rcloneexplorer.Items.RemoteItem;
 import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.Rclone;
+import ca.pkay.rcloneexplorer.security.VaultManager;
 import ca.pkay.rcloneexplorer.RuntimeConfiguration;
 import ca.pkay.rcloneexplorer.util.ActivityHelper;
 import ca.pkay.rcloneexplorer.util.FLog;
@@ -78,7 +79,9 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
             return;
         }
 
-        if (rclone.isConfigEncrypted() || !rclone.isConfigFileCreated() || rclone.getRemotes().isEmpty()) {
+        if (VaultManager.isLocked(this)) {
+            startActivity(new Intent(this, VaultUnlockActivity.class));
+        } else if (rclone.isConfigEncrypted() || !rclone.isConfigFileCreated() || rclone.getRemotes().isEmpty()) {
             AlertDialog.Builder builder = new AlertDialog.Builder(this);
             builder
                     .setTitle(R.string.app_not_configured)
@@ -87,6 +90,21 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
                     .show();
         } else {
             startRemotesFragment();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (VaultManager.isLocked(this)) {
+            startActivity(new Intent(this, VaultUnlockActivity.class));
+            return;
+        }
+        if (fragment == null && !isFinishing()) {
+            Rclone rclone = new Rclone(this);
+            if (!rclone.isConfigEncrypted() && rclone.isConfigFileCreated() && !rclone.getRemotes().isEmpty()) {
+                startRemotesFragment();
+            }
         }
     }
 

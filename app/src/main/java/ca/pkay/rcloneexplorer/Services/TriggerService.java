@@ -26,6 +26,8 @@ import ca.pkay.rcloneexplorer.Database.DatabaseHandler;
 import ca.pkay.rcloneexplorer.Items.Trigger;
 import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.notifications.AppErrorNotificationManager;
+import ca.pkay.rcloneexplorer.security.VaultManager;
+import ca.pkay.rcloneexplorer.util.NotificationUtils;
 import ca.pkay.rcloneexplorer.util.PermissionManager;
 import ca.pkay.rcloneexplorer.workmanager.SyncManager;
 
@@ -193,6 +195,21 @@ public class TriggerService extends Service {
         long id = intent.getLongExtra(TRIGGER_ID, -1);
         this.dbHandler = new DatabaseHandler(getBaseContext());
         this.context = getBaseContext();
+
+        if (VaultManager.isLocked(this.context)) {
+            createNotificationChannel();
+            Notification lockedNotification = new NotificationCompat.Builder(this, CHANNEL_ID)
+                    .setContentTitle(getString(R.string.vault_locked_notification_title))
+                    .setContentText(getString(R.string.vault_locked_notification_text))
+                    .setSmallIcon(R.drawable.ic_stat_syncubus)
+                    .setAutoCancel(true)
+                    .build();
+            NotificationUtils.createNotification(this.context, SERVICE_NOTIFICATION_ID + 1, lockedNotification);
+            stopForeground(true);
+            stopSelf(startId);
+            return Service.START_NOT_STICKY;
+        }
+
         Trigger t = dbHandler.getTrigger(id);
 
         // this can happen if the trigger was scheduled, but then deleted.

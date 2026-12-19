@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory
+        android:title="@string/security_settings_header"
+        app:iconSpaceReserved="false">
+
+        <Preference
+            android:key="pref_vault_toggle"
+            android:title="@string/vault_enable_title"
+            android:summary="@string/vault_enable_summary"
+            app:iconSpaceReserved="false" />
+
+        <Preference
+            android:key="pref_vault_change_password"
+            android:title="@string/vault_change_password_title"
+            android:summary="@string/vault_change_password_summary"
+            app:iconSpaceReserved="false" />
+
+        <Preference
+            android:key="pref_vault_lock_now"
+            android:title="@string/vault_lock_now_title"
+            android:summary="@string/vault_lock_now_summary"
+            app:iconSpaceReserved="false" />
+
+        <ListPreference
+            android:defaultValue="300000"
+            android:entries="@array/vault_autolock_entries"
+            android:entryValues="@array/vault_autolock_values"
+            android:key="pref_vault_autolock_timeout_ms"
+            android:title="@string/vault_autolock_title"
+            app:iconSpaceReserved="false"
+            app:useSimpleSummaryProvider="true" />
+
+        <SwitchPreference
+            android:defaultValue="false"
+            android:key="pref_vault_flag_secure"
+            android:summary="@string/vault_flag_secure_summary"
+            android:title="@string/vault_flag_secure_title"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+</PreferenceScreen>

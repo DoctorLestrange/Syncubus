@@ -75,6 +75,7 @@ import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfigHelper;
 import ca.pkay.rcloneexplorer.RuntimeConfiguration;
 import ca.pkay.rcloneexplorer.Services.StreamingService;
 import ca.pkay.rcloneexplorer.Services.TriggerService;
+import ca.pkay.rcloneexplorer.security.VaultManager;
 import ca.pkay.rcloneexplorer.util.ActivityHelper;
 import ca.pkay.rcloneexplorer.util.FLog;
 import ca.pkay.rcloneexplorer.util.PermissionManager;
@@ -150,7 +151,9 @@ public class MainActivity extends AppCompatActivity
         int currentVersionCode = BuildConfig.VERSION_CODE / 10; // drop ABI flag digit
         String currentVersionName = BuildConfig.VERSION_NAME;
 
-        if (lastVersionCode < currentVersionCode || !lastVersionName.equals(currentVersionName)) {
+        if (VaultManager.isLocked(this)) {
+            startActivity(new Intent(this, VaultUnlockActivity.class));
+        } else if (lastVersionCode < currentVersionCode || !lastVersionName.equals(currentVersionName)) {
             if (lastVersionCode == 9) {
                 AppShortcutsHelper.removeAllAppShortcuts(this);
                 AppShortcutsHelper.populateAppShortcuts(this, rclone.getRemotes());
@@ -187,6 +190,10 @@ public class MainActivity extends AppCompatActivity
             startRemotesFragment();
         }
 
+        if (bundle != null && bundle.containsKey(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
+            handleOpenRemoteFromSearch(intent);
+        }
+
         if(MAIN_ACTIVITY_START_LOG.equals(intent.getAction())){
             startLogFragment();
         }
@@ -220,8 +227,39 @@ public class MainActivity extends AppCompatActivity
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.hasExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
+            handleOpenRemoteFromSearch(intent);
+        }
+    }
+
+    private void handleOpenRemoteFromSearch(Intent intent) {
+        String targetRemote = intent.getStringExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME);
+        String targetPath = intent.getStringExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_PATH);
+        if (targetRemote == null) {
+            return;
+        }
+        RemoteItem remoteItem = rclone.getRemoteItemFromName(targetRemote);
+        if (remoteItem == null) {
+            Toasty.error(this, getString(R.string.remote_not_found), Toast.LENGTH_SHORT, true).show();
+            return;
+        }
+        fragment = FileExplorerFragment.newInstance(remoteItem, targetPath);
+        FragmentManager fragmentManager = getSupportFragmentManager();
+        fragmentManager.beginTransaction()
+                .replace(R.id.flFragment, fragment, FILE_EXPLORER_FRAGMENT_TAG)
+                .commitAllowingStateLoss();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        if (VaultManager.isLocked(this)) {
+            startActivity(new Intent(this, VaultUnlockActivity.class));
+            return;
+        }
         updatePermissionFragmentVisibility();
         if(MAIN_ACTIVITY_START_LOG.equals(getIntent().getAction())){
             startLogFragment();
@@ -686,7 +724,7 @@ public class MainActivity extends AppCompatActivity
             ContentResolver resolver = context.getContentResolver();
             String mime = resolver.getType(uris[0]);
 
-            if(mime.equals("application/zip")) {
+            if ("application/zip".equals(mime)) {
                 try {
                     boolean validRclone = rclone.copyConfigFileFromZip(uris[0]);
                     if(!validRclone) {
