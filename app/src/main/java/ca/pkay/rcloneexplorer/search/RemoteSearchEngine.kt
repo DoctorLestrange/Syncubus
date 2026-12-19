@@ -1,0 +1,345 @@
+package ca.pkay.rcloneexplorer.search
+
+import android.content.Context
+import android.webkit.MimeTypeMap
+import ca.pkay.rcloneexplorer.Items.FileItem
+import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.util.FLog
+import com.fasterxml.jackson.core.JsonFactory
+import com.fasterxml.jackson.core.JsonToken
+import java.io.BufferedInputStream
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Streaming, cancellable recursive search engine backed by `rclone lsjson --recursive`.
+ *
+ * Uses Jackson's streaming JsonParser so large remotes never load the entire JSON array
+ * into memory, drains stderr in parallel to prevent pipe deadlocks, and enforces per-remote
+ * timeouts and result caps.
+ */
+class RemoteSearchEngine(private val context: Context) {
+
+    enum class ItemFilter {
+        BOTH, FILES_ONLY, FOLDERS_ONLY
+    }
+
+    data class SearchOptions(
+        val query: String,
+        val filter: ItemFilter = ItemFilter.BOTH,
+        val maxResultsPerRemote: Int = DEFAULT_MAX_PER_REMOTE,
+        val maxTotalResults: Int = DEFAULT_MAX_TOTAL,
+        val timeoutSeconds: Long = DEFAULT_TIMEOUT_SECONDS
+    )
+
+    data class RemoteSearchOutcome(
+        val remote: RemoteItem,
+        val matchCount: Int,
+        val truncated: Boolean,
+        val timedOut: Boolean,
+        val errorMessage: String? = null
+    )
+
+    interface SearchCallback {
+        fun onMatch(item: FileItem, relativeParentPath: String)
+        fun onRemoteComplete(outcome: RemoteSearchOutcome)
+        fun onAllComplete(totalMatches: Int, cancelled: Boolean)
+    }
+
+    companion object {
+        private const val TAG = "RemoteSearchEngine"
+        const val DEFAULT_MAX_PER_REMOTE = 200
+        const val DEFAULT_MAX_TOTAL = 500
+        const val DEFAULT_TIMEOUT_SECONDS = 45L
+
+        private val jsonFactory = JsonFactory()
+
+        fun matchesQuery(
+            name: String,
+            path: String,
+            isDir: Boolean,
+            normalizedQuery: String,
+            filter: ItemFilter
+        ): Boolean {
+            when (filter) {
+                ItemFilter.FILES_ONLY -> if (isDir) return false
+                ItemFilter.FOLDERS_ONLY -> if (!isDir) return false
+                ItemFilter.BOTH -> Unit
+            }
+            if (normalizedQuery.isEmpty()) return false
+            val lowerName = name.lowercase(Locale.ROOT)
+            if (lowerName.contains(normalizedQuery)) return true
+            return path.lowercase(Locale.ROOT).contains(normalizedQuery)
+        }
+
+        fun extractParentPath(fullRelativePath: String): String {
+            val trimmed = fullRelativePath.trim('/')
+            val lastSlash = trimmed.lastIndexOf('/')
+            return if (lastSlash > 0) trimmed.substring(0, lastSlash) else ""
+        }
+    }
+
+    private val activeProcesses = mutableSetOf<Process>()
+    private val cancelled = AtomicBoolean(false)
+    private var executor = Executors.newFixedThreadPool(1)
+
+    @Synchronized
+    fun cancel() {
+        cancelled.set(true)
+        activeProcesses.forEach { proc ->
+            try {
+                proc.destroy()
+            } catch (_: Exception) {
+            }
+        }
+        activeProcesses.clear()
+        executor.shutdownNow()
+    }
+
+    fun isCancelled(): Boolean = cancelled.get()
+
+    /**
+     * Searches a single directory recursively (used by FileExplorerFragment).
+     */
+    fun searchDirectory(
+        remote: RemoteItem,
+        basePath: String,
+        startAtRoot: Boolean,
+        options: SearchOptions,
+        callback: SearchCallback
+    ) {
+        searchRemotes(
+            targets = listOf(Triple(remote, basePath, startAtRoot)),
+            options = options,
+            callback = callback
+        )
+    }
+
+    /**
+     * Searches multiple remotes concurrently with bounded parallelism (used by GlobalSearchActivity).
+     */
+    fun searchRemotes(
+        targets: List<Triple<RemoteItem, String, Boolean>>,
+        options: SearchOptions,
+        callback: SearchCallback
+    ) {
+        cancel()
+        val trimmedQuery = options.query.trim()
+        if (trimmedQuery.isEmpty() || targets.isEmpty()) {
+            callback.onAllComplete(0, false)
+            return
+        }
+
+        val normalizedQuery = trimmedQuery.lowercase(Locale.ROOT)
+        cancelled.set(false)
+        val poolSize = targets.size.coerceIn(1, 3)
+        val pool = Executors.newFixedThreadPool(poolSize)
+        synchronized(this) {
+            executor = pool
+        }
+
+        val totalMatches = AtomicInteger(0)
+        val remaining = AtomicInteger(targets.size)
+
+        targets.forEach { (remote, basePath, startAtRoot) ->
+            pool.execute {
+                val outcome = searchSingleTarget(
+                    remote = remote,
+                    basePath = basePath,
+                    startAtRoot = startAtRoot,
+                    normalizedQuery = normalizedQuery,
+                    options = options,
+                    totalMatches = totalMatches,
+                    callback = callback
+                )
+                callback.onRemoteComplete(outcome)
+                if (remaining.decrementAndGet() == 0) {
+                    callback.onAllComplete(totalMatches.get(), cancelled.get())
+                    pool.shutdown()
+                }
+            }
+        }
+    }
+
+    private fun searchSingleTarget(
+        remote: RemoteItem,
+        basePath: String,
+        startAtRoot: Boolean,
+        normalizedQuery: String,
+        options: SearchOptions,
+        totalMatches: AtomicInteger,
+        callback: SearchCallback
+    ): RemoteSearchOutcome {
+        if (cancelled.get() || totalMatches.get() >= options.maxTotalResults) {
+            return RemoteSearchOutcome(remote, 0, truncated = false, timedOut = false)
+        }
+
+        val rclone = Rclone(context)
+        val process: Process = try {
+            rclone.startRecursiveListingProcess(remote, basePath, startAtRoot)
+                ?: return RemoteSearchOutcome(remote, 0, false, false, "Could not start remote")
+        } catch (e: IOException) {
+            FLog.e(TAG, "Failed to start search on ${remote.name}", e)
+            return RemoteSearchOutcome(remote, 0, false, false, e.message ?: "IO error")
+        }
+
+        synchronized(this) {
+            if (cancelled.get()) {
+                process.destroy()
+                return RemoteSearchOutcome(remote, 0, false, false)
+            }
+            activeProcesses.add(process)
+        }
+
+        val timedOut = AtomicBoolean(false)
+        val watchdog = Thread {
+            try {
+                Thread.sleep(TimeUnit.SECONDS.toMillis(options.timeoutSeconds))
+                if (isAlive(process)) {
+                    timedOut.set(true)
+                    process.destroy()
+                }
+            } catch (_: InterruptedException) {
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        val stderrBuilder = StringBuilder()
+        val stderrDrainer = Thread {
+            try {
+                BufferedReader(InputStreamReader(process.errorStream, StandardCharsets.UTF_8)).use { err ->
+                    var line: String?
+                    while (err.readLine().also { line = it } != null) {
+                        if (stderrBuilder.length < 2048) {
+                            stderrBuilder.append(line).append('\n')
+                        }
+                    }
+                }
+            } catch (_: IOException) {
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        var matchCount = 0
+        var truncated = false
+        var errorMsg: String? = null
+        val isRoot = basePath == "//${remote.name}" || basePath.isEmpty()
+
+        try {
+            BufferedInputStream(process.inputStream, 32 * 1024).use { stream ->
+                jsonFactory.createParser(stream).use { parser ->
+                    if (parser.nextToken() == JsonToken.START_ARRAY) {
+                        while (!cancelled.get() && parser.nextToken() == JsonToken.START_OBJECT) {
+                            var entryPath = ""
+                            var entryName = ""
+                            var entrySize = 0L
+                            var entryModTime = ""
+                            var entryIsDir = false
+                            var entryMime = ""
+
+                            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                                val field = parser.currentName ?: continue
+                                parser.nextToken()
+                                when (field) {
+                                    "Path" -> entryPath = parser.valueAsString ?: ""
+                                    "Name" -> entryName = parser.valueAsString ?: ""
+                                    "Size" -> entrySize = parser.getValueAsLong(0L)
+                                    "ModTime" -> entryModTime = parser.valueAsString ?: ""
+                                    "IsDir" -> entryIsDir = parser.getValueAsBoolean(false)
+                                    "MimeType" -> entryMime = parser.valueAsString ?: ""
+                                    else -> parser.skipChildren()
+                                }
+                            }
+
+                            if (matchesQuery(entryName, entryPath, entryIsDir, normalizedQuery, options.filter)) {
+                                if (matchCount >= options.maxResultsPerRemote || totalMatches.get() >= options.maxTotalResults) {
+                                    truncated = true
+                                    process.destroy()
+                                    break
+                                }
+                                if (remote.isCrypt && entryName.contains('.')) {
+                                    val ext = entryName.substringAfterLast('.').lowercase(Locale.ROOT)
+                                    MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let {
+                                        entryMime = it
+                                    }
+                                }
+                                val fullPath = if (isRoot) entryPath else "$basePath/$entryPath"
+                                val item = FileItem(
+                                    remote,
+                                    fullPath,
+                                    entryName,
+                                    entrySize,
+                                    entryModTime,
+                                    entryMime,
+                                    entryIsDir,
+                                    startAtRoot
+                                )
+                                matchCount++
+                                totalMatches.incrementAndGet()
+                                callback.onMatch(item, extractParentPath(entryPath))
+                            }
+                        }
+                    }
+                }
+            }
+            if (!truncated && !cancelled.get()) {
+                process.waitFor()
+                val exit = process.exitValue()
+                // Exit code 6 on local/alias remotes represents unreadable system folders (.android_secure)
+                if (exit != 0 && !(exit == 6 && remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.ALIAS)) && !timedOut.get()) {
+                    val errText = stderrBuilder.toString().trim()
+                    errorMsg = if (errText.isNotEmpty()) errText.lineSequence().last() else "Exit code $exit"
+                }
+            }
+        } catch (e: IOException) {
+            if (!cancelled.get() && !truncated && !timedOut.get()) {
+                FLog.e(TAG, "Stream error searching ${remote.name}", e)
+                errorMsg = e.message ?: "Read error"
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            watchdog.interrupt()
+            try {
+                stderrDrainer.join(500)
+            } catch (_: InterruptedException) {
+            }
+            try {
+                process.destroy()
+            } catch (_: Exception) {
+            }
+            synchronized(this) {
+                activeProcesses.remove(process)
+            }
+        }
+
+        return RemoteSearchOutcome(
+            remote = remote,
+            matchCount = matchCount,
+            truncated = truncated,
+            timedOut = timedOut.get(),
+            errorMessage = errorMsg
+        )
+    }
+
+    private fun isAlive(process: Process): Boolean {
+        return try {
+            process.exitValue()
+            false
+        } catch (_: IllegalThreadStateException) {
+            true
+        }
+    }
+}

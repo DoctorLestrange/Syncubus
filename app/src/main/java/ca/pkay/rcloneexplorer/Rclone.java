@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Looper;
 import android.webkit.MimeTypeMap;
 import android.widget.Toast;
 
@@ -182,19 +183,36 @@ public class Rclone {
         // ref: https://github.com/rclone/rclone/issues/2446
         environmentValues.add("RCLONE_LOCAL_NO_SET_MODTIME=true");
 
-        // Allow the caller to overwrite any option for special cases
-        Iterator<String> envVarIter = environmentValues.iterator();
-        while(envVarIter.hasNext()){
-            String envVar = envVarIter.next();
-            String optionName = envVar.substring(0, envVar.indexOf('='));
-            for(String overwrite : overwriteOptions){
-                if(overwrite.startsWith(optionName)) {
-                    envVarIter.remove();
-                    environmentValues.add(overwrite);
+        // Allow the caller to overwrite any option for special cases (no ConcurrentModificationException)
+        if (overwriteOptions != null && overwriteOptions.length > 0) {
+            for (String overwrite : overwriteOptions) {
+                int eq = overwrite.indexOf('=');
+                if (eq <= 0) {
+                    continue;
                 }
+                String keyPrefix = overwrite.substring(0, eq + 1);
+                environmentValues.removeIf(existing -> existing.startsWith(keyPrefix));
+                environmentValues.add(overwrite);
             }
         }
         return environmentValues.toArray(new String[0]);
+    }
+
+    public static String[] redactEnv(String[] env) {
+        if (env == null) {
+            return new String[0];
+        }
+        String[] safe = new String[env.length];
+        for (int i = 0; i < env.length; i++) {
+            String entry = env[i];
+            if (entry != null && (entry.startsWith("RCLONE_CONFIG_PASS=") || entry.contains("_proxy="))) {
+                int eq = entry.indexOf('=');
+                safe[i] = entry.substring(0, eq + 1) + "***REDACTED***";
+            } else {
+                safe[i] = entry;
+            }
+        }
+        return safe;
     }
 
     public void logErrorOutput(Process process) {
@@ -262,14 +280,15 @@ public class Rclone {
         JSONArray results;
         Process process;
         try {
-            FLog.d(TAG, "getDirectoryContent[ENV]: %s", Arrays.toString(env));
+            FLog.d(TAG, "getDirectoryContent[ENV]: %s", Arrays.toString(redactEnv(env)));
             process = getRuntimeProcess(command, env);
 
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            String line;
             StringBuilder output = new StringBuilder();
-            while ((line = reader.readLine()) != null) {
-                output.append(line);
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    output.append(line);
+                }
             }
 
             process.waitFor();
@@ -339,7 +358,9 @@ public class Rclone {
 
             process.waitFor();
             if (process.exitValue() != 0) {
-                Toasty.error(context, context.getString(R.string.error_getting_remotes), Toast.LENGTH_SHORT, true).show();
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    Toasty.error(context, context.getString(R.string.error_getting_remotes), Toast.LENGTH_SHORT, true).show();
+                }
                 logErrorOutput(process);
                 return new ArrayList<>();
             }
@@ -358,7 +379,9 @@ public class Rclone {
                 JSONObject remoteJSON = new JSONObject(remotesJSON.get(key).toString());
                 String type = remoteJSON.optString("type");
                 if (type.trim().isEmpty()) {
-                    Toasty.error(context, context.getResources().getString(R.string.error_retrieving_remote, key), Toast.LENGTH_SHORT, true).show();
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        Toasty.error(context, context.getResources().getString(R.string.error_retrieving_remote, key), Toast.LENGTH_SHORT, true).show();
+                    }
                     continue;
                 }
                 if(type.equals("webdav")){
@@ -372,7 +395,9 @@ public class Rclone {
                 if (type.equals("crypt") || type.equals("alias") || type.equals("cache")) {
                     newRemote = getRemoteType(remotesJSON, newRemote, key, 8);
                     if (newRemote == null) {
-                        Toasty.error(context, context.getResources().getString(R.string.error_retrieving_remote, key), Toast.LENGTH_SHORT, true).show();
+                        if (Looper.myLooper() == Looper.getMainLooper()) {
+                            Toasty.error(context, context.getResources().getString(R.string.error_retrieving_remote, key), Toast.LENGTH_SHORT, true).show();
+                        }
                         continue;
                     }
                 }
@@ -406,16 +431,41 @@ public class Rclone {
     }
 
 
+    @Nullable
+    public Process startRecursiveListingProcess(@NonNull RemoteItem remote, @NonNull String path, boolean startAtRoot) throws IOException {
+        String remoteAndPath = remote.getName() + ":";
+        if (startAtRoot) {
+            remoteAndPath += "/";
+        }
+        if (remote.isRemoteType(RemoteItem.LOCAL) && (!remote.isCrypt() && !remote.isAlias() && !remote.isCache())) {
+            remoteAndPath += getLocalRemotePathPrefix(remote, context) + "/";
+        }
+        if (path != null && !path.isEmpty() && path.compareTo("//" + remote.getName()) != 0) {
+            remoteAndPath += path;
+        }
+        if (remote.isRemoteType(RemoteItem.SAFW) && safDAVServer == null) {
+            try {
+                safDAVServer = SafAccessProvider.getServer(context);
+            } catch (IOException e) {
+                FLog.e(TAG, "Cannot connect to SAF DAV emulation server", e);
+                return null;
+            }
+        }
+        String[] command = createCommandWithOptions("--ignore-errors", "lsjson", "--recursive", remoteAndPath);
+        String[] env = getRcloneEnv();
+        FLog.d(TAG, "startRecursiveListingProcess[ENV]: %s", Arrays.toString(redactEnv(env)));
+        return getRuntimeProcess(command, env);
+    }
+
     private Process getRuntimeProcess(String[] command) throws IOException {
         return getRuntimeProcess(command, new String[0]);
     }
 
     private Process getRuntimeProcess(String[] command, String[] env) throws IOException {
-        try{
-            Runtime.getRuntime().exec(rclone);
-        } catch (IOException e){
-            FLog.e("rclone", "Error executing rclone!" +e.getMessage());
-            throw new IOException("Error executing rclone!" +e.getMessage());
+        File rcloneBinary = new File(rclone);
+        if (!rcloneBinary.exists() || !rcloneBinary.canExecute()) {
+            FLog.e(TAG, "Error executing rclone: binary missing or not executable at %s", rclone);
+            throw new IOException("Error executing rclone: binary missing or not executable");
         }
         return Runtime.getRuntime().exec(command, env);
     }
@@ -539,6 +589,9 @@ public class Rclone {
         }
 
         JSONObject selectedConfig = configs.optJSONObject(name);
+        if (selectedConfig == null) {
+            return null;
+        }
         Iterator<String> keys = selectedConfig.keys();
 
         while(keys.hasNext()) {
@@ -562,8 +615,9 @@ public class Rclone {
         Process process;
 
         try {
-            process = getRuntimeProcess(command);
+            process = getRuntimeProcess(command, getRcloneEnv());
             process.waitFor();
+            ca.pkay.rcloneexplorer.security.VaultManager.syncRcloneConfToVault(context);
         } catch (IOException | InterruptedException e) {
             FLog.e(TAG, "deleteRemote: error starting rclone", e);
         }
@@ -1554,12 +1608,11 @@ public class Rclone {
             }
         } else {
             StringBuilder fileContent = new StringBuilder();
-            try {
-                FileInputStream inputstream = new FileInputStream(file);
+            try (FileInputStream inputstream = new FileInputStream(file)) {
                 byte[] buffer = new byte[8128];
                 int size;
                 while ((size = inputstream.read(buffer)) != -1) {
-                    fileContent.append(new String(buffer, 0, size));
+                    fileContent.append(new String(buffer, 0, size, StandardCharsets.UTF_8));
                 }
             } catch (IOException e) {
                 Toasty.error(context, context.getString(R.string.error_getting_remotes), Toast.LENGTH_SHORT, true).show();
