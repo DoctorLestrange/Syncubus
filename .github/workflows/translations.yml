@@ -34,26 +34,28 @@ jobs:
   checkTranslations:
     runs-on: ubuntu-latest
     needs: string-change-verification
-    if: needs.string-change-verification.outputs.changed == 'true'
+    if: needs.string-change-verification.outputs.changed == 'true' && github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Prepare Profanity Check
         id: prep
+        env:
+          FILE_LIST: ${{ needs.string-change-verification.outputs.files }}
+          PR_COMMITS: ${{ github.event.pull_request.commits }}
         run: |
           sudo apt-get install -y xmlstarlet
           pip3 install alt-profanity-check
           chmod +x ./scripts/checkProfanity.py
           chmod +x ./scripts/generateFilelist.sh
-          FILE_LIST="${{needs.string-change-verification.outputs.files}}"
           SIZE=$(echo "$FILE_LIST" | awk '{print NF}')
           if [ "$SIZE" -ne 1 ]; then
             echo "Only pass the amount of commits and one translation file! You passed: $SIZE"
             exit 1
           fi
-          TRANSLATIONS=$(./scripts/generateFilelist.sh ${{ github.event.pull_request.commits }} ${{needs.string-change-verification.outputs.files}})
-          echo "TRANSLATIONS=$TRANSLATIONS" >> $GITHUB_OUTPUT
+          TRANSLATIONS=$(./scripts/generateFilelist.sh "$PR_COMMITS" "$FILE_LIST")
+          echo "TRANSLATIONS=$TRANSLATIONS" >> "$GITHUB_OUTPUT"
         shell: sh
       - uses: fabasoad/translation-action@main
         id: google-translate
