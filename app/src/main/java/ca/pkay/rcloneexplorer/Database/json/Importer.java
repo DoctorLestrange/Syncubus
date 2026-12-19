@@ -21,11 +21,11 @@ public class Importer {
 
         DatabaseHandler dbHandler = new DatabaseHandler(context);
         dbHandler.deleteEveryting();
-        for (Trigger trigger : triggers) {
-            dbHandler.createTrigger(trigger);
-        }
         for (Task task : tasks) {
-            dbHandler.createTask(task);
+            dbHandler.createTaskWithId(task);
+        }
+        for (Trigger trigger : triggers) {
+            dbHandler.createTriggerWithId(trigger);
         }
     }
 

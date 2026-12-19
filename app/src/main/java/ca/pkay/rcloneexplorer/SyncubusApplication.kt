@@ -2,9 +2,12 @@ package ca.pkay.rcloneexplorer
 
 import android.app.Activity
 import android.app.Application
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.lifecycle.ProcessLifecycleOwner
+import ca.pkay.rcloneexplorer.Activities.OnboardingActivity
+import ca.pkay.rcloneexplorer.Activities.VaultUnlockActivity
 import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.security.VaultSessionGuard
 
@@ -23,6 +26,16 @@ class SyncubusApplication : Application() {
 
             override fun onActivityResumed(activity: Activity) {
                 applySecureWindowFlag(activity)
+                // Enforce vault lock across every screen (e.g. Settings, GlobalSearch, TaskActivity)
+                if (activity !is VaultUnlockActivity
+                    && activity !is OnboardingActivity
+                    && VaultManager.isLocked(this@SyncubusApplication)
+                ) {
+                    val intent = Intent(activity, VaultUnlockActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                    activity.startActivity(intent)
+                }
             }
 
             override fun onActivityStarted(activity: Activity) = Unit

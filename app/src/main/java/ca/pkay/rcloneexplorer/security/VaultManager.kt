@@ -109,6 +109,10 @@ object VaultManager {
                 } catch (_: Exception) {
                 }
             }
+            // Remove any leftover staged rekey files from an interrupted password change
+            vaultDir(context).listFiles { f -> f.name.endsWith(".rekey") }?.forEach {
+                VaultCrypto.secureDelete(it)
+            }
         }
     }
 
@@ -288,6 +292,11 @@ object VaultManager {
             } finally {
                 VaultCrypto.zero(confBytes)
             }
+        } else {
+            val encFile = rcloneConfEncFile(appCtx)
+            if (encFile.exists()) {
+                VaultCrypto.secureDelete(encFile)
+            }
         }
     }
 
@@ -362,35 +371,42 @@ object VaultManager {
 
     /**
      * Changes the vault password by generating a brand-new 64-byte salt and re-encrypting all envelopes.
+     * Stages every new envelope to `*.rekey` files before swapping them into place so a mid-write
+     * failure or crash cannot leave the vault partially encrypted with two different keys.
      */
     @JvmStatic
     @Synchronized
     fun changePassword(context: Context, currentPassword: CharArray, newPassword: CharArray): Boolean {
         val appCtx = context.applicationContext
         require(newPassword.size >= 8) { "New password must be at least 8 characters" }
+        val oldKey = masterKey ?: return false
         if (!verifyPassword(appCtx, currentPassword)) {
             return false
         }
         // Ensure latest plaintext state is persisted into envelopes first
-        if (masterKey != null) {
-            syncRcloneConfToVault(appCtx)
-            syncTasksToVault(appCtx)
-            syncPrefsToVault(appCtx)
-        }
+        syncRcloneConfToVault(appCtx)
+        syncTasksToVault(appCtx)
+        syncPrefsToVault(appCtx)
 
         val newSalt = VaultCrypto.generateSalt(VaultCrypto.SALT_LENGTH_BYTES)
         val params = VaultCrypto.KdfParams()
         val newKey = VaultCrypto.deriveKey(newPassword, newSalt, params)
-        val oldKey = masterKey ?: return false
+        val stagedPairs = mutableListOf<Pair<File, File>>()
 
         return try {
+            val dir = vaultDir(appCtx)
             val secretsPlain = VaultCrypto.decrypt(secretsFile(appCtx).readBytes(), oldKey, AAD_SECRETS)
-            VaultCrypto.writeAtomic(secretsFile(appCtx), VaultCrypto.encrypt(secretsPlain, newKey, AAD_SECRETS))
-            VaultCrypto.zero(secretsPlain)
+            val stagedSecrets = File(dir, "$SECRETS_FILE.rekey")
+            try {
+                VaultCrypto.writeAtomic(stagedSecrets, VaultCrypto.encrypt(secretsPlain, newKey, AAD_SECRETS))
+            } finally {
+                VaultCrypto.zero(secretsPlain)
+            }
+            stagedPairs.add(stagedSecrets to secretsFile(appCtx))
 
-            reencryptIfPresent(tasksFile(appCtx), oldKey, newKey, AAD_TASKS)
-            reencryptIfPresent(prefsFile(appCtx), oldKey, newKey, AAD_PREFS)
-            reencryptIfPresent(rcloneConfEncFile(appCtx), oldKey, newKey, AAD_RCLONE_CONF)
+            stageReencryptIfPresent(tasksFile(appCtx), oldKey, newKey, AAD_TASKS, stagedPairs)
+            stageReencryptIfPresent(prefsFile(appCtx), oldKey, newKey, AAD_PREFS, stagedPairs)
+            stageReencryptIfPresent(rcloneConfEncFile(appCtx), oldKey, newKey, AAD_RCLONE_CONF, stagedPairs)
 
             val meta = JSONObject().apply {
                 put("version", VaultCrypto.VAULT_FORMAT_VERSION)
@@ -400,12 +416,27 @@ object VaultManager {
                 put("parallelism", params.parallelism)
                 put("saltHex", VaultCrypto.bytesToHex(newSalt))
             }
-            VaultCrypto.writeAtomic(metaFile(appCtx), meta.toString().toByteArray(StandardCharsets.UTF_8))
+            val stagedMeta = File(dir, "$META_FILE.rekey")
+            VaultCrypto.writeAtomic(stagedMeta, meta.toString().toByteArray(StandardCharsets.UTF_8))
+            stagedPairs.add(stagedMeta to metaFile(appCtx))
+
+            // All new envelopes are encrypted and fsynced on disk; commit the swap.
+            for ((staged, target) in stagedPairs) {
+                VaultCrypto.writeAtomic(target, staged.readBytes())
+                VaultCrypto.secureDelete(staged)
+            }
 
             VaultCrypto.zero(masterKey)
             masterKey = newKey
+            failedAttempts = 0
+            nextAllowedAttemptAtMs = 0L
             true
         } catch (_: Exception) {
+            for ((staged, _) in stagedPairs) {
+                if (staged.exists()) {
+                    VaultCrypto.secureDelete(staged)
+                }
+            }
             VaultCrypto.zero(newKey)
             false
         }
@@ -418,10 +449,10 @@ object VaultManager {
     @Synchronized
     fun disableVault(context: Context, currentPassword: CharArray): Boolean {
         val appCtx = context.applicationContext
+        val key = masterKey ?: return false
         if (!verifyPassword(appCtx, currentPassword)) {
             return false
         }
-        val key = masterKey ?: return false
         return try {
             // Ensure current unlocked state is preserved before deleting vault files
             val confEnc = rcloneConfEncFile(appCtx)
@@ -437,6 +468,8 @@ object VaultManager {
             vaultDir(appCtx).delete()
             VaultCrypto.zero(masterKey)
             masterKey = null
+            failedAttempts = 0
+            nextAllowedAttemptAtMs = 0L
             true
         } catch (_: Exception) {
             false
@@ -446,25 +479,50 @@ object VaultManager {
     @JvmStatic
     fun verifyPassword(context: Context, password: CharArray): Boolean {
         val appCtx = context.applicationContext
+        if (System.currentTimeMillis() < nextAllowedAttemptAtMs) {
+            return false
+        }
         val (salt, params) = readMeta(appCtx) ?: return false
         val candidate = VaultCrypto.deriveKey(password, salt, params)
         return try {
             val plain = VaultCrypto.decrypt(secretsFile(appCtx).readBytes(), candidate, AAD_SECRETS)
             val json = JSONObject(String(plain, StandardCharsets.UTF_8))
             VaultCrypto.zero(plain)
-            json.optString("magic") == VERIFY_MAGIC
+            val ok = json.optString("magic") == VERIFY_MAGIC
+            if (ok) {
+                failedAttempts = 0
+                nextAllowedAttemptAtMs = 0L
+            } else {
+                recordFailedAttempt()
+            }
+            ok
         } catch (_: Exception) {
+            recordFailedAttempt()
             false
         } finally {
             VaultCrypto.zero(candidate)
         }
     }
 
-    private fun reencryptIfPresent(file: File, oldKey: ByteArray, newKey: ByteArray, aad: String) {
+    private fun recordFailedAttempt() {
+        failedAttempts++
+        val backoffMs = minOf(30_000L, 1000L shl (failedAttempts - 1).coerceAtMost(5))
+        nextAllowedAttemptAtMs = System.currentTimeMillis() + backoffMs
+    }
+
+    private fun stageReencryptIfPresent(
+        file: File,
+        oldKey: ByteArray,
+        newKey: ByteArray,
+        aad: String,
+        stagedPairs: MutableList<Pair<File, File>>
+    ) {
         if (!file.exists()) return
         val plain = VaultCrypto.decrypt(file.readBytes(), oldKey, aad)
+        val staged = File(file.parentFile, "${file.name}.rekey")
         try {
-            VaultCrypto.writeAtomic(file, VaultCrypto.encrypt(plain, newKey, aad))
+            VaultCrypto.writeAtomic(staged, VaultCrypto.encrypt(plain, newKey, aad))
+            stagedPairs.add(staged to file)
         } finally {
             VaultCrypto.zero(plain)
         }
@@ -498,7 +556,7 @@ object VaultManager {
         prefs.edit()
             .putString(context.getString(R.string.pref_key_proxy_username), json.optString("proxyUser", ""))
             .putString(context.getString(R.string.pref_key_proxy_password), json.optString("proxyPass", ""))
-            .apply()
+            .commit()
     }
 
     private fun clearSensitivePrefs(context: Context) {
@@ -506,6 +564,6 @@ object VaultManager {
         prefs.edit()
             .remove(context.getString(R.string.pref_key_proxy_username))
             .remove(context.getString(R.string.pref_key_proxy_password))
-            .apply()
+            .commit()
     }
 }

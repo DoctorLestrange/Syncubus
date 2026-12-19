@@ -88,6 +88,27 @@ class DatabaseHandler(context: Context?) :
         return taskToStore
     }
 
+    /**
+     * Inserts a task preserving its explicit ID (used when restoring encrypted vault snapshots
+     * so trigger foreign keys and external task intents remain valid).
+     */
+    fun createTaskWithId(taskToStore: Task): Task {
+        if (taskToStore.id <= 0L) {
+            return createTask(taskToStore)
+        }
+        val db = writableDatabase
+        val newRowId = db.insertWithOnConflict(
+            Task.TABLE_NAME,
+            null,
+            getTaskContentValuesWithID(taskToStore),
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        if (newRowId != -1L) {
+            taskToStore.id = newRowId
+        }
+        return taskToStore
+    }
+
     fun updateTask(taskToUpdate: Task) {
         val db = writableDatabase
         db.update(
@@ -197,6 +218,26 @@ class DatabaseHandler(context: Context?) :
         val db = writableDatabase
         val newRowId = db.insert(Trigger.TABLE_NAME, null, getTriggerContentValues(triggerToStore))
         triggerToStore.id = newRowId
+        return triggerToStore
+    }
+
+    /**
+     * Inserts a trigger preserving its explicit ID (used when restoring encrypted vault snapshots).
+     */
+    fun createTriggerWithId(triggerToStore: Trigger): Trigger {
+        if (triggerToStore.id <= 0L) {
+            return createTrigger(triggerToStore)
+        }
+        val db = writableDatabase
+        val newRowId = db.insertWithOnConflict(
+            Trigger.TABLE_NAME,
+            null,
+            getTriggerContentValuesWithID(triggerToStore),
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        if (newRowId != -1L) {
+            triggerToStore.id = newRowId
+        }
         return triggerToStore
     }
 

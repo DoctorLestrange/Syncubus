@@ -107,6 +107,8 @@ public class MainActivity extends AppCompatActivity
     private Context context;
     private HashMap<Integer, RemoteItem> drawerPinnedRemoteIds;
     private int availableDrawerPinnedRemoteId;
+    private boolean pendingVaultInit = false;
+    private Bundle savedInstanceStateForVault;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -120,6 +122,7 @@ public class MainActivity extends AppCompatActivity
         if(!allPermissionsGranted || !completedIntroOnce) {
             startActivity(new Intent(this, OnboardingActivity.class));
             finish();
+            return;
         }
 
 
@@ -146,14 +149,34 @@ public class MainActivity extends AppCompatActivity
         Intent intent = getIntent();
         Bundle bundle = intent.getExtras();
 
+        if (VaultManager.isLocked(this)) {
+            pendingVaultInit = true;
+            savedInstanceStateForVault = savedInstanceState;
+            startActivity(new Intent(this, VaultUnlockActivity.class));
+            return;
+        }
+
+        findViewById(R.id.navAbout).setOnClickListener(v -> {
+            Intent aboutIntent = new Intent(this, AboutActivity.class);
+            startActivity(aboutIntent);
+        });
+
+        findViewById(R.id.navSettings).setOnClickListener(v -> {
+            Intent settingsIntent = new Intent(this, SettingsActivity.class);
+            tryStartActivityForResult(this, settingsIntent, SETTINGS_CODE);
+        });
+
+        completeUnlockedInit(sharedPreferences, intent, savedInstanceState);
+    }
+
+    private void completeUnlockedInit(SharedPreferences sharedPreferences, Intent intent, Bundle savedInstanceState) {
+        Bundle bundle = intent != null ? intent.getExtras() : null;
         int lastVersionCode = sharedPreferences.getInt(getString(R.string.pref_key_version_code), -1);
         String lastVersionName = sharedPreferences.getString(getString(R.string.pref_key_version_name), "");
         int currentVersionCode = BuildConfig.VERSION_CODE / 10; // drop ABI flag digit
         String currentVersionName = BuildConfig.VERSION_NAME;
 
-        if (VaultManager.isLocked(this)) {
-            startActivity(new Intent(this, VaultUnlockActivity.class));
-        } else if (lastVersionCode < currentVersionCode || !lastVersionName.equals(currentVersionName)) {
+        if (lastVersionCode < currentVersionCode || !lastVersionName.equals(currentVersionName)) {
             if (lastVersionCode == 9) {
                 AppShortcutsHelper.removeAllAppShortcuts(this);
                 AppShortcutsHelper.populateAppShortcuts(this, rclone.getRemotes());
@@ -172,7 +195,7 @@ public class MainActivity extends AppCompatActivity
             if (fragment instanceof FileExplorerFragment) {
                 FragmentTransaction transaction = getSupportFragmentManager().beginTransaction();
                 transaction.replace(R.id.flFragment, fragment, FILE_EXPLORER_FRAGMENT_TAG);
-                transaction.commit();
+                transaction.commitAllowingStateLoss();
             } else {
                 startRemotesFragment();
             }
@@ -185,38 +208,29 @@ public class MainActivity extends AppCompatActivity
             } else {
                 Toasty.error(this, getString(R.string.remote_not_found), Toast.LENGTH_SHORT, true).show();
                 finish();
+                return;
             }
         } else {
             startRemotesFragment();
         }
 
-        if (bundle != null && bundle.containsKey(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
+        if (intent != null && bundle != null && bundle.containsKey(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
             handleOpenRemoteFromSearch(intent);
         }
 
-        if(MAIN_ACTIVITY_START_LOG.equals(intent.getAction())){
+        if (intent != null && MAIN_ACTIVITY_START_LOG.equals(intent.getAction())) {
             startLogFragment();
         }
 
         //todo: Migrate import and export out of the main activity
-        if(MAIN_ACTIVITY_START_IMPORT.equals(intent.getAction())){
+        if (intent != null && MAIN_ACTIVITY_START_IMPORT.equals(intent.getAction())) {
             startConfigImportFlow();
         }
 
         //todo: Migrate import and export out of the main activity
-        if(MAIN_ACTIVITY_START_EXPORT.equals(intent.getAction())){
+        if (intent != null && MAIN_ACTIVITY_START_EXPORT.equals(intent.getAction())) {
             startConfigExportFlow();
         }
-
-        findViewById(R.id.navAbout).setOnClickListener(v -> {
-            Intent aboutIntent = new Intent(this, AboutActivity.class);
-            startActivity(aboutIntent);
-        });
-
-        findViewById(R.id.navSettings).setOnClickListener(v -> {
-            Intent settingsIntent = new Intent(this, SettingsActivity.class);
-            tryStartActivityForResult(this, settingsIntent, SETTINGS_CODE);
-        });
 
         pinRemotesToDrawer();
         updatePermissionFragmentVisibility();
@@ -258,6 +272,21 @@ public class MainActivity extends AppCompatActivity
         super.onResume();
         if (VaultManager.isLocked(this)) {
             startActivity(new Intent(this, VaultUnlockActivity.class));
+            return;
+        }
+        if (pendingVaultInit) {
+            pendingVaultInit = false;
+            findViewById(R.id.navAbout).setOnClickListener(v -> {
+                Intent aboutIntent = new Intent(this, AboutActivity.class);
+                startActivity(aboutIntent);
+            });
+            findViewById(R.id.navSettings).setOnClickListener(v -> {
+                Intent settingsIntent = new Intent(this, SettingsActivity.class);
+                tryStartActivityForResult(this, settingsIntent, SETTINGS_CODE);
+            });
+            Bundle saved = savedInstanceStateForVault;
+            savedInstanceStateForVault = null;
+            completeUnlockedInit(PreferenceManager.getDefaultSharedPreferences(this), getIntent(), saved);
             return;
         }
         updatePermissionFragmentVisibility();

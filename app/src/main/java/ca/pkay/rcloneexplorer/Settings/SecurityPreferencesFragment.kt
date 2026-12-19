@@ -25,6 +25,8 @@ import java.util.concurrent.Executors
 class SecurityPreferencesFragment : PreferenceFragmentCompat() {
 
     private val executor = Executors.newSingleThreadExecutor()
+    @Volatile
+    private var isOperationInProgress = false
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.settings_security_preferences, rootKey)
@@ -147,6 +149,11 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                     }
                     else -> {
                         VaultCrypto.zero(p2)
+                        if (isOperationInProgress) {
+                            VaultCrypto.zero(p1)
+                            return@setPositiveButton
+                        }
+                        isOperationInProgress = true
                         val appCtx = ctx.applicationContext
                         executor.execute {
                             val ok = try {
@@ -156,6 +163,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                                 false
                             } finally {
                                 VaultCrypto.zero(p1)
+                                isOperationInProgress = false
                             }
                             activity?.runOnUiThread {
                                 if (!isAdded) return@runOnUiThread
@@ -215,6 +223,19 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                     }
                     else -> {
                         VaultCrypto.zero(p2)
+                        if (isOperationInProgress) {
+                            VaultCrypto.zero(cur)
+                            VaultCrypto.zero(p1)
+                            return@setPositiveButton
+                        }
+                        val waitSec = VaultManager.getRemainingBackoffSeconds()
+                        if (waitSec > 0) {
+                            VaultCrypto.zero(cur)
+                            VaultCrypto.zero(p1)
+                            Toasty.error(ctx, getString(R.string.vault_backoff_wait, waitSec), Toast.LENGTH_SHORT, true).show()
+                            return@setPositiveButton
+                        }
+                        isOperationInProgress = true
                         val appCtx = ctx.applicationContext
                         executor.execute {
                             val ok = try {
@@ -222,13 +243,20 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                             } finally {
                                 VaultCrypto.zero(cur)
                                 VaultCrypto.zero(p1)
+                                isOperationInProgress = false
                             }
                             activity?.runOnUiThread {
                                 if (!isAdded) return@runOnUiThread
                                 if (ok) {
                                     Toasty.success(requireContext(), getString(R.string.vault_change_success), Toast.LENGTH_SHORT, true).show()
                                 } else {
-                                    Toasty.error(requireContext(), getString(R.string.vault_wrong_password), Toast.LENGTH_SHORT, true).show()
+                                    val backoff = VaultManager.getRemainingBackoffSeconds()
+                                    val msg = if (backoff > 1) {
+                                        getString(R.string.vault_backoff_wait, backoff)
+                                    } else {
+                                        getString(R.string.vault_wrong_password)
+                                    }
+                                    Toasty.error(requireContext(), msg, Toast.LENGTH_SHORT, true).show()
                                 }
                             }
                         }
@@ -258,12 +286,24 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.ok) { _, _ ->
                 val cur = extractAndClear(currentInput)
+                if (isOperationInProgress) {
+                    VaultCrypto.zero(cur)
+                    return@setPositiveButton
+                }
+                val waitSec = VaultManager.getRemainingBackoffSeconds()
+                if (waitSec > 0) {
+                    VaultCrypto.zero(cur)
+                    Toasty.error(ctx, getString(R.string.vault_backoff_wait, waitSec), Toast.LENGTH_SHORT, true).show()
+                    return@setPositiveButton
+                }
+                isOperationInProgress = true
                 val appCtx = ctx.applicationContext
                 executor.execute {
                     val ok = try {
                         VaultManager.disableVault(appCtx, cur)
                     } finally {
                         VaultCrypto.zero(cur)
+                        isOperationInProgress = false
                     }
                     activity?.runOnUiThread {
                         if (!isAdded) return@runOnUiThread
@@ -271,7 +311,13 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                             Toasty.success(requireContext(), getString(R.string.vault_disable_success), Toast.LENGTH_SHORT, true).show()
                             updatePreferenceStates()
                         } else {
-                            Toasty.error(requireContext(), getString(R.string.vault_wrong_password), Toast.LENGTH_SHORT, true).show()
+                            val backoff = VaultManager.getRemainingBackoffSeconds()
+                            val msg = if (backoff > 1) {
+                                getString(R.string.vault_backoff_wait, backoff)
+                            } else {
+                                getString(R.string.vault_wrong_password)
+                            }
+                            Toasty.error(requireContext(), msg, Toast.LENGTH_SHORT, true).show()
                         }
                     }
                 }

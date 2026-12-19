@@ -34,6 +34,11 @@ object VaultCrypto {
     const val DEFAULT_ITERATIONS = 3
     const val DEFAULT_PARALLELISM = 2
 
+    // Upper bounds to prevent OOM/CPU DoS from corrupted or tampered vault metadata/backups
+    const val MAX_MEMORY_KIB = 524288 // 512 MiB
+    const val MAX_ITERATIONS = 32
+    const val MAX_PARALLELISM = 16
+
     private val ENVELOPE_MAGIC = byteArrayOf('S'.code.toByte(), 'V'.code.toByte(), '0'.code.toByte(), '1'.code.toByte())
     private val BACKUP_MAGIC = byteArrayOf('S'.code.toByte(), 'B'.code.toByte(), 'K'.code.toByte(), '1'.code.toByte())
     private const val BACKUP_HEADER_LENGTH = 4 + 4 + 4 + 4 + SALT_LENGTH_BYTES // magic + mem + iter + par + salt
@@ -64,9 +69,9 @@ object VaultCrypto {
      */
     fun deriveKey(password: CharArray, salt: ByteArray, params: KdfParams = KdfParams()): ByteArray {
         require(salt.size >= 16) { "Salt must be at least 16 bytes" }
-        require(params.memoryKiB >= 8192) { "Argon2id memory cost must be at least 8192 KiB" }
-        require(params.iterations >= 1) { "Argon2id iterations must be at least 1" }
-        require(params.parallelism >= 1) { "Argon2id parallelism must be at least 1" }
+        require(params.memoryKiB in 8192..MAX_MEMORY_KIB) { "Argon2id memory cost must be between 8192 and $MAX_MEMORY_KIB KiB" }
+        require(params.iterations in 1..MAX_ITERATIONS) { "Argon2id iterations must be between 1 and $MAX_ITERATIONS" }
+        require(params.parallelism in 1..MAX_PARALLELISM) { "Argon2id parallelism must be between 1 and $MAX_PARALLELISM" }
 
         val passwordBytes = charsToUtf8Bytes(password)
         return try {
@@ -204,16 +209,19 @@ object VaultCrypto {
                 fos.flush()
                 fos.fd.sync()
             }
-            if (target.exists() && !target.delete()) {
-                // On POSIX filesystems renameTo replaces atomically; fallback handled below
-            }
+            // On POSIX/Android, renameTo atomically replaces target without leaving a missing-file window
             if (!tempFile.renameTo(target)) {
-                FileOutputStream(target).use { fos ->
-                    fos.write(data)
-                    fos.flush()
-                    fos.fd.sync()
+                if (target.exists() && !target.delete()) {
+                    // Fallback copy below
                 }
-                tempFile.delete()
+                if (!tempFile.renameTo(target)) {
+                    FileOutputStream(target).use { fos ->
+                        fos.write(data)
+                        fos.flush()
+                        fos.fd.sync()
+                    }
+                    tempFile.delete()
+                }
             }
         } catch (e: Exception) {
             if (tempFile.exists()) {
