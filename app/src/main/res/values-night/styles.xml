@@ -5,6 +5,7 @@
         <item name="android:textColor">?attr/colorOnSurface</item>
         <item name="android:tint">?attr/colorOnSurface</item>
     </style>
+    <style name="MainViewToolbarOverflowMenu" parent="ThemeOverlay.Material3.Dark" />
     <style name="BreadcrumbText" parent="">
         <item name="android:textColor">?attr/colorOnPrimary</item>
     </style>
