@@ -22,6 +22,7 @@ import androidx.core.app.NotificationManagerCompat;
 
 import java.util.concurrent.TimeUnit;
 
+import ca.pkay.rcloneexplorer.Activities.MainActivity;
 import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.RcloneRcd;
 import ca.pkay.rcloneexplorer.util.FLog;
@@ -52,7 +53,8 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
 
     private RcloneRcd rcloneRcd;
     private boolean shutdown;
-    private Boolean available;
+    private final Object availableLock = new Object();
+    private volatile boolean available = false;
     private long initNanosTimestamp = 0;
 
     private final IBinder binder = new RcdBinder();
@@ -82,7 +84,7 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags = PendingIntent.FLAG_IMMUTABLE;
         }
-        Intent foregroundIntent = new Intent(this, RcdService.class);
+        Intent foregroundIntent = new Intent(this, MainActivity.class);
         PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, foregroundIntent, flags);
 
         // build job statistics
@@ -175,7 +177,7 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
     }
 
     private void showNotification() {
-        Intent foregroundIntent = new Intent(this, RcdService.class);
+        Intent foregroundIntent = new Intent(this, MainActivity.class);
         foregroundIntent.setAction(ACTION_START_FOREGROUND);
         PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, foregroundIntent, FlagsUtil.Companion.getFlagImmutable());
 
@@ -202,7 +204,7 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        FLog.v(TAG, "onTaskRemoved(%s)", rootIntent.toString());
+        FLog.v(TAG, "onTaskRemoved(%s)", String.valueOf(rootIntent));
         super.onTaskRemoved(rootIntent);
     }
 
@@ -302,14 +304,19 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
     public boolean waitOnline(long timeout) {
         long retries = timeout / 150;
         while (retries > 0) {
-            synchronized (available) {
+            synchronized (availableLock) {
                 try {
+                    if (rcloneRcd == null) {
+                        throw new NullPointerException("rcloneRcd is null");
+                    }
                     rcloneRcd.isOnline();
                 } catch (NullPointerException | RcloneRcd.RcdIOException e) {
                     FLog.v(TAG, "rcd not yet online");
                     try {
-                        available.wait(150);
+                        availableLock.wait(150);
                     } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                        break;
                     }
                     retries--;
                     continue;
@@ -350,7 +357,7 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
         @Override
         public void onReceive(Context context, Intent intent) {
             FLog.d(TAG, "Broadcast received");
-            if (null == intent.getAction()) {
+            if (intent == null || null == intent.getAction()) {
                 FLog.w(TAG, "Empty action received, something has gone wrong");
                 return;
             }
@@ -359,7 +366,11 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
                     FLog.d(TAG, "Requesting shutdown of RcdService");
                     Intent stopIntent = new Intent(context, RcdService.class);
                     stopIntent.setAction(ACTION_STOP_FOREGROUND);
-                    context.startService(stopIntent);
+                    try {
+                        context.startService(stopIntent);
+                    } catch (IllegalStateException e) {
+                        FLog.w(TAG, "Unable to send stop intent to RcdService from background", e);
+                    }
                     break;
                 case ACTION_PAUSE:
                     FLog.w(TAG, "Pause not implemented");

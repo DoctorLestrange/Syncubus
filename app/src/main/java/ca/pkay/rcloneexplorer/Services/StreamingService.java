@@ -6,11 +6,13 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
 import android.net.Uri;
 import android.os.Build;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 
+import ca.pkay.rcloneexplorer.Activities.MainActivity;
 import ca.pkay.rcloneexplorer.BroadcastReceivers.ServeCancelAction;
 import ca.pkay.rcloneexplorer.Items.RemoteItem;
 import ca.pkay.rcloneexplorer.R;
@@ -61,6 +63,10 @@ public class StreamingService extends IntentService {
         }
         final String servePath = intent.getStringExtra(SERVE_PATH_ARG);
         final RemoteItem remote = intent.getParcelableExtra(REMOTE_ARG);
+        if (remote == null) {
+            FLog.e(TAG, "onHandleIntent: missing remote argument");
+            return;
+        }
         final Boolean showNotificationText = intent.getBooleanExtra(SHOW_NOTIFICATION_TEXT, false);
         final int protocol = intent.getIntExtra(SERVE_PROTOCOL, SERVE_HTTP);
         final int port = intent.getIntExtra(SERVE_PORT, 8080);
@@ -72,7 +78,7 @@ public class StreamingService extends IntentService {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags = PendingIntent.FLAG_IMMUTABLE;
         }
-        Intent foregroundIntent = new Intent(this, StreamingService.class);
+        Intent foregroundIntent = new Intent(this, MainActivity.class);
         PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, foregroundIntent, flags);
 
         Intent cancelIntent = new Intent(this, ServeCancelAction.class);
@@ -94,7 +100,11 @@ public class StreamingService extends IntentService {
             builder.setContentText(getString(R.string.streaming_service_notification_content, port));
         }
 
-        startForeground(PERSISTENT_NOTIFICATION_ID, builder.build());
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(PERSISTENT_NOTIFICATION_ID, builder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        } else {
+            startForeground(PERSISTENT_NOTIFICATION_ID, builder.build());
+        }
 
         switch (protocol) {
             case SERVE_FTP:
@@ -115,13 +125,15 @@ public class StreamingService extends IntentService {
         if (runningProcess != null) {
             try {
                 runningProcess.waitFor();
+                if (runningProcess.exitValue() != 0) {
+                    rclone.logErrorOutput(runningProcess);
+                }
             } catch (InterruptedException e) {
                 FLog.e(TAG, "onHandleIntent: error waiting for process", e);
+                runningProcess.destroy();
+            } catch (IllegalThreadStateException e) {
+                FLog.e(TAG, "onHandleIntent: process still running", e);
             }
-        }
-
-        if (runningProcess != null && runningProcess.exitValue() != 0) {
-            rclone.logErrorOutput(runningProcess);
         }
 
         stopForeground(true);

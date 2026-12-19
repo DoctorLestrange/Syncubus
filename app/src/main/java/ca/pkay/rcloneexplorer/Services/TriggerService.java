@@ -10,6 +10,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
 import android.util.Log;
@@ -65,28 +66,27 @@ public class TriggerService extends Service {
     @SuppressLint("ScheduleExactAlarm") // this is caught by the PermissionManager itself
     private void queueSingleScheduleTrigger(Trigger trigger){
         if(trigger.isEnabled()){
+            long now = System.currentTimeMillis();
             Calendar calendar = Calendar.getInstance();
-            calendar.setTimeInMillis(System.currentTimeMillis());
+            calendar.setTimeInMillis(now);
 
-            int seconds = trigger.getTime();
-            calendar.set(Calendar.HOUR_OF_DAY, seconds/60);
-            calendar.set(Calendar.MINUTE, seconds%60);
+            int minutes = trigger.getTime();
+            calendar.set(Calendar.HOUR_OF_DAY, minutes / 60);
+            calendar.set(Calendar.MINUTE, minutes % 60);
+            calendar.set(Calendar.SECOND, 0);
+            calendar.set(Calendar.MILLISECOND, 0);
 
-            long difference = calendar.getTimeInMillis()-System.currentTimeMillis();
-            //Properly schedule past events
-            if(difference<0){
-                difference = (24*60*60*1000) + difference;
+            // Schedule for tomorrow if the target time already passed (or is occurring right now)
+            if (calendar.getTimeInMillis() <= now + 1000L) {
+                calendar.add(Calendar.DAY_OF_YEAR, 1);
             }
 
-            // If a triggered event schedules the next occurence, we need to make sure that it does not create an endless loop for 60 seconds.
-            // If it is "now", do it in 24h
-            if(Calendar.getInstance().get(Calendar.MINUTE) == seconds%60){
-                difference = (24*60*60*1000);
-            }
-
-            long timeToTrigger = System.currentTimeMillis() + difference;
+            long timeToTrigger = calendar.getTimeInMillis();
 
             AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) {
+                return;
+            }
             PendingIntent pi = getIntent(trigger.getId());
             am.cancel(pi);
 
@@ -94,18 +94,23 @@ public class TriggerService extends Service {
             boolean allowWhileIdle = sharedPreferences.getBoolean(context.getString(R.string.shared_preferences_allow_sync_trigger_while_idle), false);
 
             if((new PermissionManager(context)).grantedAlarms()) {
-                if (allowWhileIdle) {
-                    am.setExactAndAllowWhileIdle(
-                            AlarmManager.RTC_WAKEUP,
-                            timeToTrigger,
-                            pi
-                    );
-                } else {
-                    am.setExact(
-                            AlarmManager.RTC_WAKEUP,
-                            timeToTrigger,
-                            pi
-                    );
+                try {
+                    if (allowWhileIdle) {
+                        am.setExactAndAllowWhileIdle(
+                                AlarmManager.RTC_WAKEUP,
+                                timeToTrigger,
+                                pi
+                        );
+                    } else {
+                        am.setExact(
+                                AlarmManager.RTC_WAKEUP,
+                                timeToTrigger,
+                                pi
+                        );
+                    }
+                } catch (SecurityException e) {
+                    Log.e("TriggerService", "Exact alarm permission revoked before scheduling", e);
+                    new AppErrorNotificationManager(context).showNotification();
                 }
             } else {
                 new AppErrorNotificationManager(context).showNotification();
@@ -115,16 +120,21 @@ public class TriggerService extends Service {
 
     private void queueSingleIntervalTrigger(Trigger trigger){
         if(trigger.isEnabled()){
-
-            int intervalMillis = trigger.getTime() * 60 * 1000;
+            long intervalMillis = trigger.getTime() * 60L * 1000L;
+            if (intervalMillis <= 0L) {
+                return;
+            }
             long timeToTrigger = System.currentTimeMillis();
 
             AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) {
+                return;
+            }
             PendingIntent pi = getIntent(trigger.getId());
             am.cancel(pi);
             am.setInexactRepeating(
                     AlarmManager.RTC_WAKEUP,
-                    timeToTrigger+intervalMillis,
+                    timeToTrigger + intervalMillis,
                     intervalMillis,
                     pi
             );
@@ -133,7 +143,9 @@ public class TriggerService extends Service {
 
     public void cancelTrigger(long triggerID){
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        am.cancel(getIntent(triggerID));
+        if (am != null) {
+            am.cancel(getIntent(triggerID));
+        }
     }
 
     private void startTask(Trigger trigger){
@@ -167,12 +179,17 @@ public class TriggerService extends Service {
         i.putExtra(TRIGGER_ID, triggerId);
 
         // Todo: Beacause of the long to int cast, this may fail when the user has more than Integer.MAX tasks.
-        return PendingIntent.getBroadcast(context, (int) triggerId, i, PendingIntent.FLAG_UPDATE_CURRENT ^ PendingIntent.FLAG_IMMUTABLE);
+        return PendingIntent.getBroadcast(context, (int) triggerId, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         createNotification();
+        if (intent == null) {
+            stopForeground(true);
+            stopSelf(startId);
+            return Service.START_NOT_STICKY;
+        }
         long id = intent.getLongExtra(TRIGGER_ID, -1);
         this.dbHandler = new DatabaseHandler(getBaseContext());
         this.context = getBaseContext();
@@ -181,12 +198,14 @@ public class TriggerService extends Service {
         // this can happen if the trigger was scheduled, but then deleted.
         if(t == null) {
             stopForeground(true);
+            stopSelf(startId);
             return Service.START_NOT_STICKY;
         }
 
         startTask(t);
         queueSingleTrigger(t);
         stopForeground(true);
+        stopSelf(startId);
         return Service.START_NOT_STICKY;
     }
 
@@ -212,7 +231,11 @@ public class TriggerService extends Service {
                     .setSmallIcon(R.drawable.ic_stat_syncubus);
             notification = notificationBuilder.build();
         }
-        startForeground(SERVICE_NOTIFICATION_ID, notification);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(SERVICE_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        } else {
+            startForeground(SERVICE_NOTIFICATION_ID, notification);
+        }
     }
 
     private void createNotificationChannel() {

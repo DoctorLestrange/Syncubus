@@ -20,17 +20,18 @@ class SyncService: IntentService("ca.pkay.rcexplorer.SYNC_SERCVICE"){
         }
 
         val action = intent.action
-        val taskId = intent.getIntExtra("task", -1)
+        val taskId = when (val raw = intent.extras?.get("task")) {
+            is Int -> raw.toLong()
+            is Long -> raw
+            else -> -1L
+        }
         // Todo: Allow SyncWorker to run in silent mode, or remove this!
         val silentRun = intent.getBooleanExtra("notification", true)
 
-
-        if (action.equals("START_TASK")) {
-            val db = DatabaseHandler(this)
-            for (task in db.allTasks) {
-                if (task.id == taskId.toLong()) {
-                    SyncManager(this).queue(task)
-                }
+        if ("START_TASK" == action && taskId != -1L) {
+            val task = DatabaseHandler(this).getTask(taskId)
+            if (task != null) {
+                SyncManager(this).queue(task)
             }
         }
     }
