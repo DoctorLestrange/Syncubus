@@ -51,13 +51,23 @@ class AppUpdateNotification(private var mContext: Context) {
         val ignoreIntent = Intent(mContext, UpdateUserchoiceReceiver::class.java)
         ignoreIntent.setAction(ACTION_IGNORE)
         ignoreIntent.putExtra(IGNORE_VERSION_EXTRA, version)
-        return PendingIntent.getBroadcast(mContext, 0, ignoreIntent, PendingIntent.FLAG_IMMUTABLE)
+        return PendingIntent.getBroadcast(
+            mContext,
+            1,
+            ignoreIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     private fun getApplyIntent(): PendingIntent {
         val downloadIntent = Intent(mContext, UpdateUserchoiceReceiver::class.java)
         downloadIntent.setAction(ACTION_DOWNLOAD)
-        return PendingIntent.getBroadcast(mContext, 0, downloadIntent, PendingIntent.FLAG_IMMUTABLE)
+        return PendingIntent.getBroadcast(
+            mContext,
+            2,
+            downloadIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     private fun createNotificationChannel() {

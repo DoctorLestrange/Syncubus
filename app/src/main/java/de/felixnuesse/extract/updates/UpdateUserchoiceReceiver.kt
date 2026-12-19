@@ -3,11 +3,8 @@ package de.felixnuesse.extract.updates
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
-import android.os.Build.VERSION_CODES
 import android.util.Log
-import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.BuildConfig
@@ -16,80 +13,116 @@ import de.felixnuesse.extract.extensions.tag
 import de.felixnuesse.extract.notifications.AppUpdateNotification
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
 import java.net.URL
-
 
 class UpdateUserchoiceReceiver : BroadcastReceiver() {
 
     companion object {
-        var ACTION_IGNORE = "ACTION_IGNORE"
-        var ACTION_DOWNLOAD = "ACTION_DOWNLOAD"
-        var IGNORE_VERSION_EXTRA = "IGNORE_VERSION_EXTRA"
+        const val ACTION_IGNORE = "ACTION_IGNORE"
+        const val ACTION_DOWNLOAD = "ACTION_DOWNLOAD"
+        const val IGNORE_VERSION_EXTRA = "IGNORE_VERSION_EXTRA"
+        private val SUPPORTED_ABIS = setOf("x86", "x86_64", "arm64-v8a", "armeabi-v7a")
     }
-    override fun onReceive(context: Context, intent: Intent) {
+
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent == null) {
+            return
+        }
 
         val preferenceManager = PreferenceManager.getDefaultSharedPreferences(context)
-        if(intent.action == ACTION_IGNORE) {
-            Log.e(tag(), "Ignore current update!")
-            val key = context.getString(R.string.pref_key_app_update_dismiss_current_update)
-            preferenceManager.edit().putString(key, intent.getStringExtra(IGNORE_VERSION_EXTRA)).apply()
-            AppUpdateNotification(context).cancelNotification()
-        }
-
-        if(intent.action == ACTION_DOWNLOAD) {
-            val versionKey = context.getString(R.string.pref_key_app_updates_found_update_for_version)
-            val version = preferenceManager.getString(versionKey,"")?: ""
-
-            // the following might be superfluous. keep it for universal fallback.
-            var abi = when(Build.CPU_ABI) {
-                "x86" -> "x86"
-                "x86_64" -> "x86_64"
-                "arm64-v8a" -> "arm64-v8a"
-                "armeabi-v7a" -> "armeabi-v7a"
-                else -> {
-                    Log.e(tag(), "Unknown ABI, trying universal!")
-                    "universal"
+        when (intent.action) {
+            ACTION_IGNORE -> {
+                Log.d(tag(), "Ignore current update")
+                val versionToIgnore = intent.getStringExtra(IGNORE_VERSION_EXTRA)
+                if (!versionToIgnore.isNullOrBlank()) {
+                    val key = context.getString(R.string.pref_key_app_update_dismiss_current_update)
+                    preferenceManager.edit().putString(key, versionToIgnore).apply()
                 }
+                AppUpdateNotification(context).cancelNotification()
             }
 
-            if(version.isNotEmpty()) {
-                if (Build.VERSION.SDK_INT >= VERSION_CODES.N) {
-                    downloadAndInstall(
-                        URL("https://github.com/DoctorLestrange/Syncubus/releases/download/$version/syncubus_$version-oss-$abi-release.apk"),
-                        context,
-                        version,
-                        abi
-                    )
+            ACTION_DOWNLOAD -> {
+                val versionKey = context.getString(R.string.pref_key_app_updates_found_update_for_version)
+                val rawVersion = preferenceManager.getString(versionKey, "")?.trim().orEmpty()
+                if (rawVersion.isEmpty()) {
+                    AppUpdateNotification(context).cancelNotification()
+                    return
                 }
+
+                val abi = Build.SUPPORTED_ABIS.firstOrNull { it in SUPPORTED_ABIS } ?: "universal"
+                val cleanVersion = rawVersion.removePrefix("v")
+                val tagName = if (rawVersion.startsWith("v")) rawVersion else "v$cleanVersion"
+                val fileName = "syncubus_v$cleanVersion-oss-$abi-release.apk"
+                val downloadUrl =
+                    "https://github.com/DoctorLestrange/Syncubus/releases/download/$tagName/$fileName"
+
+                AppUpdateNotification(context).cancelNotification()
+                val pendingResult = goAsync()
+                val appContext = context.applicationContext
+                Thread {
+                    try {
+                        downloadAndInstall(URL(downloadUrl), appContext, fileName)
+                    } catch (e: Exception) {
+                        Log.e(tag(), "Failed to download or launch update from $downloadUrl", e)
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }.start()
             }
-            AppUpdateNotification(context).cancelNotification()
         }
     }
 
-    @RequiresApi(VERSION_CODES.N)
-    private fun downloadAndInstall(url: URL, context: Context, version: String, abi: String) {
-        Log.e(tag(), "Download url: $url")
-        Thread {
-            val dir = context.externalCacheDir?.absolutePath ?: ""
-            Log.e(tag(), "Download dir: $dir")
-            val target = File(dir, "syncubus_$version-oss-$abi-release.apk")
-            url.openStream()
-                .use { input ->
-                FileOutputStream(target).use {
-                    input.copyTo(it)
+    private fun downloadAndInstall(url: URL, context: Context, fileName: String) {
+        Log.d(tag(), "Download url: $url")
+        val cacheDir = context.externalCacheDir ?: run {
+            Log.e(tag(), "External cache directory unavailable")
+            return
+        }
+        val target = File(cacheDir, fileName)
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                connect()
+            }
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                Log.e(tag(), "Download failed with HTTP ${connection.responseCode}")
+                return
+            }
+            connection.inputStream.use { input ->
+                FileOutputStream(target).use { output ->
+                    input.copyTo(output)
                 }
             }
-
-            var fileUri = Uri.fromFile(target)
-            if (Build.VERSION.SDK_INT >= VERSION_CODES.N) {
-                fileUri = FileProvider.getUriForFile(context,BuildConfig.APPLICATION_ID + ".fileprovider", target)
+        } catch (e: Exception) {
+            if (target.exists()) {
+                target.delete()
             }
+            throw e
+        } finally {
+            connection?.disconnect()
+        }
 
-            val intent = Intent(Intent.ACTION_VIEW)
-            intent.setDataAndType(fileUri, "application/vnd.android.package-archive")
-            intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            context.startActivity(intent)
-        }.start()
+        if (!target.exists() || target.length() == 0L) {
+            Log.e(tag(), "Downloaded APK is missing or empty")
+            target.delete()
+            return
+        }
+
+        val fileUri = FileProvider.getUriForFile(
+            context,
+            BuildConfig.APPLICATION_ID + ".fileprovider",
+            target
+        )
+
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(fileUri, "application/vnd.android.package-archive")
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(installIntent)
     }
 }
