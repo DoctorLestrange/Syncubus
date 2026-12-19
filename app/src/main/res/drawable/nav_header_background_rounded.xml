@@ -2,10 +2,13 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="@color/md_theme_light_primary" />
-            <corners
-                android:bottomRightRadius="52dp"
-                />
+            <gradient
+                android:angle="135"
+                android:startColor="#3B1A6B"
+                android:centerColor="#6B3FA0"
+                android:endColor="#007A80"
+                android:type="linear" />
+            <corners android:bottomRightRadius="44dp" />
         </shape>
     </item>
 </layer-list>

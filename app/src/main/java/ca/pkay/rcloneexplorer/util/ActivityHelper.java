@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.preference.PreferenceManager;
 
+import com.google.android.material.color.DynamicColors;
 import ca.pkay.rcloneexplorer.R;
 import es.dmoral.toasty.Toasty;
 
@@ -30,6 +31,7 @@ public class ActivityHelper {
     public static final int FOLLOW_SYSTEM = 0;
     public static final int DARK = 1;
     public static final int LIGHT = 2;
+    public static final String PREF_DYNAMIC_COLORS = "pref_dynamic_colors";
 
 
 
@@ -104,6 +106,9 @@ public class ActivityHelper {
 
     public static void applyTheme(Activity activity) {
         applyDarkMode(activity);
+        if (PreferenceManager.getDefaultSharedPreferences(activity).getBoolean(PREF_DYNAMIC_COLORS, false)) {
+            DynamicColors.applyToActivityIfAvailable(activity);
+        }
     }
 
     public static boolean isDarkTheme(Context context) {

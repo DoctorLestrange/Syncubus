@@ -1,3 +1,13 @@
+### 0.1.0
+* **New:** Non-recoverable **Password Vault** powered by **Argon2id** (64 MiB, 64-byte random salt) + **AES-256-GCM** encrypting `rclone.conf`, tasks, triggers, and sensitive settings — no password, hash, or key is ever stored on disk
+* **New:** **Global Search** across all remotes with streaming results, remote & type filters, concurrency limits, and direct jump to containing folder
+* **New:** **Recursive folder search** inside the file explorer with instant local filtering, debounced `rclone lsjson --recursive` streaming, subfolder path display, and a Recursive toggle chip
+* **New:** **Syncubus Violet & Cyan** Material 3 theme overhaul with optional **Material You Dynamic Colors** toggle on Android 12+
+* **New:** Upgraded **rclone** to `v1.76.0` (Go `1.26`, Android NDK `27.2.12479018`) with **16 KB page-size** alignment
+* **Fix:** Removed double `librclone.so` process spawn, fixed `ConcurrentModificationException` in `getRcloneEnv()`, fixed NPE in `getConfig()`, fixed background-thread `Toasty` crashes in `getRemotes()`, fixed `searchDirContent()` fall-through, fixed `ThemingPreferencesFragment` migration & listener leak, fixed dark-mode breadcrumb contrast, and disabled Android cloud backup (`allowBackup="false"`)
+
+***
+
 ### 0.0.1
 * **New:** Rebranded fork of Round Sync 2.5.6 as **Syncubus** by [DoctorLestrange](https://github.com/DoctorLestrange)
 * **New:** Updated application ID (`com.doctorlestrange.syncubus`), launcher icons, navigation logo, and monochrome notification icon

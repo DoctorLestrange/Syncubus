@@ -607,4 +607,70 @@
     <string name="pref_proxy_password">Password</string>
     <string name="intro_update_checks_title">Update Notifications</string>
     <string name="intro_update_checks_description">If you want to recieve updates, you can enable the switch below! We will notify if an update is available, and you can then choose to apply it.</string>
+
+    <!-- Search -->
+    <string name="search_recursive">Recursive</string>
+    <string name="search_recursive_pending">Searching subfolders…</string>
+    <string name="search_recursive_running">Searching subfolders…</string>
+    <string name="search_match_count">%1$d matches</string>
+    <string name="search_capped_results">Showing first %1$d matches — refine query</string>
+    <string name="search_timed_out_partial">Timed out — %1$d matches found</string>
+    <string name="global_search">Search All Remotes</string>
+    <string name="global_search_hint">Search files across all remotes…</string>
+    <string name="global_search_filter_all">All</string>
+    <string name="global_search_filter_files">Files</string>
+    <string name="global_search_filter_folders">Folders</string>
+    <string name="global_search_progress">Searching %1$d/%2$d remotes · %3$d matches</string>
+    <string name="global_search_done">Searched %1$d remotes · %2$d matches</string>
+    <string name="global_search_done_with_errors">Searched %1$d remotes · %2$d matches · %3$d error(s)</string>
+    <string name="global_search_empty_prompt">Type to search files and folders across all remotes</string>
+    <string name="global_search_open_folder">Open containing folder</string>
+    <string name="global_search_no_remotes">No remotes configured yet</string>
+
+    <!-- Security / Password Vault -->
+    <string name="security_settings_header">Security &amp; Vault</string>
+    <string name="security_settings_description">Password vault, auto-lock, and screenshot protection</string>
+    <string name="vault_enable_title">Password Vault</string>
+    <string name="vault_enable_summary">Encrypt rclone config, tasks, triggers, and sensitive settings with Argon2id + AES-256-GCM</string>
+    <string name="vault_enabled_summary">Enabled — data is encrypted with a non-recoverable key</string>
+    <string name="vault_setup_warning">Your password and derived key are never stored anywhere. Only a 64-byte random salt is saved. If you forget your password, your encrypted data cannot be recovered.</string>
+    <string name="vault_password_hint">Master password (min 8 characters)</string>
+    <string name="vault_password_confirm_hint">Confirm master password</string>
+    <string name="vault_password_too_short">Password must be at least 8 characters</string>
+    <string name="vault_password_mismatch">Passwords do not match</string>
+    <string name="vault_password_current_hint">Current master password</string>
+    <string name="vault_password_new_hint">New master password (min 8 characters)</string>
+    <string name="vault_change_password_title">Change Vault Password</string>
+    <string name="vault_change_password_summary">Re-encrypt vault with a new password and fresh 64-byte salt</string>
+    <string name="vault_disable_title">Disable Vault</string>
+    <string name="vault_disable_summary">Decrypt data and remove password protection</string>
+    <string name="vault_lock_now_title">Lock Vault Now</string>
+    <string name="vault_lock_now_summary">Wipe decrypted files and key from memory immediately</string>
+    <string name="vault_autolock_title">Auto-lock timeout</string>
+    <string name="vault_flag_secure_title">Block screenshots &amp; recents preview</string>
+    <string name="vault_flag_secure_summary">Prevent screenshots and hide app contents in the task switcher</string>
+    <string name="vault_unlock_title">Unlock Syncubus</string>
+    <string name="vault_unlock_subtitle">Enter your master password to decrypt your vault and remotes.</string>
+    <string name="vault_unlock_button">Unlock</string>
+    <string name="vault_unlocking">Deriving key &amp; unlocking…</string>
+    <string name="vault_wrong_password">Incorrect password</string>
+    <string name="vault_backoff_wait">Too many failed attempts. Wait %1$ds before trying again.</string>
+    <string name="vault_setup_success">Vault enabled and data encrypted</string>
+    <string name="vault_change_success">Vault password updated</string>
+    <string name="vault_disable_success">Vault disabled</string>
+    <string name="vault_locked_notification_title">Vault locked — sync skipped</string>
+    <string name="vault_locked_notification_text">Unlock Syncubus to run scheduled sync tasks.</string>
+    <string name="vault_strength_weak">Strength: Weak</string>
+    <string name="vault_strength_fair">Strength: Fair</string>
+    <string name="vault_strength_strong">Strength: Strong</string>
+    <string name="vault_strength_excellent">Strength: Very strong</string>
+    <string name="vault_export_password_title">Encrypt backup export?</string>
+    <string name="vault_export_password_message">Your backup will be encrypted with Argon2id + AES-256-GCM using your vault password.</string>
+    <string name="vault_import_password_title">Encrypted backup</string>
+    <string name="vault_import_password_message">Enter the password used to encrypt this backup.</string>
+    <string name="vault_import_failed">Could not decrypt backup — wrong password or corrupted file.</string>
+
+    <!-- Theme -->
+    <string name="pref_dynamic_colors_title">Dynamic Colors (Material You)</string>
+    <string name="pref_dynamic_colors_summary">Use wallpaper colors on Android 12+ instead of the Syncubus Violet &amp; Cyan theme</string>
 </resources>

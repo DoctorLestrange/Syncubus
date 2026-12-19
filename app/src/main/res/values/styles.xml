@@ -29,14 +29,14 @@
     <!-- Card Styles need to be applied to the card directly.-->
     <style name="MainViewToolbar">
         <item name="cardBackgroundColor">?attr/colorPrimary</item>
-        <item name="android:textColor">?attr/colorOnSecondary</item>
-        <item name="android:tint">?attr/colorOnSecondary</item>
-        <item name="tint">?attr/colorOnSecondary</item>
-        <item name="iconTint">?attr/colorOnSecondary</item>
-        <item name="actionMenuTextColor">?attr/colorOnSecondary</item>
-        <item name="android:actionMenuTextColor">?attr/colorOnSecondary</item>
-        <item name="popupTheme">@style/MainViewToolbarOverflowMenu</item>
-        <item name="android:textColorPrimary">?attr/colorOnSecondary</item>
+        <item name="android:textColor">?attr/colorOnPrimary</item>
+        <item name="android:tint">?attr/colorOnPrimary</item>
+        <item name="tint">?attr/colorOnPrimary</item>
+        <item name="iconTint">?attr/colorOnPrimary</item>
+        <item name="actionMenuTextColor">?attr/colorOnPrimary</item>
+        <item name="android:actionMenuTextColor">?attr/colorOnPrimary</item>
+        <item name="popupTheme">@style/ThemeOverlay.Material3.DayNight</item>
+        <item name="android:textColorPrimary">?attr/colorOnPrimary</item>
     </style>
 
     <style name="MainViewToolbarOverflowMenu" parent="ThemeOverlay.AppCompat.Dark.ActionBar">
@@ -93,6 +93,6 @@
         <item name="cornerSize">@dimen/dialogCornerRadius</item>
     </style>
     <style name="BreadcrumbText" parent="">
-        <item name="android:textColor">@color/md_theme_light_background</item>
+        <item name="android:textColor">?attr/colorOnPrimary</item>
     </style>
 </resources>

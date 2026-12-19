@@ -1,7 +1,7 @@
 # Syncubus - Rclone for Android
 <img src="assets/logo_icon.png" alt="Syncubus logo" width="128" />
 
-[![license: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://github.com/DoctorLestrange/Syncubus/blob/master/LICENSE) [![GitHub release](https://img.shields.io/github/v/release/DoctorLestrange/Syncubus?include_prereleases)](https://github.com/DoctorLestrange/Syncubus/releases/latest) [![version: v0.0.1](https://img.shields.io/badge/version-v0.0.1-purple.svg)](https://github.com/DoctorLestrange/Syncubus/releases)
+[![license: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://github.com/DoctorLestrange/Syncubus/blob/master/LICENSE) [![GitHub release](https://img.shields.io/github/v/release/DoctorLestrange/Syncubus?include_prereleases)](https://github.com/DoctorLestrange/Syncubus/releases/latest) [![version: v0.1.0](https://img.shields.io/badge/version-v0.1.0-purple.svg)](https://github.com/DoctorLestrange/Syncubus/releases)
 
 A cloud file manager for Android, powered by rclone. Maintained by [DoctorLestrange](https://github.com/DoctorLestrange).
 
