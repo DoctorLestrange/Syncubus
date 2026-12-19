@@ -16,12 +16,15 @@ public class Importer {
 
 
     public static void importJson(String json, Context context) throws JSONException {
+        ArrayList<Trigger> triggers = createTriggerlist(json);
+        ArrayList<Task> tasks = createTasklist(json);
+
         DatabaseHandler dbHandler = new DatabaseHandler(context);
         dbHandler.deleteEveryting();
-        for(Trigger trigger : createTriggerlist(json)){
+        for (Trigger trigger : triggers) {
             dbHandler.createTrigger(trigger);
         }
-        for(Task task : createTasklist(json)){
+        for (Task task : tasks) {
             dbHandler.createTask(task);
         }
     }

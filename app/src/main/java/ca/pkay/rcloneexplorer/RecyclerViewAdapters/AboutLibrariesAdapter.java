@@ -71,7 +71,7 @@ public class AboutLibrariesAdapter extends RecyclerView.Adapter<RecyclerView.Vie
         final String libraryLicenceUrl = libraryLicenceUrls.get(libraryName);
 
         holder.libraryName.setText(libraryName);
-        if (libraryUrl != null) {
+        if (libraryLicence != null) {
             holder.libraryLicence.setText(libraryLicence);
         }
         if (libraryUrl != null) {

@@ -78,46 +78,46 @@ public class SharedPreferencesBackup {
         SharedPreferences.Editor editor = sharedPreferences.edit();
 
         //General Settings
-        editor.putBoolean(context.getString(R.string.pref_key_show_thumbnails), jsonObject.getBoolean("showThumbnails"));
-        editor.putBoolean(context.getString(R.string.pref_key_wifi_only_transfers), jsonObject.getBoolean("isWifiOnly"));
-        editor.putBoolean(context.getString(R.string.pref_key_use_proxy), jsonObject.getBoolean("useProxy"));
+        editor.putBoolean(context.getString(R.string.pref_key_show_thumbnails), jsonObject.optBoolean("showThumbnails", false));
+        editor.putBoolean(context.getString(R.string.pref_key_wifi_only_transfers), jsonObject.optBoolean("isWifiOnly", false));
+        editor.putBoolean(context.getString(R.string.pref_key_use_proxy), jsonObject.optBoolean("useProxy", false));
         editor.putBoolean(context.getString(R.string.shared_preferences_allow_sync_trigger_while_idle), jsonObject.optBoolean("allowWhileIdle", false));
-        editor.putString(context.getString(R.string.pref_key_proxy_protocol), jsonObject.getString("proxyProtocol"));
-        editor.putString(context.getString(R.string.pref_key_proxy_host), jsonObject.getString("proxyHost"));
-        editor.putInt(context.getString(R.string.pref_key_proxy_port), jsonObject.getInt("proxyPort"));
-        editor.putString(context.getString(R.string.pref_key_proxy_username), jsonObject.getString("proxyUser"));
+        editor.putString(context.getString(R.string.pref_key_proxy_protocol), jsonObject.optString("proxyProtocol", "http"));
+        editor.putString(context.getString(R.string.pref_key_proxy_host), jsonObject.optString("proxyHost", "localhost"));
+        editor.putInt(context.getString(R.string.pref_key_proxy_port), jsonObject.optInt("proxyPort", 8080));
+        editor.putString(context.getString(R.string.pref_key_proxy_username), jsonObject.optString("proxyUser", ""));
 
         // File Access
-        editor.putBoolean(context.getString(R.string.pref_key_enable_saf), jsonObject.getBoolean("safEnabled"));
-        editor.putBoolean(context.getString(R.string.pref_key_refresh_local_aliases), jsonObject.getBoolean("refreshLaEnabled"));
-        editor.putBoolean(context.getString(R.string.pref_key_enable_vcp), jsonObject.getBoolean("vcpEnabled"));
-        editor.putBoolean(context.getString(R.string.pref_key_vcp_declare_local), jsonObject.getBoolean("vcpDeclareLocal"));
-        editor.putBoolean(context.getString(R.string.pref_key_vcp_grant_all), jsonObject.getBoolean("vcpGrantAll"));
+        editor.putBoolean(context.getString(R.string.pref_key_enable_saf), jsonObject.optBoolean("safEnabled", false));
+        editor.putBoolean(context.getString(R.string.pref_key_refresh_local_aliases), jsonObject.optBoolean("refreshLaEnabled", true));
+        editor.putBoolean(context.getString(R.string.pref_key_enable_vcp), jsonObject.optBoolean("vcpEnabled", false));
+        editor.putBoolean(context.getString(R.string.pref_key_vcp_declare_local), jsonObject.optBoolean("vcpDeclareLocal", true));
+        editor.putBoolean(context.getString(R.string.pref_key_vcp_grant_all), jsonObject.optBoolean("vcpGrantAll", false));
 
         // Look and Feel
-        // The type changed. So we try to use boolean first, and if it fails we use the proper int
-        Object darkTheme = jsonObject.get("isDarkTheme");
-        int valueForTheme;
+        // The type changed across versions; handle String, Boolean, Number, or missing safely
+        Object darkTheme = jsonObject.opt("isDarkTheme");
+        int valueForTheme = FOLLOW_SYSTEM;
         if (darkTheme instanceof String) {
-            valueForTheme = Integer.parseInt((String) darkTheme);
-        } else {
-           if((boolean) darkTheme) {
-               valueForTheme = DARK;
-           } else {
-               valueForTheme = LIGHT;
-           }
-            editor.putString(context.getString(R.string.pref_key_theme), String.valueOf(valueForTheme));
+            try {
+                valueForTheme = Integer.parseInt((String) darkTheme);
+            } catch (NumberFormatException ignored) {
+                valueForTheme = FOLLOW_SYSTEM;
+            }
+        } else if (darkTheme instanceof Boolean) {
+            valueForTheme = ((Boolean) darkTheme) ? DARK : LIGHT;
+        } else if (darkTheme instanceof Number) {
+            valueForTheme = ((Number) darkTheme).intValue();
         }
-
         editor.putString(context.getString(R.string.pref_key_theme), String.valueOf(valueForTheme));
 
-        editor.putBoolean(context.getString(R.string.pref_key_wrap_filenames), jsonObject.getBoolean("isWrapFilenames"));
+        editor.putBoolean(context.getString(R.string.pref_key_wrap_filenames), jsonObject.optBoolean("isWrapFilenames", true));
 
         // Notifications
-        editor.putBoolean(context.getString(R.string.pref_key_app_updates), jsonObject.getBoolean("appUpdates"));
+        editor.putBoolean(context.getString(R.string.pref_key_app_updates), jsonObject.optBoolean("appUpdates", false));
 
         // Logging
-        editor.putBoolean(context.getString(R.string.pref_key_logs), jsonObject.getBoolean("useLogs"));
+        editor.putBoolean(context.getString(R.string.pref_key_logs), jsonObject.optBoolean("useLogs", false));
 
         editor.apply();
     }

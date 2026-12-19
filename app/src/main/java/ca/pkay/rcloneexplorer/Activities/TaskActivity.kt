@@ -8,6 +8,7 @@ import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.fragment.app.Fragment
+import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.FilePicker
 import ca.pkay.rcloneexplorer.Fragments.FolderSelectorCallback
@@ -60,21 +61,21 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
                 } catch (e: UnsupportedEncodingException) {
                 }
 
-                // Todo: check if this provider is still valid; search other occurences
-                Log.e("TaskActivity provider", "recieved path: $path")
-                val provider = "content://io.github.x0b.rcx.vcp/tree/rclone/remotes/"
+                Log.d("TaskActivity provider", "received path: $path")
+                val provider = "content://${BuildConfig.VCP_AUTHORITY}/tree/rclone/remotes/"
                 if (path.startsWith(provider)) {
-                    val parts = path.substring(provider.length).split(":").toTypedArray()
-                    remotePath.setText(parts[1])
-                    var i = 0
-                    for (remote in remoteItems) {
-                        if (remote == parts[0]) {
-                            remoteDropdown.setSelection(i)
+                    val parts = path.substring(provider.length).split(":", limit = 2)
+                    if (parts.size >= 2) {
+                        remotePath.setText(parts[1])
+                        val index = remoteItems.indexOf(parts[0])
+                        if (index >= 0) {
+                            remoteDropdown.setSelection(index)
                         }
-                        i++
+                    } else {
+                        Toasty.error(this, "Invalid Syncubus remote path.").show()
                     }
                 } else {
-                    Toasty.error(this, "This Remote is not a RCX-Remote.").show()
+                    Toasty.error(this, "This remote is not a Syncubus remote.").show()
                 }
             }
         }

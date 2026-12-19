@@ -1263,7 +1263,10 @@ public class Rclone {
     public Uri searchExternalConfig(){
         File[] extDir = context.getExternalFilesDirs(null);
         for(File dir : extDir){
-            File file = new File(dir + "/rclone.conf");
+            if (dir == null) {
+                continue;
+            }
+            File file = new File(dir, "rclone.conf");
             if(file.exists() && isValidConfig(file.getAbsolutePath())){
                 return Uri.fromFile(file);
             }
@@ -1415,38 +1418,38 @@ public class Rclone {
         OutputStream outputStream = context.getContentResolver().openOutputStream(uri);
 
         if (inputStream == null || outputStream == null) {
+            if (inputStream != null) {
+                inputStream.close();
+            }
+            if (outputStream != null) {
+                outputStream.close();
+            }
             return;
         }
         char[] buffer = new char[4096];
         StringBuilder out = new StringBuilder();
-        Reader in = new InputStreamReader(inputStream, StandardCharsets.UTF_8);
-        for (int numRead; (numRead = in.read(buffer, 0, buffer.length)) > 0; ) {
-            out.append(buffer, 0, numRead);
-        }
-
-        ZipOutputStream zos = new ZipOutputStream(outputStream);
-        try {
+        try (InputStream is = inputStream;
+             Reader in = new InputStreamReader(is, StandardCharsets.UTF_8);
+             OutputStream os = outputStream;
+             ZipOutputStream zos = new ZipOutputStream(os)) {
+            for (int numRead; (numRead = in.read(buffer, 0, buffer.length)) > 0; ) {
+                out.append(buffer, 0, numRead);
+            }
             ZipEntry zipEntry = new ZipEntry("rcx.json");
             zos.putNextEntry(zipEntry);
-            zos.write(Exporter.create(this.context).getBytes());
+            zos.write(Exporter.create(this.context).getBytes(StandardCharsets.UTF_8));
             zos.closeEntry();
             zipEntry = new ZipEntry("rcx.prefs");
             zos.putNextEntry(zipEntry);
-            zos.write(SharedPreferencesBackup.export(context).getBytes());
+            zos.write(SharedPreferencesBackup.export(context).getBytes(StandardCharsets.UTF_8));
             zos.closeEntry();
             zipEntry = new ZipEntry("rclone.conf");
             zos.putNextEntry(zipEntry);
-            zos.write(out.toString().getBytes());
+            zos.write(out.toString().getBytes(StandardCharsets.UTF_8));
             zos.closeEntry();
-        }
-        catch (Exception e) {
-            // unable to write zip
-        }
-        finally {
-            zos.close();
-            inputStream.close();
-            outputStream.flush();
-            outputStream.close();
+            zos.finish();
+        } catch (org.json.JSONException e) {
+            throw new IOException("Failed to serialize configuration backup", e);
         }
     }
 
