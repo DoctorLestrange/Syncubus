@@ -97,7 +97,7 @@
             android:foregroundServiceType="dataSync" />
         <service
             android:name=".Services.TriggerService"
-            android:exported="true"
+            android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service
             android:name=".Services.RcdService"

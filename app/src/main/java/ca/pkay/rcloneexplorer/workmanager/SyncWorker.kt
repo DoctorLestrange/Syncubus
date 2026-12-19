@@ -79,9 +79,12 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     @Volatile
     private var receiverRegistered = false
 
+    @Volatile
     private var sRcloneProcess: Process? = null
     private val statusObject = StatusObject(mContext)
+    @Volatile
     private var failureReason = FAILURE_REASON.NO_FAILURE
+    @Volatile
     private var endNotificationAlreadyPosted = false
     private var silentRun = false
     private val ongoingNotificationID = Random().nextInt()
@@ -134,7 +137,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                 mTask = ephemeralTask
                 handleTask()
                 postSync()
-                Result.success()
+                if (failureReason == FAILURE_REASON.NO_FAILURE) Result.success() else Result.failure()
             } else {
                 failureReason = FAILURE_REASON.NO_TASK
                 postSync()
@@ -190,7 +193,9 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                 mTask.md5sum
             )
             handleSync(mTitle)
-            sendUploadFinishedBroadcast(remoteItem.name, mTask.remotePath)
+            if (failureReason == FAILURE_REASON.NO_FAILURE) {
+                sendUploadFinishedBroadcast(remoteItem.name, mTask.remotePath)
+            }
         }
     }
 
@@ -233,12 +238,21 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                 FLog.e(TAG, "onHandleIntent: error reading stdout", e)
             }
             try {
-                localProcessReference.waitFor()
+                val exitCode = localProcessReference.waitFor()
+                if (exitCode != 0 && failureReason == FAILURE_REASON.NO_FAILURE) {
+                    failureReason = FAILURE_REASON.RCLONE_ERROR
+                }
             } catch (e: InterruptedException) {
                 FLog.e(TAG, "onHandleIntent: error waiting for process", e)
+                if (failureReason == FAILURE_REASON.NO_FAILURE) {
+                    failureReason = FAILURE_REASON.CANCELLED
+                }
             }
         } else {
             log("Sync: No Rclone Process!")
+            if (failureReason == FAILURE_REASON.NO_FAILURE) {
+                failureReason = FAILURE_REASON.RCLONE_ERROR
+            }
         }
         mNotificationManager.cancelSyncNotification(ongoingNotificationID)
     }
@@ -257,6 +271,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         when (failureReason) {
             FAILURE_REASON.NO_FAILURE -> {
                 showSuccessNotification(notificationId)
+                endNotificationAlreadyPosted = true
                 return
             }
             FAILURE_REASON.CANCELLED -> {
