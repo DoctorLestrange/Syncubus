@@ -1,3 +1,14 @@
+### 0.1.1
+* **Fix:** Preserved explicit task and trigger IDs when unlocking the Password Vault so scheduled triggers and Tasker/ADB intents stay intact across lock/unlock cycles
+* **Fix:** Made Password Vault password changes atomic using staged `.rekey` files, enforced brute-force backoff in `verifyPassword()`, deleted `rclone.conf.enc` when the last remote is removed, and flushed/wiped sensitive preferences synchronously (`commit()`)
+* **Fix:** Enforced vault lock redirect across all activities on resume (`SyncubusApplication`), deferred `MainActivity` initialization until after unlock, added missing `return` after onboarding redirect, and added KDF upper bounds and POSIX-safe atomic file writes in `VaultCrypto`
+* **Fix:** Prevented duplicate concurrent Argon2id dialogs and surfaced backoff wait messages in **Security & Vault** settings
+* **Fix:** Made `RemoteSearchEngine` stderr buffering and total match capping thread-safe, normalized trailing slashes in result paths, and added `searchGeneration` counters in **Global Search** and **File Explorer** to ignore stale results
+* **Fix:** Reported non-zero `rclone` sync exit codes and null processes accurately in `SyncWorker`, guarded cross-thread worker flags with `@Volatile`, prevented late cancelled notifications after success, and restricted `TriggerService` to `exported="false"`
+* **Docs:** Overhauled `README.md`, replaced the old website link with a comprehensive `USAGE.md` guide, and updated the release badge
+
+***
+
 ### 0.1.0
 * **New:** Non-recoverable **Password Vault** powered by **Argon2id** (64 MiB, 64-byte random salt) + **AES-256-GCM** encrypting `rclone.conf`, tasks, triggers, and sensitive settings — no password, hash, or key is ever stored on disk
 * **New:** **Global Search** across all remotes with streaming results, remote & type filters, concurrency limits, and direct jump to containing folder
