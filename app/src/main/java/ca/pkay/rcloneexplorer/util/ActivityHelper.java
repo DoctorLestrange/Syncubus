@@ -51,7 +51,10 @@ public class ActivityHelper {
             }
             fragment.startActivityForResult(intent, requestCode);
         } catch (ActivityNotFoundException e) {
-            showErrorToast(fragment.getContext(), intent);
+            Context ctx = fragment.getContext();
+            if (ctx != null) {
+                showErrorToast(ctx, intent);
+            }
         }
     }
 
@@ -106,9 +109,9 @@ public class ActivityHelper {
     public static boolean isDarkTheme(Context context) {
         String mode = PreferenceManager.getDefaultSharedPreferences(context).getString(context.getString(R.string.pref_key_theme), String.valueOf(FOLLOW_SYSTEM));
 
-        if(mode.equals(String.valueOf(LIGHT))) {
+        if(String.valueOf(LIGHT).equals(mode)) {
             return false;
-        } else if(mode.equals(String.valueOf(DARK))) {
+        } else if(String.valueOf(DARK).equals(mode)) {
             return true;
         } else {
             Configuration config = context.getApplicationContext().getResources().getConfiguration();
@@ -126,9 +129,9 @@ public class ActivityHelper {
     public static void applyDarkMode(Activity activity) {
         String mode = PreferenceManager.getDefaultSharedPreferences(activity).getString(activity.getString(R.string.pref_key_theme), String.valueOf(FOLLOW_SYSTEM));
 
-        if(mode.equals(String.valueOf(LIGHT))) {
+        if(String.valueOf(LIGHT).equals(mode)) {
             AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO);
-        } else if(mode.equals(String.valueOf(DARK))) {
+        } else if(String.valueOf(DARK).equals(mode)) {
             AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
         } else {
             AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM);

@@ -7,7 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 import android.net.wifi.WifiManager
+import android.os.Build
 import androidx.annotation.StringRes
+import androidx.core.content.ContextCompat
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
 import androidx.work.ForegroundInfo
@@ -73,6 +75,8 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     // States
     private val sIsLoggingEnabled = mPreferences.getBoolean(getString(R.string.pref_key_logs), false)
     private var sConnectivityChanged = false
+    @Volatile
+    private var receiverRegistered = false
 
     private var sRcloneProcess: Process? = null
     private val statusObject = StatusObject(mContext)
@@ -120,17 +124,20 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             }
         }
 
-        if (ephemeralTask != null) {
-            mTask = ephemeralTask
-            handleTask()
-            postSync()
-        } else {
-            postSync()
-            return Result.failure()
+        return try {
+            if (ephemeralTask != null) {
+                mTask = ephemeralTask
+                handleTask()
+                postSync()
+                Result.success()
+            } else {
+                failureReason = FAILURE_REASON.NO_TASK
+                postSync()
+                Result.failure()
+            }
+        } finally {
+            unregisterConnectivityReceiver()
         }
-
-        // Indicate whether the work finished successfully with the Result
-        return Result.success()
     }
 
     override fun onStopped() {
@@ -143,8 +150,22 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
     private fun finishWork() {
         sRcloneProcess?.destroy()
-        mContext.unregisterReceiver(connectivityChangeBroadcastReceiver)
+        unregisterConnectivityReceiver()
         postSync()
+    }
+
+    @Synchronized
+    private fun unregisterConnectivityReceiver() {
+        if (!receiverRegistered) {
+            return
+        }
+        try {
+            mContext.unregisterReceiver(connectivityChangeBroadcastReceiver)
+        } catch (e: IllegalArgumentException) {
+            log("Connectivity receiver already unregistered")
+        } finally {
+            receiverRegistered = false
+        }
     }
 
     private fun handleTask() {
@@ -261,10 +282,11 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
     private fun showCancelledNotification(notificationId: Int) {
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_failed_cancelled))
+        val taskId = if (::mTask.isInitialized) mTask.id else -1L
         mNotificationManager.showCancelledNotificationOrReport(
             mTitle,
             notificationId,
-            mTask.id
+            taskId
         )
     }
 
@@ -332,11 +354,12 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             notifyTitle = mContext.getString(R.string.operation_failed_cancelled)
         }
         SyncLog.error(mContext, notifyTitle, "$mTitle: $text")
+        val taskId = if (::mTask.isInitialized) mTask.id else -1L
         mNotificationManager.showFailedNotificationOrReport(
             mTitle,
             text,
             notificationId,
-            mTask.id
+            taskId
         )
     }
 
@@ -398,7 +421,12 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     // ongoing notification.
     private fun updateForegroundNotification(notification: Notification?) {
         notification?.let {
-            setForegroundAsync(ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC))
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                ForegroundInfo(ongoingNotificationID, it)
+            }
+            setForegroundAsync(info)
         }
     }
 
@@ -411,10 +439,20 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         return mContext.getString(resId)
     }
 
+    @Synchronized
     private fun registerBroadcastReceivers() {
+        if (receiverRegistered) {
+            return
+        }
         val intentFilter = IntentFilter()
         intentFilter.addAction(WifiManager.SUPPLICANT_CONNECTION_CHANGE_ACTION)
-        mContext.registerReceiver(connectivityChangeBroadcastReceiver, intentFilter)
+        ContextCompat.registerReceiver(
+            mContext,
+            connectivityChangeBroadcastReceiver,
+            intentFilter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        receiverRegistered = true
     }
 
     private val connectivityChangeBroadcastReceiver: BroadcastReceiver =

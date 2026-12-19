@@ -10,6 +10,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Parcel
 import androidx.annotation.StringRes
+import androidx.core.content.ContextCompat
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
 import androidx.work.ForegroundInfo
@@ -74,6 +75,8 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     // States
     private val sIsLoggingEnabled = mPreferences.getBoolean(getString(R.string.pref_key_logs), false)
     private var sConnectivityChanged = false
+    @Volatile
+    private var receiverRegistered = false
 
     private var sRcloneProcess: Process? = null
     private val statusObject = StatusObject(mContext)
@@ -86,41 +89,48 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     private var mTitle: String = mNotificationManager?.initialTitle ?: ""
 
     override fun doWork(): Result {
+        if (!inputData.keyValueMap.containsKey(EPHEMERAL_TYPE)) {
+            log("Critical: No valid ephemeral type passed!")
+            return Result.failure()
+        }
+
+        val typeString = inputData.getString(EPHEMERAL_TYPE).orEmpty()
+        val type = try {
+            Type.valueOf(typeString)
+        } catch (e: IllegalArgumentException) {
+            log("Critical: Unknown ephemeral type '$typeString'")
+            return Result.failure()
+        }
+
+        mNotificationManager = prepareNotificationManager(type)
+        mTitle = mNotificationManager?.initialTitle ?: ""
+        mNotificationManager?.setCancelId(id)
 
         registerBroadcastReceivers()
-
-        updateForegroundNotification(mNotificationManager?.updateNotification(
-            mTitle,
-            mTitle,
-            ArrayList(),
-            0,
-            ongoingNotificationID
-        ))
-
-        if (inputData.keyValueMap.containsKey(EPHEMERAL_TYPE)){
-            val type = Type.valueOf(inputData.getString(EPHEMERAL_TYPE) ?: "")
-            mNotificationManager = prepareNotificationManager(type)
+        return try {
+            updateForegroundNotification(
+                mNotificationManager?.updateNotification(
+                    mTitle,
+                    mTitle,
+                    ArrayList(),
+                    0,
+                    ongoingNotificationID
+                )
+            )
 
             val remoteItem = getRemoteitemFromParcel(REMOTE)
-            if(remoteItem == null){
+            if (remoteItem == null) {
                 log("$REMOTE: No valid remote was passed!")
                 return Result.failure()
             }
 
-            mNotificationManager?.setCancelId(id)
-            if(preconditionsMet()) {
+            if (preconditionsMet()) {
                 // do not instantiate rclone when you dont want it to run.
                 // It will immediately run!
-                when(type){
+                when (type) {
                     Type.DOWNLOAD -> {
                         val target = inputData.getString(DOWNLOAD_TARGETPATH)
                         val fileItem = getFileitemFromParcel(DOWNLOAD_SOURCE)
-
-                        if(fileItem == null){
-                            log("$DOWNLOAD_SOURCE: No valid target was passed!")
-                            return Result.failure()
-                        }
-
                         sRcloneProcess = Rclone(mContext).downloadFile(
                             remoteItem,
                             fileItem,
@@ -130,7 +140,6 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                     Type.UPLOAD -> {
                         val target = inputData.getString(UPLOAD_TARGETPATH)
                         val file = inputData.getString(UPLOAD_FILE)
-
                         sRcloneProcess = Rclone(mContext).uploadFile(
                             remoteItem,
                             target,
@@ -140,12 +149,6 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                     Type.MOVE -> {
                         val target = inputData.getString(MOVE_TARGETPATH)
                         val fileItem = getFileitemFromParcel(MOVE_FILE)
-
-                        if(fileItem == null){
-                            log("$MOVE_FILE: No valid target was passed!")
-                            return Result.failure()
-                        }
-
                         sRcloneProcess = Rclone(mContext).moveTo(
                             remoteItem,
                             fileItem,
@@ -154,12 +157,6 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                     }
                     Type.DELETE -> {
                         val fileItem = getFileitemFromParcel(DELETE_FILE)
-
-                        if(fileItem == null){
-                            log("$DELETE_FILE: No valid target was passed!")
-                            return Result.failure()
-                        }
-
                         sRcloneProcess = Rclone(mContext).deleteItems(
                             remoteItem,
                             fileItem
@@ -174,11 +171,10 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             }
 
             postSync()
-            // Indicate whether the work finished successfully with the Result
-            return Result.success()
+            Result.success()
+        } finally {
+            unregisterConnectivityReceiver()
         }
-        log("Critical: No valid ephemeral type passed!")
-        return Result.failure()
     }
 
     override fun onStopped() {
@@ -191,8 +187,22 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
 
     private fun finishWork() {
         sRcloneProcess?.destroy()
-        mContext.unregisterReceiver(connectivityChangeBroadcastReceiver)
+        unregisterConnectivityReceiver()
         postSync()
+    }
+
+    @Synchronized
+    private fun unregisterConnectivityReceiver() {
+        if (!receiverRegistered) {
+            return
+        }
+        try {
+            mContext.unregisterReceiver(connectivityChangeBroadcastReceiver)
+        } catch (e: IllegalArgumentException) {
+            log("Connectivity receiver already unregistered")
+        } finally {
+            receiverRegistered = false
+        }
     }
 
     fun prepareNotificationManager(type: Type): WorkerNotification {
@@ -378,11 +388,13 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     // Creates an instance of ForegroundInfo which can be used to update the
     // ongoing notification.
     private fun updateForegroundNotification(notification: Notification?) {
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            notification?.let {
-                setForegroundAsync(ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC))
+        notification?.let {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                ForegroundInfo(ongoingNotificationID, it)
             }
+            setForegroundAsync(info)
         }
     }
 
@@ -399,10 +411,20 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         }
     }
 
+    @Synchronized
     private fun registerBroadcastReceivers() {
+        if (receiverRegistered) {
+            return
+        }
         val intentFilter = IntentFilter()
         intentFilter.addAction(WifiManager.SUPPLICANT_CONNECTION_CHANGE_ACTION)
-        mContext.registerReceiver(connectivityChangeBroadcastReceiver, intentFilter)
+        ContextCompat.registerReceiver(
+            mContext,
+            connectivityChangeBroadcastReceiver,
+            intentFilter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        receiverRegistered = true
     }
 
     private val connectivityChangeBroadcastReceiver: BroadcastReceiver =
@@ -425,9 +447,13 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         }
 
         val parcel = Parcel.obtain()
-        parcel.unmarshall(sourceParcelByteArray, 0, sourceParcelByteArray.size)
-        parcel.setDataPosition(0)
-        return FileItem.CREATOR.createFromParcel(parcel)
+        return try {
+            parcel.unmarshall(sourceParcelByteArray, 0, sourceParcelByteArray.size)
+            parcel.setDataPosition(0)
+            FileItem.CREATOR.createFromParcel(parcel)
+        } finally {
+            parcel.recycle()
+        }
     }
 
     private fun getRemoteitemFromParcel(key: String): RemoteItem? {
@@ -439,9 +465,13 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         }
 
         val parcel = Parcel.obtain()
-        parcel.unmarshall(sourceParcelByteArray, 0, sourceParcelByteArray.size)
-        parcel.setDataPosition(0)
-        return RemoteItem.CREATOR.createFromParcel(parcel)
+        return try {
+            parcel.unmarshall(sourceParcelByteArray, 0, sourceParcelByteArray.size)
+            parcel.setDataPosition(0)
+            RemoteItem.CREATOR.createFromParcel(parcel)
+        } finally {
+            parcel.recycle()
+        }
     }
 
     private fun getCurrentFile(): FileItem {

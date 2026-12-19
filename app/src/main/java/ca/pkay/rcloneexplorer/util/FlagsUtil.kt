@@ -17,7 +17,7 @@ class FlagsUtil {
 
         fun getFlagImmutable(flag: Int) : Int {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                PendingIntent.FLAG_IMMUTABLE and flag
+                PendingIntent.FLAG_IMMUTABLE or flag
             } else {
                 flag
             }

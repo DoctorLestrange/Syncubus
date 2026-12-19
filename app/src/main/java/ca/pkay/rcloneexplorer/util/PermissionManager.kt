@@ -107,15 +107,24 @@ class PermissionManager(private var mContext: Context) {
     }
 
     fun requestAlarms() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return
+        }
         val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
         intent.data = Uri.parse("package:" + mContext.packageName)
-        mContext.startActivity(intent)
+        if (mContext !is Activity) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ActivityHelper.tryStartActivity(mContext, intent)
     }
 
     fun requestBatteryOptimizationException() {
         val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
         intent.data = Uri.parse("package:" + mContext.packageName)
-        mContext.startActivity(intent)
+        if (mContext !is Activity) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ActivityHelper.tryStartActivity(mContext, intent)
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
