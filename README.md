@@ -1,8 +1,6 @@
 <div align="center">
 
-<img src="assets/logo_icon.png" alt="Syncubus logo" width="128" />
-
-# Syncubus
+<img src="assets/syncubus_banner.svg" alt="Syncubus" width="560" />
 
 **A modern, encrypted cloud file manager for Android — powered by rclone.**
 
