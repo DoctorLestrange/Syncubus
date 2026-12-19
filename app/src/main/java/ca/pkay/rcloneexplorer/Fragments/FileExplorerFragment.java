@@ -29,6 +29,7 @@ import android.view.animation.Animation;
 import android.view.animation.AnimationUtils;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -95,7 +96,6 @@ import android.os.Looper;
 import android.view.inputmethod.EditorInfo;
 import android.widget.ProgressBar;
 import com.google.android.material.chip.Chip;
-import java.util.HashMap;
 import ca.pkay.rcloneexplorer.search.RemoteSearchEngine;
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager;
 import ca.pkay.rcloneexplorer.workmanager.SyncManager;

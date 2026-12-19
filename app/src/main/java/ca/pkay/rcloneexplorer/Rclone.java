@@ -183,15 +183,24 @@ public class Rclone {
         // ref: https://github.com/rclone/rclone/issues/2446
         environmentValues.add("RCLONE_LOCAL_NO_SET_MODTIME=true");
 
-        // Allow the caller to overwrite any option for special cases (no ConcurrentModificationException)
+        // Allow the caller to overwrite any option for special cases (API 23-safe, no ConcurrentModificationException)
         if (overwriteOptions != null && overwriteOptions.length > 0) {
             for (String overwrite : overwriteOptions) {
+                if (overwrite == null) {
+                    continue;
+                }
                 int eq = overwrite.indexOf('=');
                 if (eq <= 0) {
                     continue;
                 }
                 String keyPrefix = overwrite.substring(0, eq + 1);
-                environmentValues.removeIf(existing -> existing.startsWith(keyPrefix));
+                Iterator<String> iter = environmentValues.iterator();
+                while (iter.hasNext()) {
+                    String existing = iter.next();
+                    if (existing != null && existing.startsWith(keyPrefix)) {
+                        iter.remove();
+                    }
+                }
                 environmentValues.add(overwrite);
             }
         }
