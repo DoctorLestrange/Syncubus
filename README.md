@@ -1,120 +1,171 @@
-# Syncubus - Rclone for Android
+<div align="center">
+
 <img src="assets/logo_icon.png" alt="Syncubus logo" width="128" />
 
-[![license: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://github.com/DoctorLestrange/Syncubus/blob/master/LICENSE) [![GitHub release](https://img.shields.io/github/v/release/DoctorLestrange/Syncubus?include_prereleases)](https://github.com/DoctorLestrange/Syncubus/releases/latest) [![version: v0.1.0](https://img.shields.io/badge/version-v0.1.0-purple.svg)](https://github.com/DoctorLestrange/Syncubus/releases)
+# Syncubus
 
-A cloud file manager for Android, powered by rclone. Maintained by [DoctorLestrange](https://github.com/DoctorLestrange).
+**A modern, encrypted cloud file manager for Android — powered by rclone.**
 
-> Forked from [Round Sync](https://github.com/newhinton/Round-Sync) (v2.5.6) by [newhinton](https://github.com/newhinton).
+[![Release](https://img.shields.io/github/v/release/DoctorLestrange/Syncubus?include_prereleases&style=for-the-badge&color=6B3FA0&label=Release)](https://github.com/DoctorLestrange/Syncubus/releases/latest)
+[![rclone](https://img.shields.io/badge/rclone-v1.76.0-008B90?style=for-the-badge)](https://rclone.org/)
+[![Android](https://img.shields.io/badge/Android-6.0%2B%20(API%2023%2B)-1F2937?style=for-the-badge&logo=android&logoColor=3DDC84)](#installation)
+[![License](https://img.shields.io/badge/License-GPLv3-6B3FA0?style=for-the-badge)](./LICENSE)
 
+[Features](#features) · [Installation](#installation) · [Usage Guide](./USAGE.md) · [Security](#security) · [Intents](#automation--intents) · [Building](#building-from-source)
 
-## Screenshots
-<table>
-  <tr style="border:none">
-    <td style="border:none">
-      <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.jpg" width="360vh" />
-    </td>
-    <td style="border:none">
-      <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.jpg" width="360vh" />
-    </td>
-    <td style="border:none">
-      <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.jpg" width="360vh" />
-    </td>
-  </tr>
-</table>
+</div>
 
+---
+
+Syncubus brings full-featured **rclone** cloud management to Android with a cohesive **Violet & Cyan Material 3** interface, a **non-recoverable password vault**, **recursive and cross-remote search**, automated background sync tasks, and built-in media/file serving.
+
+> Maintained by [**DoctorLestrange**](https://github.com/DoctorLestrange) · Forked from [Round Sync](https://github.com/newhinton/Round-Sync) (v2.5.6)
+
+---
 
 ## Features
-|                                                            Cloud Access                                                             |                                    256 Bit Encryption<sup>[1](https://rclone.org/crypt/#file-encryption)</sup>                                     |                                                         Integrated Experience                                                         |
-|:-----------------------------------------------------------------------------------------------------------------------------------:|:--------------------------------------------------------------------------------------------------------------------------------------------------:|:-------------------------------------------------------------------------------------------------------------------------------------:|
-| <img src="docs/cloud-computing.png" alt="Cloud Access" width="144" />  | <img src="docs/locked-padlock.png" alt="256 Bit End-to-End Encryption" width="108" /> | <img src="docs/smartphone.png" alt="Integrated Experience" width="132"/> |
-|                                             Use your cloud storage like a local folder.                                             |                                         Keep your files private on any cloud provider with crypt remotes.                                          |                                  Don't give up features or comfort just because it runs on a phone.                                   |
 
-- **File Management** (list, view, download, upload, move, rename, delete files and folders)
-- **Streaming** (Stream media files, serve files and directories over FTP, HTTP, WebDAV or DLNA)
-- **Integration** (Access local storage devices and share files with the application to store them on a remote)
-- **Many cloud storage providers** (all via rclone config import, some without ui-setup)
-- **Material 3 Design** (Dark theme)
-- **All architectures** (runs on ARM, ARM64, x86 and x64 devices, Android 7+)
-- **Storage Access Framework (SAF)** for SD card and USB device access.
-- **Intentservice** to start tasks via third party apps!
-- **Task Management** to allow regular runs of your important tasks!
+| Capability | Highlights |
+| :--- | :--- |
+| **🔐 Password Vault** | Non-recoverable encryption for `rclone.conf`, tasks, triggers, and sensitive settings using **Argon2id** (64 MiB, 64-byte salt) + **AES-256-GCM**. Configurable auto-lock, exponential backoff, and optional screenshot blocking (`FLAG_SECURE`). |
+| **🔎 Smart Search** | **Recursive folder search** inside any open directory (toggleable *Recursive* chip) plus **Global Search** across all non-hidden remotes with streaming results, type/remote filters, and deep-linking to containing folders. |
+| **☁️ Multi-Cloud Access** | Manage Google Drive, OneDrive, Dropbox, S3, SFTP, WebDAV, Nextcloud, FTP, crypt remotes, and any other provider supported by **rclone v1.76.0** via UI setup or config import. |
+| **📁 Full File Manager** | Browse, preview, download, upload, copy, move, rename, and delete files and folders — including local storage, SD cards, and USB drives via **Storage Access Framework (SAF)**. |
+| **🔄 Tasks & Triggers** | Run **Sync**, **Copy**, or **Bidirectional (bisync)** tasks on a schedule or interval, with Wi-Fi-only transfers, idle-trigger options, notifications, and third-party automation intents. |
+| **📡 Streaming & Serving** | Stream media directly or serve any remote locally over **HTTP**, **WebDAV**, **FTP**, or **DLNA**. |
+| **🎨 Material 3 Theme** | Custom **Syncubus Violet & Cyan** light/dark/system themes, crisp high-contrast toolbars, and an optional **Material You Dynamic Colors** toggle for Android 12+. |
+| **⚡ Modern Native Build** | Ships with **rclone v1.76.0**, built on **Go 1.26** and **NDK r27** with **16 KB ELF page-size alignment** for modern Android devices. |
 
+---
+
+## Security
+
+Syncubus is built with privacy and zero-knowledge storage in mind:
+
+- **Non-recoverable Password Vault:** Your master password, hash, and derived encryption key are **never written to disk**. Only `vault_meta.json` (format version, KDF parameters, and a random 64-byte salt) is stored in plaintext.
+- **Strong Cryptography:** Key derivation uses **Argon2id** (RFC 9106 — 64 MiB memory, 3 iterations, parallelism 2) with **AES-256-GCM** authenticated encryption (random 12-byte IV, 128-bit auth tag, domain-separated AAD).
+- **Backup Protection:** Android Auto Backup is disabled (`allowBackup="false"`) so cloud backups cannot exfiltrate sensitive app data.
+- **End-to-End Cloud Encryption:** Pair Syncubus with rclone **crypt** remotes to encrypt file names and contents before they ever leave your device.
+
+> See [USAGE.md — Password Vault & Security](./USAGE.md#password-vault--security) for setup and locking details, and [SECURITY.md](./SECURITY.md) for reporting vulnerabilities.
+
+---
 
 ## Installation
 
-Grab the [latest version](https://github.com/DoctorLestrange/Syncubus/releases/latest) of the APK and install it on your phone.
-| CPU architecture | Where to find | APK identifier |
-|:---|:--|:---:|
-|ARM 32 Bit | older devices | ```armeabi-v7a``` |
-|**ARM 64 Bit** | **most devices** | ```arm64-v8a``` |
-|Intel/AMD 32 Bit | some TV boxes and tablets | ```x86``` |
-|Intel/AMD 64 Bit | some emulators | ```x86_64``` |
+Download the APK for your device from the [**latest GitHub Release**](https://github.com/DoctorLestrange/Syncubus/releases/latest) (SHA-256 checksums are included in `SHA256SUMS.txt`).
 
-If you don't know which version to pick use ```syncubus_v<version>-oss-universal-release.apk```. Most devices run ARM 64 Bit, and 64 Bit devices often can also run the respective 32 bit version at lower performance. The app runs on any phone, tablet or TV with Android 6+ (API 23+), as long as you have a touchscreen or mouse.
+| Architecture | Typical Devices | APK Filename Pattern |
+| :--- | :--- | :--- |
+| **ARM 64-bit** *(recommended)* | Most modern phones & tablets | `syncubus_v<version>-oss-arm64-v8a-release.apk` |
+| **ARM 32-bit** | Older ARM devices | `syncubus_v<version>-oss-armeabi-v7a-release.apk` |
+| **x86 64-bit** | Emulators, Chromebooks, x64 PCs | `syncubus_v<version>-oss-x86_64-release.apk` |
+| **x86 32-bit** | Older TV boxes & tablets | `syncubus_v<version>-oss-x86-release.apk` |
+| **Universal** | Works on all ABIs (larger download) | `syncubus_v<version>-oss-universal-release.apk` |
 
+- **Minimum requirement:** Android 6.0+ (API 23+) with touch or mouse input.
+- If you aren't sure which ABI your device uses, pick **`universal`**.
+
+---
 
 ## Usage
-See the [upstream Round Sync documentation](https://roundsync.com/) for general rclone and task configuration guides.
 
+Read the full [**Usage Guide (`USAGE.md`)**](./USAGE.md) for step-by-step instructions on:
 
-## Intents
-This app includes the ability to launch an intent! Create a task to sync to a remote, and copy it's id (via the treedot-menu)
-The intent needs the following:
+- Adding remotes and importing `rclone.conf`
+- Browsing, managing, sharing, and serving files
+- Using **Recursive Search** and **Global Search across all remotes**
+- Setting up **Sync / Copy / Bidirectional tasks** and scheduled **Triggers**
+- Enabling, unlocking, and configuring the **Password Vault**
+- Customizing themes, **Dynamic Colors**, **SAF / Virtual Content Provider**, proxies, and backups
+- Troubleshooting common issues
 
-| Intent          |                   Content                   |                 |
-|:----------------|:-------------------------------------------:|----------------:|
-| packageName     |         com.doctorlestrange.syncubus        |                 |
-| className       | ca.pkay.rcloneexplorer.Services.SyncService |                 |
-| Action          |                 START_TASK                  |                 |
-| Integer Extra   |                    task                     |        idOfTask |
-| Boolean Extra   |                notification                 |   true or false |
+---
 
+## Automation & Intents
 
-## Libraries
-- [rclone](https://github.com/rclone/rclone) - Calling this a library is an understatement. Without rclone, there would not be Syncubus. See https://rclone.org/donate/ to support rclone.
-- [Jetpack AndroidX](https://developer.android.com/license)
-- [Floating Action Button SpeedDial](https://github.com/leinardi/FloatingActionButtonSpeedDial) - A Floating Action Button Speed Dial implementation for Android that follows the Material Design specification.
-- [Glide](https://github.com/bumptech/glide) - An image loading and caching library for Android focused on smooth scrolling.
-- [MarkdownJ](https://github.com/myabc/markdownj) - converts markdown into HTML.
-- [Material Design Icons](https://github.com/Templarian/MaterialDesign) - 2200+ Material Design Icons from the Community.
-- [Recyclerview Animators](https://github.com/wasabeef/recyclerview-animators) - An Android Animation library which easily add itemanimator to RecyclerView items.
-- [Toasty](https://github.com/GrenderG/Toasty) - The usual Toast, but with steroids.
-- Icons from [Flaticon](https://www.flaticon.com) courtesy of [Smashicons](https://www.flaticon.com/authors/smashicons) and [Freepik](https://www.flaticon.com/authors/freepik)
+You can trigger any configured Syncubus task from automation apps like Tasker, MacroDroid, or ADB. Create a task first, then copy its ID from the task's three-dot menu.
 
+| Field | Value |
+| :--- | :--- |
+| **Package** | `com.doctorlestrange.syncubus` |
+| **Class** | `ca.pkay.rcloneexplorer.Services.SyncService` |
+| **Action** | `START_TASK` |
+| **Extra (`Int` or `Long`)** | `task` = `<taskId>` |
+| **Extra (`Boolean`, optional)** | `notification` = `true` / `false` *(accepted, currently reserved)* |
 
-## Contributing
-See [CONTRIBUTING](./CONTRIBUTING.md)
+> **Vault note:** If the Password Vault is locked when a scheduled trigger fires, Syncubus skips the run and displays a *"Vault locked"* notification until you unlock the app.
 
-Anyone is welcome to contribute and help out. However, hate, discrimination and racism are decidedly unwelcome here.
+---
 
-## Developing
+## Building from Source
 
-You should first make sure you have:
+### Prerequisites
+Version pins are defined in [`gradle.properties`](./gradle.properties):
 
-- Go 1.20+ installed and in your PATH
-- Java installed and in your PATH
-- Android SDK command-line tools installed OR the NDK version specified in `gradle.properties`
-  installed
+- **JDK 17**
+- **Go `1.26`** (in your `PATH`)
+- **Android SDK** (`compileSdk 34`, `build-tools 34.0.0`) and **NDK `27.2.12479018`**
+- **rclone `v1.76.0`** *(fetched automatically during the Gradle native build)*
 
-You can then build the app normally from Android Studio or from CLI by running:
+### Build Commands
 
 ```sh
-# Debug build
+# Debug APK
 ./gradlew assembleOssDebug
 
-# or release build
+# Release APK (splits per ABI + universal)
 ./gradlew assembleOssRelease
+
+# Unit tests
+./gradlew testOssDebugUnitTest
 ```
 
+To sign release builds locally, set these environment variables before running `assembleOssRelease`:
+
+- `SYNCUBUS_KEYSTORE` — path to your `.keystore` file
+- `SYNCUBUS_KEY_ALIAS` — signing key alias
+- `SYNCUBUS_STORE_PASSWORD` — keystore password
+- `SYNCUBUS_KEY_PASSWORD` — key password
+
+---
+
+## Contributing
+
+Contributions, bug reports, and ideas are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request. Be respectful — hate, discrimination, and harassment are not welcome here.
+
+---
+
+## Credits & Libraries
+
+Syncubus builds on awesome open-source software:
+
+- [rclone](https://github.com/rclone/rclone) — the core engine powering every cloud operation ([donate to rclone](https://rclone.org/donate/))
+- [BouncyCastle](https://www.bouncycastle.org/) — Argon2id key derivation (`bcprov-jdk18on`)
+- [Jackson](https://github.com/FasterXML/jackson) — streaming JSON parsing for fast recursive search
+- [Jetpack AndroidX](https://developer.android.com/jetpack) & [Material Components](https://github.com/material-components/material-components-android)
+- [Glide](https://github.com/bumptech/glide) — smooth image and thumbnail loading
+- [Floating Action Button SpeedDial](https://github.com/leinardi/FloatingActionButtonSpeedDial)
+- [MarkdownJ](https://github.com/myabc/markdownj)
+- [Material Design Icons](https://github.com/Templarian/MaterialDesign)
+- [RecyclerView Animators](https://github.com/wasabeef/recyclerview-animators)
+- [Toasty](https://github.com/GrenderG/Toasty)
+- Icons in `docs/` courtesy of [Flaticon](https://www.flaticon.com) ([Smashicons](https://www.flaticon.com/authors/smashicons), [Freepik](https://www.flaticon.com/authors/freepik))
+
+---
 
 ## License
-This app is released under the terms of the [GPLv3 license](./LICENSE). Community contributions are licensed under the MIT license.
 
+Syncubus is released under the [**GPLv3 License**](./LICENSE). Community contributions are licensed under the MIT license (see also [`LICENSE_rcloneExplorer-1.7.4`](./LICENSE_rcloneExplorer-1.7.4)).
 
-## About this app
+---
+
+## About & Lineage
+
 **Syncubus** is developed and maintained by [**DoctorLestrange**](https://github.com/DoctorLestrange).
 
-This is a fork of [**Round Sync**](https://github.com/newhinton/Round-Sync) by **newhinton**<sup>[newhinton](https://github.com/newhinton)</sup>, which is a fork of [**RCX**](https://github.com/x0b/rcx) by **x0b**<sup>[x0b](https://github.com/x0b)</sup>, which is itself a fork of [**rcloneExplorer**](https://github.com/patrykcoding/rcloneExplorer) by **Patryk Kaczmarkiewicz**<sup>[patrykcoding](https://github.com/patrykcoding)</sup>.
+It descends from a lineage of open-source Android rclone clients:
 
-If you want to convey a modified version (fork), we ask you to use a different name, app icon and package id as well as proper attribution to avoid user confusion.
+`rcloneExplorer` ([patrykcoding](https://github.com/patrykcoding)) → `RCX` ([x0b](https://github.com/x0b)) → `Round Sync` ([newhinton](https://github.com/newhinton)) → **Syncubus** ([DoctorLestrange](https://github.com/DoctorLestrange))
+
+> If you distribute a modified fork of Syncubus, please use a distinct app name, icon, and package ID (`applicationId`), with clear attribution to avoid confusing users.
