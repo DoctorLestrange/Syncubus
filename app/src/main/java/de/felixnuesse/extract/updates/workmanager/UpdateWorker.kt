@@ -80,12 +80,18 @@ class UpdateWorker(private var mContext: Context, workerParams: WorkerParameters
                 }
             }
             Result.success()
-        } catch (e: AppUpdateCheckerException) {
-            Log.e(tag(), "Update check error: ${e.message}")
-            Result.retry()
-        } catch (e: Exception) {
-            Log.e(tag(), "Unexpected error during update check", e)
-            Result.failure()
+        } catch (t: Throwable) {
+            when {
+                t is AppUpdateCheckerException -> {
+                    Log.e(tag(), "Update check error: ${t.message}")
+                    Result.retry()
+                }
+                t is Exception -> {
+                    Log.e(tag(), "Unexpected error during update check", t)
+                    Result.failure()
+                }
+                else -> throw t
+            }
         }
     }
 
