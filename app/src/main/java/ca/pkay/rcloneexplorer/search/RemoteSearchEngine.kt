@@ -214,7 +214,7 @@ class RemoteSearchEngine(private val context: Context) {
             start()
         }
 
-        val stderrBuilder = StringBuilder()
+        val stderrBuilder = StringBuffer()
         val stderrDrainer = Thread {
             try {
                 BufferedReader(InputStreamReader(process.errorStream, StandardCharsets.UTF_8)).use { err ->
@@ -235,7 +235,8 @@ class RemoteSearchEngine(private val context: Context) {
         var matchCount = 0
         var truncated = false
         var errorMsg: String? = null
-        val isRoot = basePath == "//${remote.name}" || basePath.isEmpty()
+        val normalizedBase = basePath.trimEnd('/')
+        val isRoot = normalizedBase == "//${remote.name}" || normalizedBase.isEmpty()
 
         try {
             BufferedInputStream(process.inputStream, 32 * 1024).use { stream ->
@@ -264,7 +265,10 @@ class RemoteSearchEngine(private val context: Context) {
                             }
 
                             if (matchesQuery(entryName, entryPath, entryIsDir, normalizedQuery, options.filter)) {
-                                if (matchCount >= options.maxResultsPerRemote || totalMatches.get() >= options.maxTotalResults) {
+                                if (matchCount >= options.maxResultsPerRemote || totalMatches.incrementAndGet() > options.maxTotalResults) {
+                                    if (matchCount < options.maxResultsPerRemote) {
+                                        totalMatches.decrementAndGet()
+                                    }
                                     truncated = true
                                     process.destroy()
                                     break
@@ -275,7 +279,7 @@ class RemoteSearchEngine(private val context: Context) {
                                         entryMime = it
                                     }
                                 }
-                                val fullPath = if (isRoot) entryPath else "$basePath/$entryPath"
+                                val fullPath = if (isRoot) entryPath else "$normalizedBase/$entryPath"
                                 val item = FileItem(
                                     remote,
                                     fullPath,
@@ -287,7 +291,6 @@ class RemoteSearchEngine(private val context: Context) {
                                     startAtRoot
                                 )
                                 matchCount++
-                                totalMatches.incrementAndGet()
                                 callback.onMatch(item, extractParentPath(entryPath))
                             }
                         }

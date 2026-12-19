@@ -163,6 +163,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     private Runnable pendingSearchRunnable;
     private RemoteSearchEngine remoteSearchEngine;
     private boolean searchRecursive = true;
+    private long searchGeneration = 0L;
     private final List<FileItem> recursiveSearchResults = new ArrayList<>();
     private final Map<String, String> recursiveParentPaths = new HashMap<>();
     private AsyncTask fetchDirectoryTask;
@@ -939,6 +940,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     }
 
     private void cancelRecursiveSearch() {
+        searchGeneration++;
         if (searchDebounceHandler != null && pendingSearchRunnable != null) {
             searchDebounceHandler.removeCallbacks(pendingSearchRunnable);
             pendingSearchRunnable = null;
@@ -959,7 +961,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         searchString = search;
         cancelRecursiveSearch();
 
-        if (search.isEmpty()) {
+        if (search.trim().isEmpty()) {
             recursiveSearchResults.clear();
             recursiveParentPaths.clear();
             recyclerViewAdapter.clearRelativeParentPaths();
@@ -1006,6 +1008,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         }
         recursiveSearchResults.clear();
         recursiveParentPaths.clear();
+        final long generation = ++searchGeneration;
         if (searchProgress != null) {
             searchProgress.setVisibility(View.VISIBLE);
         }
@@ -1033,7 +1036,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                             return;
                         }
                         searchDebounceHandler.post(() -> {
-                            if (!isAdded() || !isSearchMode || !query.equals(searchString)) {
+                            if (!isAdded() || !isSearchMode || generation != searchGeneration) {
                                 return;
                             }
                             recursiveSearchResults.add(item);
@@ -1054,7 +1057,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                             return;
                         }
                         searchDebounceHandler.post(() -> {
-                            if (!isAdded() || !isSearchMode || !query.equals(searchString)) {
+                            if (!isAdded() || !isSearchMode || generation != searchGeneration) {
                                 return;
                             }
                             if (searchProgress != null) {
@@ -1080,13 +1083,13 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                             return;
                         }
                         searchDebounceHandler.post(() -> {
-                            if (!isAdded() || cancelled) {
+                            if (!isAdded() || cancelled || generation != searchGeneration) {
                                 return;
                             }
                             if (searchProgress != null) {
                                 searchProgress.setVisibility(View.GONE);
                             }
-                            if (isSearchMode && query.equals(searchString) && totalMatches == 0) {
+                            if (isSearchMode && totalMatches == 0) {
                                 recyclerViewAdapter.clearRelativeParentPaths();
                                 recyclerViewAdapter.newData(new ArrayList<>());
                                 if (searchStatusText != null) {

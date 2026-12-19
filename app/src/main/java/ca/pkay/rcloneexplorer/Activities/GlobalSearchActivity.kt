@@ -54,6 +54,7 @@ class GlobalSearchActivity : AppCompatActivity() {
     private var selectedRemoteName: String? = null // null = all non-hidden remotes
     private var currentFilter = RemoteSearchEngine.ItemFilter.BOTH
     private var activeQuery = ""
+    private var searchGeneration = 0L
     private var completedRemotes = 0
     private var targetedRemotesCount = 0
     private var errorCount = 0
@@ -207,6 +208,7 @@ class GlobalSearchActivity : AppCompatActivity() {
         }
 
         activeQuery = query
+        val generation = ++searchGeneration
         completedRemotes = 0
         targetedRemotesCount = targets.size
         errorCount = 0
@@ -227,7 +229,7 @@ class GlobalSearchActivity : AppCompatActivity() {
         searchEngine.searchRemotes(targets, options, object : RemoteSearchEngine.SearchCallback {
             override fun onMatch(item: FileItem, relativeParentPath: String) {
                 mainHandler.post {
-                    if (isFinishing || isDestroyed || query != activeQuery) {
+                    if (isFinishing || isDestroyed || generation != searchGeneration) {
                         return@post
                     }
                     liveMatchCount++
@@ -243,7 +245,7 @@ class GlobalSearchActivity : AppCompatActivity() {
 
             override fun onRemoteComplete(outcome: RemoteSearchEngine.RemoteSearchOutcome) {
                 mainHandler.post {
-                    if (isFinishing || isDestroyed || query != activeQuery) {
+                    if (isFinishing || isDestroyed || generation != searchGeneration) {
                         return@post
                     }
                     completedRemotes++
@@ -261,7 +263,7 @@ class GlobalSearchActivity : AppCompatActivity() {
 
             override fun onAllComplete(totalMatches: Int, cancelled: Boolean) {
                 mainHandler.post {
-                    if (isFinishing || isDestroyed || cancelled || query != activeQuery) {
+                    if (isFinishing || isDestroyed || cancelled || generation != searchGeneration) {
                         return@post
                     }
                     progressBar.visibility = View.INVISIBLE
@@ -292,6 +294,8 @@ class GlobalSearchActivity : AppCompatActivity() {
     }
 
     private fun cancelSearch() {
+        searchGeneration++
+        activeQuery = ""
         pendingSearch?.let { mainHandler.removeCallbacks(it) }
         pendingSearch = null
         searchEngine.cancel()
