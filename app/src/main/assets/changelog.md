@@ -1,3 +1,13 @@
+### 0.1.3
+* **Fix (Vault):** Added `.bak`/`.old` rollback for atomic writes and password changes, `OutOfMemoryError` handling, `@Synchronized` password verification, aborted plaintext wipe if sync fails on lock, and guarded external pickers/OAuth flows against immediate re-locking
+* **Fix (Remote Config):** Stopped `configUpdate()` from double-obscuring passwords on remote edits, URL-encoded proxy credentials, drained subprocess stdout/stderr pipes to prevent deadlocks, added `.bak` rollback and temp-file cleanup on zip imports, fixed edit-mode fall-through and suffix selection, and synced config changes to the Password Vault
+* **Fix (SAF & VCP):** Stopped closing returned `MatrixCursor`s in try-with-resources, fixed stream/copy leaks and null checks, escaped WebDAV XML output, fixed inverted `rcdService` waits, path boundary checks, sorting decode bounds, and pipe transfer cleanup
+* **Fix (Services & Workers):** Registered `SyncRestartAction` (`exported="false"`), fixed notification tap targets and notification ID collisions (`190`/`191`, `143`/`144`), hardened `EphemeralWorker`/`SyncWorker`/`RcdService`/`StreamingService`/`ThumbnailsLoadingService`, fixed `StatusObject` error/progress parsing, and ensured `UpdateWorker` always queries GitHub for newer releases
+* **Fix (UI & Fragments):** Fixed inverted date/size sorting, `SharedPreferencesBackup` crashes and partial-backup overwrites, duplicate alarm check in `PermissionFragment`, `ServeDialog` double-show, app shortcut matching by `remote.name`, off-UI-thread remote loading in `GlobalSearchActivity`, `UpdateUserchoiceReceiver` validation, and multiple RecyclerView/fragment/dialog crashes
+* **Fix (Theme & Unlock):** Fixed double IME padding on `VaultUnlockActivity` (`setDecorFitsSystemWindows(false)`), fixed invisible icons across light and dark modes (preserving cutout logos and Glide thumbnails), updated breadcrumb pills and `dialog_number_picker` popup background, aligned remaining toolbars to neutral `colorSurfaceVariant`, and fixed a broken constraint in `fragment_share_remotes_item`
+
+***
+
 ### 0.1.2
 * **Fix:** Added `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, and `TMPDIR` to `rclone` subprocess environments, drained `stderr` in parallel to prevent pipe deadlocks, and restricted `isConfigEncrypted()` to encryption error markers — fixing missing remotes after config import
 * **Fix:** Made config replacement atomic with `getFD().sync()` and fallback copy, synced imported/decrypted/edited `rclone.conf` immediately to the Password Vault, deferred imports if the vault auto-locked while the file picker was open, refreshed the drawer and remotes screen after decrypt/import, and added imported remote count feedback

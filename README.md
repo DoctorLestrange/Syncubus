@@ -4,7 +4,7 @@
 
 **A modern, encrypted cloud file manager for Android — powered by rclone.**
 
-[![Release](https://img.shields.io/badge/Release-v0.1.2-6B3FA0?style=for-the-badge)](https://github.com/DoctorLestrange/Syncubus/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.1.3-6B3FA0?style=for-the-badge)](https://github.com/DoctorLestrange/Syncubus/releases/latest)
 [![rclone](https://img.shields.io/badge/rclone-v1.76.0-008B90?style=for-the-badge)](https://rclone.org/)
 [![Android](https://img.shields.io/badge/Android-6.0%2B%20(API%2023%2B)-1F2937?style=for-the-badge&logo=android&logoColor=3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-6B3FA0?style=for-the-badge)](./LICENSE)
