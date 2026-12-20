@@ -138,7 +138,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                 // It will immediately run!
                 when (type) {
                     Type.DOWNLOAD -> {
-                        val target = inputData.getString(DOWNLOAD_TARGETPATH)
+                        val target = inputData.getString(DOWNLOAD_TARGETPATH) ?: return Result.failure()
                         val fileItem = getFileitemFromParcel(DOWNLOAD_SOURCE)
                         sRcloneProcess = Rclone(mContext).downloadFile(
                             remoteItem,
@@ -147,8 +147,8 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                         )
                     }
                     Type.UPLOAD -> {
-                        val target = inputData.getString(UPLOAD_TARGETPATH)
-                        val file = inputData.getString(UPLOAD_FILE)
+                        val target = inputData.getString(UPLOAD_TARGETPATH) ?: return Result.failure()
+                        val file = inputData.getString(UPLOAD_FILE) ?: return Result.failure()
                         sRcloneProcess = Rclone(mContext).uploadFile(
                             remoteItem,
                             target,
@@ -156,7 +156,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                         )
                     }
                     Type.MOVE -> {
-                        val target = inputData.getString(MOVE_TARGETPATH)
+                        val target = inputData.getString(MOVE_TARGETPATH) ?: return Result.failure()
                         val fileItem = getFileitemFromParcel(MOVE_FILE)
                         sRcloneProcess = Rclone(mContext).moveTo(
                             remoteItem,

@@ -140,9 +140,10 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
 
     private val remoteItems: Array<String?>
         private get() {
-            val remotes = arrayOfNulls<String>(rcloneInstance.remotes.size)
-            for (i in rcloneInstance.remotes.indices) {
-                remotes[i] = rcloneInstance.remotes[i].name
+            val fetched = rcloneInstance.getRemotes()
+            val remotes = arrayOfNulls<String>(fetched.size)
+            for (i in fetched.indices) {
+                remotes[i] = fetched[i].name
             }
             return remotes
         }
@@ -181,7 +182,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
         taskToPopulate.title = findViewById<EditText>(R.id.task_title_textfield).text.toString()
         taskToPopulate.remoteId = selectedRemote
         val direction = syncDirection.selectedItemPosition + 1
-        for (ri in rcloneInstance.remotes) {
+        for (ri in rcloneInstance.getRemotes()) {
             if (ri.name == taskToPopulate.remoteId) {
                 taskToPopulate.remoteType = ri.type
             }

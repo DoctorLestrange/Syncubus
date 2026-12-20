@@ -1,0 +1,126 @@
+package ca.pkay.rcloneexplorer.Dialogs
+
+import android.app.Dialog
+import android.content.Context
+import android.os.Bundle
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.RadioGroup
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.FragmentActivity
+import androidx.preference.PreferenceManager
+import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.Rclone
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.snackbar.Snackbar
+import com.google.android.material.textfield.TextInputLayout
+
+class ServeDialog : DialogFragment() {
+    interface Callback {
+        fun onServeOptionsSelected(protocol: Int, allowRemoteAccess: Boolean, user: String, password: String)
+    }
+
+    private lateinit var hostContext: Context
+    private var callback: Callback? = null
+    private lateinit var protocol: RadioGroup
+    private lateinit var allowRemoteAccess: CheckBox
+    private lateinit var user: EditText
+    private lateinit var password: EditText
+
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        (parentFragment as? Callback)?.let { callback = it }
+
+        val builder = MaterialAlertDialogBuilder(hostContext, R.style.RoundedCornersDialog)
+        val layoutInflater = (hostContext as FragmentActivity).layoutInflater
+        val view = layoutInflater.inflate(R.layout.dialog_serve, null)
+
+        protocol = view.findViewById(R.id.radio_group_protocol)
+        allowRemoteAccess = view.findViewById(R.id.checkbox_allow_remote_access)
+        user = view.findViewById(R.id.edit_text_user)
+        password = view.findViewById(R.id.edit_text_password)
+
+        val pref = PreferenceManager.getDefaultSharedPreferences(hostContext)
+        val prefKey = getString(R.string.pref_choice_serve_dialog_allow_ext)
+        if (pref.contains(prefKey)) {
+            allowRemoteAccess.isChecked = pref.getBoolean(prefKey, false)
+        }
+
+        view.findViewById<TextInputLayout>(R.id.text_input_layout_user).hint = "Username"
+        view.findViewById<TextInputLayout>(R.id.text_input_layout_password).hint = "Password"
+
+        builder.setTitle(R.string.serve_dialog_title)
+        builder.setPositiveButton(R.string.ok) { _, _ -> sendCallback() }
+        builder.setNegativeButton(R.string.cancel, null)
+        builder.setView(view)
+
+        allowRemoteAccess.setOnCheckedChangeListener { btn, isChecked ->
+            val msgRes = if (isChecked) {
+                R.string.serve_dialog_remote_notice_enabled
+            } else {
+                R.string.serve_dialog_remote_notice_disabled
+            }
+            Snackbar.make(btn, msgRes, Snackbar.LENGTH_LONG).show()
+        }
+
+        return builder.create()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::protocol.isInitialized) {
+            outState.putInt("protocol", protocol.checkedRadioButtonId)
+            outState.putBoolean("allowRemoteAccess", allowRemoteAccess.isChecked)
+            val u = user.text.toString()
+            if (u.isNotBlank()) outState.putString("user", u)
+            val p = password.text.toString()
+            if (p.isNotBlank()) outState.putString("password", p)
+        }
+    }
+
+    override fun onViewStateRestored(savedInstanceState: Bundle?) {
+        super.onViewStateRestored(savedInstanceState)
+        if (savedInstanceState == null || !::protocol.isInitialized) return
+
+        allowRemoteAccess.isChecked = savedInstanceState.getBoolean("allowRemoteAccess", false)
+        savedInstanceState.getString("user")?.let { user.setText(it) }
+        savedInstanceState.getString("password")?.let { password.setText(it) }
+
+        val savedProtocol = savedInstanceState.getInt("protocol", -1)
+        if (savedProtocol == R.id.radio_http ||
+            savedProtocol == R.id.radio_dlna ||
+            savedProtocol == R.id.radio_webdav ||
+            savedProtocol == R.id.radio_ftp
+        ) {
+            protocol.check(savedProtocol)
+        }
+    }
+
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+        hostContext = context
+        if (context is Callback) {
+            callback = context
+        }
+    }
+
+    private fun sendCallback() {
+        val selectedProtocol = when (protocol.checkedRadioButtonId) {
+            R.id.radio_ftp -> Rclone.SERVE_PROTOCOL_FTP
+            R.id.radio_dlna -> Rclone.SERVE_PROTOCOL_DLNA
+            R.id.radio_webdav -> Rclone.SERVE_PROTOCOL_WEBDAV
+            else -> Rclone.SERVE_PROTOCOL_HTTP
+        }
+
+        PreferenceManager.getDefaultSharedPreferences(hostContext)
+            .edit()
+            .putBoolean(getString(R.string.pref_choice_serve_dialog_allow_ext), allowRemoteAccess.isChecked)
+            .apply()
+
+        callback?.onServeOptionsSelected(
+            selectedProtocol,
+            allowRemoteAccess.isChecked,
+            user.text.toString(),
+            password.text.toString()
+        )
+    }
+}

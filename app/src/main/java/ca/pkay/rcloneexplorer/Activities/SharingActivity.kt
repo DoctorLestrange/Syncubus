@@ -1,0 +1,295 @@
+package ca.pkay.rcloneexplorer.Activities
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.Toolbar
+import androidx.fragment.app.Fragment
+import ca.pkay.rcloneexplorer.Dialogs.Dialogs
+import ca.pkay.rcloneexplorer.Dialogs.LoadingDialog
+import ca.pkay.rcloneexplorer.Fragments.ShareFragment
+import ca.pkay.rcloneexplorer.Fragments.ShareRemotesFragment
+import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.RuntimeConfiguration
+import ca.pkay.rcloneexplorer.security.VaultManager
+import ca.pkay.rcloneexplorer.util.ActivityHelper
+import ca.pkay.rcloneexplorer.util.FLog
+import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
+import es.dmoral.toasty.Toasty
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import kotlin.math.max
+
+class SharingActivity :
+    AppCompatActivity(),
+    ShareRemotesFragment.OnRemoteClickListener,
+    ShareFragment.OnShareDestinationSelected {
+
+    private var fragment: Fragment? = null
+    private val uploadList = ArrayList<String>()
+
+    @Volatile
+    private var isDataReady: Boolean = false
+    private var pendingShareIntent: Intent? = null
+    private var copyStarted: Boolean = false
+    private var uploadFuture: Future<*>? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        ActivityHelper.applyTheme(this)
+        setContentView(R.layout.activity_sharing)
+        val toolbar = findViewById<Toolbar>(R.id.toolbar)
+        setSupportActionBar(toolbar)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val current = fragment
+                if (current is ShareFragment && current.onBackButtonPressed()) {
+                    return
+                }
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
+            }
+        })
+
+        val rclone = Rclone(this)
+        val incoming = intent
+        val action = incoming?.action
+        val type = incoming?.type
+
+        if ((action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) || type == null) {
+            finish()
+            return
+        }
+
+        // Never copy shared files into unencrypted cache before the vault is unlocked.
+        if (VaultManager.isLocked(this)) {
+            pendingShareIntent = incoming
+            startActivity(Intent(this, VaultUnlockActivity::class.java))
+            return
+        }
+
+        startCopyFromIntent(incoming)
+
+        if (rclone.isConfigEncrypted() || !rclone.isConfigFileCreated() || rclone.getRemotes().isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.app_not_configured)
+                .setMessage(R.string.open_app_to_configure)
+                .setPositiveButton(R.string.ok) { _, _ -> finish() }
+                .show()
+        } else {
+            startRemotesFragment()
+        }
+    }
+
+    private fun startCopyFromIntent(incoming: Intent?) {
+        if (copyStarted || incoming == null) return
+        copyStarted = true
+        val action = incoming.action
+        val type = incoming.type ?: return
+        if (action == Intent.ACTION_SEND) {
+            copyFile(incoming)
+        } else if (action == Intent.ACTION_SEND_MULTIPLE) {
+            copyFiles(incoming)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (VaultManager.isLocked(this)) {
+            startActivity(Intent(this, VaultUnlockActivity::class.java))
+            return
+        }
+        val toCopy = pendingShareIntent
+        if (toCopy != null && !copyStarted) {
+            pendingShareIntent = null
+            startCopyFromIntent(toCopy)
+        }
+        if (fragment == null && !isFinishing) {
+            val rclone = Rclone(this)
+            if (!rclone.isConfigEncrypted() && rclone.isConfigFileCreated() && rclone.getRemotes().isNotEmpty()) {
+                startRemotesFragment()
+            }
+        }
+    }
+
+    private fun startRemotesFragment() {
+        val remotesFragment = ShareRemotesFragment.newInstance()
+        fragment = remotesFragment
+        val fm = supportFragmentManager
+        repeat(fm.backStackEntryCount) { fm.popBackStack() }
+        fm.beginTransaction().replace(R.id.flFragment, remotesFragment).commit()
+    }
+
+    override fun onRemoteClick(remote: RemoteItem) {
+        val shareFragment = ShareFragment.newInstance(remote)
+        fragment = shareFragment
+        supportFragmentManager.beginTransaction()
+            .replace(R.id.flFragment, shareFragment)
+            .addToBackStack(null)
+            .commit()
+    }
+
+    override fun onShareDestinationSelected(remote: RemoteItem, path: String) {
+        val loadingDialog = LoadingDialog()
+            .setTitle(R.string.loading)
+            .setNegativeButton(R.string.cancel)
+            .setOnNegativeListener(object : LoadingDialog.OnNegative {
+                override fun onNegative() {
+                    uploadFuture?.cancel(true)
+                }
+            })
+        loadingDialog.show(supportFragmentManager, "loading dialog")
+
+        uploadFuture = executor.submit {
+            while (!isDataReady && !Thread.currentThread().isInterrupted) {
+                try {
+                    Thread.sleep(250)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+            mainHandler.post {
+                Dialogs.dismissSilently(loadingDialog)
+                for (uploadFile in uploadList) {
+                    EphemeralTaskManager.queueUpload(this, remote, uploadFile, path)
+                }
+                finish()
+            }
+        }
+    }
+
+    private fun copyFile(incoming: Intent) {
+        @Suppress("DEPRECATION")
+        val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: run {
+            finish()
+            return
+        }
+        isDataReady = false
+        copyUris(listOf(uri))
+    }
+
+    private fun copyFiles(incoming: Intent) {
+        @Suppress("DEPRECATION")
+        val uris = incoming.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: run {
+            finish()
+            return
+        }
+        isDataReady = false
+        copyUris(uris)
+    }
+
+    private fun copyUris(uris: List<Uri?>) {
+        executor.execute {
+            var success = true
+            for (uri in uris) {
+                if (uri == null || uri.scheme == null || uri.path == null) {
+                    FLog.w(TAG, "Can't copy invalid uri %s", uri)
+                    success = false
+                    continue
+                }
+
+                val fileName = try {
+                    resolveName(uri)
+                } catch (e: SecurityException) {
+                    success = false
+                    continue
+                }
+
+                val cacheDir = externalCacheDir ?: cacheDir
+                val safeName = sanitizeFileName(fileName)
+                val outFile = File(cacheDir, safeName)
+                try {
+                    val canonicalDir = cacheDir.canonicalPath + File.separator
+                    if (!outFile.canonicalPath.startsWith(canonicalDir)) {
+                        FLog.w(TAG, "Blocked unsafe shared filename: %s", fileName)
+                        success = false
+                        continue
+                    }
+                } catch (e: IOException) {
+                    success = false
+                    continue
+                }
+
+                try {
+                    val input = contentResolver.openInputStream(uri)
+                    if (input == null) {
+                        success = false
+                        continue
+                    }
+                    input.use { ins ->
+                        FileOutputStream(outFile).use { out ->
+                            uploadList.add(outFile.absolutePath)
+                            val buf = ByteArray(4096)
+                            var len: Int
+                            while (ins.read(buf).also { len = it } > 0) {
+                                out.write(buf, 0, len)
+                            }
+                            out.flush()
+                        }
+                    }
+                } catch (e: IOException) {
+                    FLog.e(TAG, "Copy error: ", e)
+                    success = false
+                }
+            }
+
+            mainHandler.post {
+                if (!success) {
+                    Toasty.error(this, getString(R.string.error_retrieving_files), Toast.LENGTH_LONG, true).show()
+                    finish()
+                }
+                isDataReady = true
+            }
+        }
+    }
+
+    private fun sanitizeFileName(rawName: String): String {
+        var cleaned = rawName.replace('\u0000', '_')
+        val slash = max(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\'))
+        if (slash >= 0) {
+            cleaned = cleaned.substring(slash + 1)
+        }
+        cleaned = cleaned.trim()
+        return if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") "unnamed" else cleaned
+    }
+
+    private fun resolveName(uri: Uri): String {
+        val projection = arrayOf(OpenableColumns.DISPLAY_NAME)
+        contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) {
+                    cursor.getString(index)?.let { return it }
+                }
+            }
+        }
+        val segments = uri.pathSegments
+        return if (segments.isNotEmpty()) segments.last() else "unnamed"
+    }
+
+    companion object {
+        private const val TAG = "SharingActivity"
+        private val executor = Executors.newCachedThreadPool()
+    }
+}

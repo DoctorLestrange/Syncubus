@@ -76,10 +76,11 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
         if (shouldEdit != null) {
             if (shouldEdit.isNotEmpty()) {
                 val rclone = Rclone(this)
-                val config = rclone.getConfig(intent.getStringExtra(CONFIG_EDIT_TARGET))
+                val config = rclone.getConfig(shouldEdit)
                 if (config != null) {
                     try {
-                        val provider = rclone.getProvider(config["type"])
+                        val type = config["type"]
+                        val provider = if (type != null) rclone.getProvider(type) else null
                         if (provider != null) {
                             mFragment = DynamicRemoteConfigFragment(provider.name, config)
                             startConfig(provider)

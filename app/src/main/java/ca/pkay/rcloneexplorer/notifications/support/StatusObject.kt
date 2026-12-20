@@ -163,7 +163,7 @@ class StatusObject(var mContext: Context){
                 notificationBigText.add(
                         String.format(
                                 mContext.getString(R.string.sync_notification_deletions),
-                                getDeletions()
+                                getDeletions().toString()
                         )
                 )
             }
@@ -185,7 +185,7 @@ class StatusObject(var mContext: Context){
                 notificationBigText.add(
                     String.format(
                         mContext.getString(R.string.sync_notification_errors),
-                        mStats.optInt("errors", 0)
+                        mStats.optInt("errors", 0).toString()
                     )
                 )
             }
