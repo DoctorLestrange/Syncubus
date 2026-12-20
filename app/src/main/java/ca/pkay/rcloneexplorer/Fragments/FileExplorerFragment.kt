@@ -215,6 +215,7 @@ class FileExplorerFragment : Fragment(),
     private var is720dp = false
     private var showThumbnails = false
     private var isThumbnailsServiceRunning = false
+    private var isReceiverRegistered = false
     private var startAtRoot = false
     private var goToDefaultSet = false
     private var hostContext: Context? = null
@@ -505,6 +506,19 @@ class FileExplorerFragment : Fragment(),
         startFetchDirectory(true)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (remote == null || directoryObject == null) return
+        // Ensure top-bar search button stays in sync after Back presses or Activity resumes
+        if (isSearchMode) {
+            searchBar?.visibility = View.VISIBLE
+            searchButton?.visibility = View.INVISIBLE
+        } else {
+            searchBar?.visibility = View.INVISIBLE
+            searchButton?.visibility = View.VISIBLE
+        }
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         val dir = directoryObject ?: return
@@ -521,9 +535,11 @@ class FileExplorerFragment : Fragment(),
         if (adapter != null && adapter.isInSelectMode()) {
             outState.putParcelableArrayList(savedSelectedItemsKey, ArrayList(adapter.getSelectedItems()))
         }
-        if (isInMoveMode && moveList != null) {
-            outState.putBoolean(savedIsInMoveModeKey, true)
-            outState.putParcelableArrayList(savedSelectedItemsKey, ArrayList(moveList!!))
+        if (isInMoveMode) {
+            moveList?.let {
+                outState.putBoolean(savedIsInMoveModeKey, true)
+                outState.putParcelableArrayList(savedSelectedItemsKey, ArrayList(it))
+            }
         }
         downloadList?.takeIf { it.isNotEmpty() }?.let {
             outState.putParcelableArrayList(savedDownloadListKey, ArrayList(it))
@@ -608,10 +624,12 @@ class FileExplorerFragment : Fragment(),
 
     private fun registerReceivers() {
         val ctx = hostContext ?: return
+        if (isReceiverRegistered) return
         val intentFilter = IntentFilter().apply {
             addAction(getString(R.string.background_service_broadcast))
         }
         LocalBroadcastManager.getInstance(ctx).registerReceiver(backgroundTaskBroadcastReceiver, intentFilter)
+        isReceiverRegistered = true
     }
 
     @Deprecated("Deprecated in Java")
@@ -756,7 +774,9 @@ class FileExplorerFragment : Fragment(),
     }
 
     private fun serve() {
-        ServeDialog().show(childFragmentManager, "serve dialog")
+        if (isAdded && !childFragmentManager.isStateSaved) {
+            ServeDialog().show(childFragmentManager, "serve dialog")
+        }
     }
 
     // serve callback
@@ -798,7 +818,9 @@ class FileExplorerFragment : Fragment(),
     }
 
     private fun showSFTPgoToDialog() {
-        GoToDialog().show(childFragmentManager, "go to dialog")
+        if (isAdded && !childFragmentManager.isStateSaved) {
+            GoToDialog().show(childFragmentManager, "go to dialog")
+        }
     }
 
     /*
@@ -866,7 +888,7 @@ class FileExplorerFragment : Fragment(),
     }
 
     private fun showOpenAsDialog(fileItem: FileItem) {
-        if (isAdded) {
+        if (isAdded && !childFragmentManager.isStateSaved) {
             OpenAsDialog()
                 .setFileItem(fileItem)
                 .show(childFragmentManager, "open as")
@@ -900,7 +922,7 @@ class FileExplorerFragment : Fragment(),
         if (currentRemote.isCrypt) {
             dialog.withHashCalculations(false)
         }
-        if (isAdded) {
+        if (isAdded && !childFragmentManager.isStateSaved) {
             dialog.show(childFragmentManager, "file properties")
         }
     }
@@ -1210,12 +1232,14 @@ class FileExplorerFragment : Fragment(),
     }
 
     private fun showSortMenu() {
-        SortDialog()
-            .setTitle(R.string.sort)
-            .setNegativeButton(R.string.cancel)
-            .setPositiveButton(R.string.ok)
-            .setSortOrder(sortOrder)
-            .show(childFragmentManager, "sort dialog")
+        if (isAdded && !childFragmentManager.isStateSaved) {
+            SortDialog()
+                .setTitle(R.string.sort)
+                .setNegativeButton(R.string.cancel)
+                .setPositiveButton(R.string.ok)
+                .setSortOrder(sortOrder)
+                .show(childFragmentManager, "sort dialog")
+        }
     }
 
     /*
@@ -1231,7 +1255,7 @@ class FileExplorerFragment : Fragment(),
         val dir = directoryObject ?: return
         val adapter = recyclerViewAdapter ?: return
         val ctx = hostContext ?: return
-        val directoryContent = dir.getDirectoryContent()
+        val directoryContent = dir.getDirectoryContent().toMutableList()
 
         when (sortById) {
             R.id.radio_sort_name -> if (sortOrderId == R.id.radio_sort_ascending) {
@@ -1275,7 +1299,7 @@ class FileExplorerFragment : Fragment(),
 
     private fun sortDirectory() {
         val dir = directoryObject ?: return
-        val directoryContent = dir.getDirectoryContent()
+        val directoryContent = dir.getDirectoryContent().toMutableList()
         when (sortOrder) {
             SortDialog.MOD_TIME_DESCENDING -> {
                 Collections.sort(directoryContent, FileComparators.SortModTimeDescending())
@@ -1328,7 +1352,13 @@ class FileExplorerFragment : Fragment(),
                 ctx.stopService(Intent(ctx, ThumbnailsLoadingService::class.java))
                 isThumbnailsServiceRunning = false
             }
-            LocalBroadcastManager.getInstance(ctx).unregisterReceiver(backgroundTaskBroadcastReceiver)
+            if (isReceiverRegistered) {
+                try {
+                    LocalBroadcastManager.getInstance(ctx).unregisterReceiver(backgroundTaskBroadcastReceiver)
+                } catch (_: IllegalArgumentException) {
+                }
+                isReceiverRegistered = false
+            }
         }
     }
 
@@ -1336,11 +1366,17 @@ class FileExplorerFragment : Fragment(),
         super.onDetach()
         cancelRecursiveSearch()
         cancelFetchDirectory()
-        breadcrumbView?.clearCrumbs()
-        breadcrumbView?.visibility = View.GONE
-        searchBar?.visibility = View.INVISIBLE
-        (hostContext as? FragmentActivity)?.title = originalToolbarTitle
-        showNavDrawerButtonInToolbar()
+        val currentActivity = hostContext as? FragmentActivity
+        val activeFragment = currentActivity?.supportFragmentManager?.findFragmentById(R.id.flFragment)
+        // Only clear shared Activity toolbar views if no replacement FileExplorerFragment is now active
+        if (activeFragment == null || activeFragment === this || activeFragment !is FileExplorerFragment) {
+            breadcrumbView?.clearCrumbs()
+            breadcrumbView?.visibility = View.GONE
+            searchBar?.visibility = View.INVISIBLE
+            searchButton?.visibility = View.INVISIBLE
+            currentActivity?.title = originalToolbarTitle
+            showNavDrawerButtonInToolbar()
+        }
         val ctx = hostContext
         val listener = prefChangeListener
         if (listener != null && ctx != null) {
@@ -1373,6 +1409,9 @@ class FileExplorerFragment : Fragment(),
             return true
         } else if (pathStack.isEmpty()) {
             return false
+        }
+        if (!isSearchMode) {
+            searchButton?.visibility = View.VISIBLE
         }
         if (!isInMoveMode && !adapter.isInSelectMode()) {
             speedDial?.show()
@@ -1700,7 +1739,7 @@ class FileExplorerFragment : Fragment(),
 
     private fun renameFiles() {
         val item = renameItem ?: return
-        if (isAdded) {
+        if (isAdded && !childFragmentManager.isStateSaved) {
             InputDialog()
                 .setTitle(R.string.rename_file)
                 .setMessage(R.string.type_new_file_name)
@@ -1740,7 +1779,7 @@ class FileExplorerFragment : Fragment(),
     }
 
     private fun onCreateNewDirectory() {
-        if (isAdded) {
+        if (isAdded && !childFragmentManager.isStateSaved) {
             InputDialog()
                 .setTitle(R.string.create_new_folder)
                 .setMessage(R.string.type_new_folder_name)
@@ -1840,6 +1879,7 @@ class FileExplorerFragment : Fragment(),
         val currentRemote = remote ?: return
         val dir = directoryObject ?: return
         val rc = rclone ?: return
+        if (backgroundExecutor.isShutdown) return
         val cancelled = AtomicBoolean(false)
         fetchDirectoryCancelled = cancelled
         swipeRefreshLayout?.isRefreshing = true
@@ -1849,16 +1889,12 @@ class FileExplorerFragment : Fragment(),
         fetchDirectoryFuture = backgroundExecutor.submit {
             val fileItems = rc.getDirectoryContent(currentRemote, targetPath, useStartAtRoot)
             mainHandler.post {
-                if (cancelled.get()) {
+                if (cancelled.get() || !isAdded || view == null) {
                     swipeRefreshLayout?.isRefreshing = false
                     return@post
                 }
                 swipeRefreshLayout?.isRefreshing = false
-                val ctx = context
-                if (ctx == null) {
-                    FLog.w(TAG, "FetchDirectoryContent/onPostExecute: discarding refresh")
-                    return@post
-                }
+                val ctx = context ?: return@post
                 val resolvedItems = if (fileItems == null) {
                     if (silentFetch) {
                         return@post
@@ -1894,6 +1930,7 @@ class FileExplorerFragment : Fragment(),
         val dir = directoryObject ?: return
         val rc = rclone ?: return
         val pathWhenTaskStarted = dir.currentPath
+        if (backgroundExecutor.isShutdown) return
         swipeRefreshLayout?.isRefreshing = true
 
         backgroundExecutor.execute {
@@ -1922,6 +1959,7 @@ class FileExplorerFragment : Fragment(),
         val dir = directoryObject ?: return
         val rc = rclone ?: return
         val pathWhenTaskStarted = dir.currentPath
+        if (backgroundExecutor.isShutdown) return
         swipeRefreshLayout?.isRefreshing = true
 
         backgroundExecutor.execute {
@@ -1961,7 +1999,8 @@ class FileExplorerFragment : Fragment(),
                     processRef.get()?.destroy()
                 }
             })
-        if (isAdded) {
+        if (backgroundExecutor.isShutdown) return
+        if (isAdded && !childFragmentManager.isStateSaved) {
             loadingDialog.show(childFragmentManager, "loading dialog")
         }
 
@@ -2044,7 +2083,8 @@ class FileExplorerFragment : Fragment(),
                     hostContext?.let { it.stopService(Intent(it, StreamingService::class.java)) }
                 }
             })
-        if (isAdded) {
+        if (backgroundExecutor.isShutdown) return
+        if (isAdded && !childFragmentManager.isStateSaved) {
             loadingDialog.show(childFragmentManager, "loading dialog")
         }
 
@@ -2159,6 +2199,7 @@ class FileExplorerFragment : Fragment(),
     private fun runEmptyTrashTask() {
         val rc = rclone ?: return
         val name = remoteName
+        if (backgroundExecutor.isShutdown) return
         backgroundExecutor.execute {
             val result = rc.emptyTrashCan(name)
             mainHandler.post {
@@ -2178,7 +2219,8 @@ class FileExplorerFragment : Fragment(),
         val currentRemote = remote ?: return
         val rc = rclone ?: return
         val loadingDialog = LoadingDialog().setTitle(R.string.generating_public_link)
-        if (isAdded) {
+        if (backgroundExecutor.isShutdown) return
+        if (isAdded && !childFragmentManager.isStateSaved) {
             loadingDialog.show(childFragmentManager, "loading dialog")
         }
 

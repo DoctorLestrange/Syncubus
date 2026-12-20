@@ -172,11 +172,7 @@ class MainActivity : AppCompatActivity(),
                 val drawerLayout = findViewById<DrawerLayout>(R.id.drawer_layout)
                 var shouldDelegateToSuper = true
 
-                // Always hide search icon when fragments go back
-                val searchButton = findViewById<View>(R.id.searchButton)
-                searchButton?.visibility = View.INVISIBLE
-
-                if (drawerLayout.isDrawerOpen(GravityCompat.START)) {
+                if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
                     drawerLayout.closeDrawer(GravityCompat.START)
                 } else {
                     val current = fragment
@@ -186,14 +182,21 @@ class MainActivity : AppCompatActivity(),
                                 if (current.onBackButtonPressed()) {
                                     return
                                 } else {
+                                    findViewById<View>(R.id.searchButton)?.visibility = View.INVISIBLE
                                     fragment = null
                                 }
                             }
                             is TasksFragment, is TriggerFragment -> {
+                                findViewById<View>(R.id.searchButton)?.visibility = View.INVISIBLE
                                 startRemotesFragment()
                                 shouldDelegateToSuper = false
                             }
+                            else -> {
+                                findViewById<View>(R.id.searchButton)?.visibility = View.INVISIBLE
+                            }
                         }
+                    } else {
+                        findViewById<View>(R.id.searchButton)?.visibility = View.INVISIBLE
                     }
                 }
                 if (shouldDelegateToSuper) {
@@ -218,7 +221,7 @@ class MainActivity : AppCompatActivity(),
         val currentVersionName = BuildConfig.VERSION_NAME
 
         if (lastVersionCode < currentVersionCode || lastVersionName != currentVersionName) {
-            if (lastVersionCode == 9) {
+            if (lastVersionCode == 9 && !backgroundExecutor.isShutdown) {
                 val appCtx = applicationContext
                 backgroundExecutor.execute {
                     AppShortcutsHelper.removeAllAppShortcuts(appCtx)
@@ -280,9 +283,11 @@ class MainActivity : AppCompatActivity(),
         pinRemotesToDrawer()
         updatePermissionFragmentVisibility()
         val appContext = applicationContext
-        backgroundExecutor.execute {
-            TriggerService(appContext).queueTrigger()
-            UpdateChecker(appContext).schedule()
+        if (!backgroundExecutor.isShutdown) {
+            backgroundExecutor.execute {
+                TriggerService(appContext).queueTrigger()
+                UpdateChecker(appContext).schedule()
+            }
         }
     }
 
@@ -376,8 +381,8 @@ class MainActivity : AppCompatActivity(),
         when (requestCode) {
             READ_REQUEST_CODE -> {
                 VaultManager.isExternalFlowActive = false
-                if (resultCode == Activity.RESULT_OK && data?.data != null) {
-                    val uri = data.data!!
+                if (resultCode == Activity.RESULT_OK) {
+                    val uri = data?.data ?: return
                     // If vault auto-locked while the file picker was open, wait until after unlock
                     // so unlock() cannot overwrite the freshly imported rclone.conf.
                     if (VaultManager.isLocked(this)) {
@@ -395,8 +400,8 @@ class MainActivity : AppCompatActivity(),
             }
             WRITE_REQUEST_CODE -> {
                 VaultManager.isExternalFlowActive = false
-                if (resultCode == RESULT_OK && data?.data != null) {
-                    val uri = data.data!!
+                if (resultCode == RESULT_OK) {
+                    val uri = data?.data ?: return
                     val appCtx = applicationContext
                     Thread {
                         try {
@@ -452,15 +457,15 @@ class MainActivity : AppCompatActivity(),
     }
 
     override fun onNavigationItemSelected(item: MenuItem): Boolean {
-        // Always hide search icon when fragments go back
-        findViewById<View>(R.id.searchButton)?.visibility = View.INVISIBLE
-
         val id = item.itemId
         navigationView.setCheckedItem(id)
         if (drawerPinnedRemoteIds.containsKey(id)) {
             drawerPinnedRemoteIds[id]?.let { startPinnedRemote(it) }
             return true
         }
+
+        // Hide search icon when navigating away from the file explorer
+        findViewById<View>(R.id.searchButton)?.visibility = View.INVISIBLE
 
         // set the last used fragment on each call.
         when (id) {
@@ -497,11 +502,11 @@ class MainActivity : AppCompatActivity(),
     }
 
     private fun startConfigImportFlow() {
-        val configUri: Uri?
+        val configUri = rclone.searchExternalConfig()
         if (rclone.isConfigFileCreated()) {
             warnUserAboutOverwritingConfiguration()
-        } else if (rclone.searchExternalConfig().also { configUri = it } != null) {
-            askUseExternalConfig(configUri!!)
+        } else if (configUri != null) {
+            askUseExternalConfig(configUri)
         } else {
             importConfigFile()
         }
@@ -736,6 +741,7 @@ class MainActivity : AppCompatActivity(),
         val failureZipInvalidConf = 5
         val failureZipMissingConf = 6
         val successImport = 0
+        if (backgroundExecutor.isShutdown) return
 
         findViewById<View>(R.id.locked_config).visibility = View.GONE
         val loadingDialog = LoadingDialog()
@@ -889,7 +895,7 @@ class MainActivity : AppCompatActivity(),
         }
 
         fun execute() {
-            if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) {
+            if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved || backgroundExecutor.isShutdown) {
                 FLog.w(TAG, "Invalid state, stopping drive refresh")
                 return
             }
@@ -1017,6 +1023,7 @@ class MainActivity : AppCompatActivity(),
     }
 
     private fun runDecryptConfig(password: String) {
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved || backgroundExecutor.isShutdown) return
         val loadingDialog = LoadingDialog()
             .setTitle(R.string.working)
             .setCanCancel(false)

@@ -11,7 +11,7 @@ import ca.pkay.rcloneexplorer.Activities.ShortcutServiceActivity
 import ca.pkay.rcloneexplorer.Activities.VaultUnlockActivity
 import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.security.VaultSessionGuard
-import ca.pkay.rcloneexplorer.util.FLog
+import ca.pkay.rcloneexplorer.util.SyncLog
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -57,7 +57,10 @@ class SyncubusApplication : Application() {
         val crashFile = File(filesDir, "last_crash.txt")
         if (crashFile.exists()) {
             try {
-                FLog.w("SyncubusApp", "Recovered from previous uncaught crash:\n%s", crashFile.readText())
+                val report = crashFile.readText()
+                android.util.Log.e("SyncubusApp", "Recovered from previous uncaught crash:\n$report")
+                Log2File(this).log("CRASH:\n$report")
+                SyncLog.error(this, "Crash recovered", report.take(4000))
                 crashFile.delete()
             } catch (_: Exception) {
             }

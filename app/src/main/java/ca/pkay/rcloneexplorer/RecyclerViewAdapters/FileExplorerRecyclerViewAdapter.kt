@@ -22,8 +22,6 @@ import com.bumptech.glide.request.RequestOptions
 import io.github.x0b.safdav.SafAccessProvider
 import io.github.x0b.safdav.file.FileAccessError
 import java.net.MalformedURLException
-import kotlin.math.max
-import kotlin.math.min
 
 class FileExplorerRecyclerViewAdapter(
     private val context: Context,
@@ -92,6 +90,7 @@ class FileExplorerRecyclerViewAdapter(
                     .centerCrop()
                     .diskCacheStrategy(DiskCacheStrategy.ALL)
                     .placeholder(R.drawable.ic_file)
+                val glideAppCtx = context.applicationContext
                 if (localLoad) {
                     bindSafFile(holder, item, glideOption)
                 } else if (listener != null) {
@@ -100,7 +99,7 @@ class FileExplorerRecyclerViewAdapter(
                         val hiddenPath = serverParams[0]
                         val serverPort = serverParams[1].toIntOrNull() ?: 29179
                         val url = "http://127.0.0.1:$serverPort/$hiddenPath/${item.path}"
-                        Glide.with(context)
+                        Glide.with(glideAppCtx)
                             .load(PersistentGlideUrl(url))
                             .apply(glideOption)
                             .thumbnail(0.1f)
@@ -192,7 +191,7 @@ class FileExplorerRecyclerViewAdapter(
     private fun bindSafFile(holder: ViewHolder, item: FileItem, glideOption: RequestOptions) {
         try {
             val contentUri = SafAccessProvider.getDirectServer(context).getDocumentUri("/${item.path}")
-            Glide.with(context)
+            Glide.with(context.applicationContext)
                 .load(contentUri)
                 .apply(glideOption)
                 .thumbnail(0.1f)
@@ -235,19 +234,21 @@ class FileExplorerRecyclerViewAdapter(
             selectedItems.clear()
             listener?.onFileDeselected()
         }
-        notifyItemRangeRemoved(0, count)
+        if (count > 0) {
+            notifyItemRangeRemoved(0, count)
+        }
     }
 
     fun newData(data: List<FileItem>) {
-        clear()
+        val hadSelection = selectedItems.isNotEmpty()
         files = ArrayList(data)
+        selectedItems.clear()
         isInSelectMode = false
-        showEmptyState(files.isEmpty())
-        if (isInMoveMode) {
-            notifyDataSetChanged()
-        } else {
-            notifyItemRangeInserted(0, files.size)
+        if (hadSelection) {
+            listener?.onFileDeselected()
         }
+        showEmptyState(files.isEmpty())
+        notifyDataSetChanged()
     }
 
     fun appendData(items: List<FileItem>) {
@@ -259,50 +260,25 @@ class FileExplorerRecyclerViewAdapter(
     }
 
     fun updateData(data: List<FileItem>) {
-        if (data.isEmpty()) {
-            val count = files.size
-            files.clear()
-            notifyItemRangeRemoved(0, count)
-            showEmptyState(true)
-            return
-        }
-        showEmptyState(false)
-        val newData = ArrayList(data)
-        var diff = ArrayList(files)
-        diff.removeAll(newData.toSet())
-        for (fileItem in diff) {
-            val index = files.indexOf(fileItem)
-            if (index in files.indices) {
-                files.removeAt(index)
-                if (selectedItems.remove(fileItem)) {
-                    isInSelectMode = selectedItems.isNotEmpty()
-                    listener?.onFileDeselected()
-                }
-                notifyItemRemoved(index)
+        val newList = ArrayList(data)
+        val newSet = newList.toSet()
+        val hadSelection = selectedItems.isNotEmpty()
+        if (hadSelection) {
+            selectedItems.retainAll(newSet)
+            isInSelectMode = selectedItems.isNotEmpty()
+            if (!isInSelectMode) {
+                listener?.onFileDeselected()
             }
         }
-
-        diff = ArrayList(data)
-        diff.removeAll(files.toSet())
-        for (fileItem in diff) {
-            val index = newData.indexOf(fileItem)
-            val insertAt = min(max(index, 0), files.size)
-            files.add(insertAt, fileItem)
-            notifyItemInserted(insertAt)
-        }
+        files = newList
+        showEmptyState(files.isEmpty())
+        notifyDataSetChanged()
     }
 
     fun updateSortedData(data: List<FileItem>) {
-        val count = files.size
-        files.clear()
-        notifyItemRangeRemoved(0, count)
         files = ArrayList(data)
         showEmptyState(files.isEmpty())
-        if (isInMoveMode) {
-            notifyDataSetChanged()
-        } else {
-            notifyItemRangeInserted(0, files.size)
-        }
+        notifyDataSetChanged()
     }
 
     fun refreshData() {

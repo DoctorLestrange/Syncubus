@@ -42,7 +42,8 @@ class DirectoryObject {
     val currentPath: String
         get() = currentDir
 
-    fun getDirectoryContent(): List<FileItem> = directoryContent
+    @Synchronized
+    fun getDirectoryContent(): List<FileItem> = ArrayList(directoryContent)
 
     val isContentValid: Boolean
         get() = isContentValid(currentDir)

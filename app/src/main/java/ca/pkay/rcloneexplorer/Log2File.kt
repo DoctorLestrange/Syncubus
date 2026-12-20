@@ -13,7 +13,10 @@ import java.util.concurrent.Executors
 class Log2File(private val context: Context) {
 
     fun log(message: String) {
-        val path = context.getExternalFilesDir("logs")
+        val path = context.getExternalFilesDir("logs") ?: File(context.filesDir, "logs")
+        if (!path.exists()) {
+            path.mkdirs()
+        }
         val logFile = File(path, "log.txt")
 
         clearLogsIfTooBig(logFile)
@@ -36,7 +39,7 @@ class Log2File(private val context: Context) {
 
     private fun clearLogsIfTooBig(logFile: File) {
         val fileSizeKb = logFile.length() / 1024L
-        if (fileSizeKb > 10_000_000L) {
+        if (fileSizeKb > 10_000L) {
             logFile.delete()
         }
     }
