@@ -48,7 +48,8 @@
             android:name=".Activities.VaultUnlockActivity"
             android:exported="false"
             android:launchMode="singleTask"
-            android:theme="@style/AppTheme.NoActionBar" />
+            android:theme="@style/AppTheme.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".Activities.GlobalSearchActivity"
             android:exported="false"

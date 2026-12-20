@@ -5,9 +5,12 @@ import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.security.VaultCrypto
@@ -20,6 +23,7 @@ import java.util.concurrent.Executors
 
 class VaultUnlockActivity : AppCompatActivity() {
 
+    private lateinit var scrollView: ScrollView
     private lateinit var passwordInput: TextInputEditText
     private lateinit var unlockButton: MaterialButton
     private lateinit var errorText: TextView
@@ -41,10 +45,39 @@ class VaultUnlockActivity : AppCompatActivity() {
             return
         }
 
+        scrollView = findViewById(R.id.vault_unlock_scroll)
         passwordInput = findViewById(R.id.vault_password_input)
         unlockButton = findViewById(R.id.vault_unlock_button)
         errorText = findViewById(R.id.vault_unlock_error)
         progressBar = findViewById(R.id.vault_unlock_progress)
+
+        // Push content above the soft keyboard and system bars on all Android versions
+        ViewCompat.setOnApplyWindowInsetsListener(scrollView) { view, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottomInset = maxOf(sysBars.bottom, ime.bottom)
+            view.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomInset)
+            if (ime.bottom > 0) {
+                view.post {
+                    val child = scrollView.getChildAt(0)
+                    if (child != null) {
+                        scrollView.smoothScrollTo(0, child.bottom)
+                    }
+                }
+            }
+            insets
+        }
+
+        passwordInput.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                scrollView.postDelayed({
+                    val child = scrollView.getChildAt(0)
+                    if (child != null) {
+                        scrollView.smoothScrollTo(0, child.bottom)
+                    }
+                }, 150)
+            }
+        }
 
         unlockButton.setOnClickListener { attemptUnlock() }
         passwordInput.setOnEditorActionListener { _, actionId, _ ->
