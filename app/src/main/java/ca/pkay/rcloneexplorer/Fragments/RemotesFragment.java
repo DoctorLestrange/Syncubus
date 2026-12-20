@@ -48,6 +48,7 @@ import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.Rclone;
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.RemotesRecyclerViewAdapter;
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfig;
+import ca.pkay.rcloneexplorer.security.VaultManager;
 import ca.pkay.rcloneexplorer.util.ActivityHelper;
 import jp.wasabeef.recyclerview.animators.LandingAnimator;
 
@@ -59,6 +60,7 @@ public class RemotesFragment extends Fragment implements RemotesRecyclerViewAdap
     private Rclone rclone;
     private RemotesRecyclerViewAdapter recyclerViewAdapter;
     private List<RemoteItem> remotes;
+    private boolean hasAnyRemotes;
     private OnRemoteClickListener remoteClickListener;
     private AddRemoteToNavDrawer pinToDrawerListener;
     private Context context;
@@ -104,7 +106,7 @@ public class RemotesFragment extends Fragment implements RemotesRecyclerViewAdap
         if (!rclone.isCompatible()) {
             return getSpecialView(inflater, container, true);
         }
-        if (!rclone.isConfigFileCreated() || rclone.getRemotes().isEmpty()) {
+        if (!rclone.isConfigFileCreated() || !hasAnyRemotes) {
             return getSpecialView(inflater, container, false);
         }
 
@@ -217,20 +219,39 @@ public class RemotesFragment extends Fragment implements RemotesRecyclerViewAdap
         super.onActivityResult(requestCode, resultCode, data);
         switch (requestCode) {
             case CONFIG_REQ_CODE:
-                remotes = rclone.getRemotes();
-                filterRemotes();
-                recyclerViewAdapter.newData(remotes);
-                if (remotes.size() == 1) {
+                if (context != null) {
+                    VaultManager.syncRcloneConfToVault(context);
+                }
+                remotes = filterRemotes();
+                if (recyclerViewAdapter != null) {
+                    recyclerViewAdapter.newData(remotes);
+                } else {
+                    refreshFragment();
+                }
+                if (remotes.size() == 1 && context != null) {
                     AppShortcutsHelper.populateAppShortcuts(context, remotes);
                 }
                 break;
             case CONFIG_RECREATE_REQ_CODE:
-                remotes = rclone.getRemotes();
-                filterRemotes();
+                if (context != null) {
+                    VaultManager.syncRcloneConfToVault(context);
+                }
+                remotes = filterRemotes();
                 recyclerViewAdapter = new RemotesRecyclerViewAdapter(remotes, remoteClickListener, this);
                 refreshFragment();
-                if (remotes.size() == 1) {
+                if (remotes.size() == 1 && context != null) {
                     AppShortcutsHelper.populateAppShortcuts(context, remotes);
+                }
+                break;
+            case CONFIG_EDIT_CODE:
+                if (context != null) {
+                    VaultManager.syncRcloneConfToVault(context);
+                }
+                remotes = filterRemotes();
+                if (recyclerViewAdapter != null) {
+                    recyclerViewAdapter.newData(remotes);
+                } else {
+                    refreshFragment();
                 }
                 break;
         }
@@ -344,6 +365,7 @@ public class RemotesFragment extends Fragment implements RemotesRecyclerViewAdap
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
         Set<String> hiddenRemotes = sharedPreferences.getStringSet(getString(R.string.shared_preferences_hidden_remotes), new HashSet<>());
         remotes = rclone.getRemotes();
+        hasAnyRemotes = !remotes.isEmpty();
         if (hiddenRemotes != null && !hiddenRemotes.isEmpty()) {
             ArrayList<RemoteItem> toBeHidden = new ArrayList<>();
             for (RemoteItem remoteItem : remotes) {

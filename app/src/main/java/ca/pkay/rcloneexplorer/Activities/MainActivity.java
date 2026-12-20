@@ -109,6 +109,7 @@ public class MainActivity extends AppCompatActivity
     private int availableDrawerPinnedRemoteId;
     private boolean pendingVaultInit = false;
     private Bundle savedInstanceStateForVault;
+    private Uri pendingImportUri;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -287,7 +288,17 @@ public class MainActivity extends AppCompatActivity
             Bundle saved = savedInstanceStateForVault;
             savedInstanceStateForVault = null;
             completeUnlockedInit(PreferenceManager.getDefaultSharedPreferences(this), getIntent(), saved);
+            if (pendingImportUri != null) {
+                Uri uriToImport = pendingImportUri;
+                pendingImportUri = null;
+                new CopyConfigFile().execute(uriToImport);
+            }
             return;
+        }
+        if (pendingImportUri != null) {
+            Uri uriToImport = pendingImportUri;
+            pendingImportUri = null;
+            new CopyConfigFile().execute(uriToImport);
         }
         updatePermissionFragmentVisibility();
         if(MAIN_ACTIVITY_START_LOG.equals(getIntent().getAction())){
@@ -327,10 +338,15 @@ public class MainActivity extends AppCompatActivity
 
         // result from file picker (for importing config file)
         if (requestCode == READ_REQUEST_CODE && resultCode == Activity.RESULT_OK) {
-            Uri uri;
-            if (data != null) {
-                uri = data.getData();
-                new CopyConfigFile().execute(uri);
+            if (data != null && data.getData() != null) {
+                Uri uri = data.getData();
+                // If vault auto-locked while the file picker was open, wait until after unlock
+                // so unlock() cannot overwrite the freshly imported rclone.conf.
+                if (VaultManager.isLocked(this)) {
+                    pendingImportUri = uri;
+                } else {
+                    new CopyConfigFile().execute(uri);
+                }
             }
         } else if (requestCode == SETTINGS_CODE && resultCode == RESULT_OK) {
             boolean themeChanged = data.getBooleanExtra(SettingsActivity.THEME_CHANGED, false);
@@ -747,13 +763,21 @@ public class MainActivity extends AppCompatActivity
         //todo: This assumes that zip-files are uncorrupted. That means that if the rclone.conf is valid,
         //todo: but the jsons are not, we import half a configuration package.
 
+        private boolean isZipUri(Uri uri, String mime) {
+            if ("application/zip".equals(mime) || "application/x-zip-compressed".equals(mime)) {
+                return true;
+            }
+            String path = uri.getLastPathSegment();
+            return path != null && path.toLowerCase(java.util.Locale.ROOT).endsWith(".zip");
+        }
+
         @Override
         protected Boolean doInBackground(Uri... uris) {
 
             ContentResolver resolver = context.getContentResolver();
             String mime = resolver.getType(uris[0]);
 
-            if ("application/zip".equals(mime)) {
+            if (isZipUri(uris[0], mime)) {
                 try {
                     boolean validRclone = rclone.copyConfigFileFromZip(uris[0]);
                     if(!validRclone) {
@@ -771,6 +795,9 @@ public class MainActivity extends AppCompatActivity
                     Importer.importJson(json, context);
                     json = rclone.readSharedPrefs(uris[0]);
                     SharedPreferencesBackup.importJson(json, context);
+                    VaultManager.syncRcloneConfToVault(context);
+                    VaultManager.syncTasksToVault(context);
+                    VaultManager.syncPrefsToVault(context);
                 } catch (JSONException e) {
                     statusCode = FAILURE_ZIP_INVALID_JSON;
                     return false;
@@ -832,15 +859,29 @@ public class MainActivity extends AppCompatActivity
             editor.apply();
 
             if (rclone.isConfigEncrypted()) {
-                pinRemotesToDrawer(); // this will clear any previous pinned remotes
+                refreshPinnedDrawer();
                 askForConfigPassword();
             } else {
+                List<RemoteItem> importedRemotes = rclone.getRemotes();
                 AppShortcutsHelper.removeAllAppShortcuts(context);
-                AppShortcutsHelper.populateAppShortcuts(context, rclone.getRemotes());
-                pinRemotesToDrawer();
+                AppShortcutsHelper.populateAppShortcuts(context, importedRemotes);
+                refreshPinnedDrawer();
                 startRemotesFragment();
+                if (importedRemotes.isEmpty()) {
+                    Toasty.warning(context, getString(R.string.import_config_empty_warning), Toast.LENGTH_LONG, true).show();
+                } else {
+                    Toasty.success(context, getString(R.string.import_config_success_count, importedRemotes.size()), Toast.LENGTH_SHORT, true).show();
+                }
             }
         }
+    }
+
+    private void refreshPinnedDrawer() {
+        Menu menu = navigationView.getMenu();
+        menu.removeItem(1);
+        drawerPinnedRemoteIds.clear();
+        availableDrawerPinnedRemoteId = 1;
+        pinRemotesToDrawer();
     }
 
     private class RefreshLocalAliases extends AsyncTask<Void, Void, Boolean> {
@@ -1061,8 +1102,11 @@ public class MainActivity extends AppCompatActivity
                 askForConfigPassword();
             } else {
                 findViewById(R.id.locked_config).setVisibility(View.GONE);
+                VaultManager.syncRcloneConfToVault(context);
                 AppShortcutsHelper.removeAllAppShortcuts(context);
                 AppShortcutsHelper.populateAppShortcuts(context, rclone.getRemotes());
+                refreshPinnedDrawer();
+                startRemotesFragment();
             }
         }
     }
