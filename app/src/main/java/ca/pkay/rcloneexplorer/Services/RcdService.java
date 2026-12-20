@@ -51,8 +51,8 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
      */
     private static final int ALIVE_SECONDS_CRITICAL = 30;
 
-    private RcloneRcd rcloneRcd;
-    private boolean shutdown;
+    private volatile RcloneRcd rcloneRcd;
+    private volatile boolean shutdown;
     private final Object availableLock = new Object();
     private volatile boolean available = false;
     private long initNanosTimestamp = 0;
@@ -75,10 +75,15 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
     @Override
     public void onRcdJobsUpdate(@NonNull SparseArray<RcloneRcd.JobStatusResponse> status) {
         onNotifyUse();
-        if(shutdown) {
+        if (shutdown) {
             FLog.w(TAG, "Unexpected jobs update after service shutdown, reviving service");
-            showNotification();
-            shutdown = false;
+            try {
+                showNotification();
+                shutdown = false;
+            } catch (IllegalStateException e) {
+                FLog.e(TAG, "Cannot revive RcdService foreground notification from background", e);
+                return;
+            }
         }
         int flags = 0;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -229,7 +234,9 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
             // the system really needs memory.
             return;
         }
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+        // Note: TRIM_MEMORY_UI_HIDDEN (20) and TRIM_MEMORY_BACKGROUND (40) are >= TRIM_MEMORY_RUNNING_CRITICAL (15),
+        // so only react to actual memory-pressure levels (RUNNING_CRITICAL/LOW or COMPLETE).
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
             long currentNanos = System.nanoTime();
             long graceNanos = initNanosTimestamp + TimeUnit.SECONDS.toNanos(ALIVE_SECONDS_CRITICAL);
             if (currentNanos > graceNanos) {
@@ -239,7 +246,7 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
             } else {
                 FLog.v(TAG, "Protected memory critical (level=%d), ignoring signal", level);
             }
-        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        } else if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             long currentNanos = System.nanoTime();
             long graceNanos = initNanosTimestamp + TimeUnit.SECONDS.toNanos(ALIVE_SECONDS_LOW);
             if (currentNanos > graceNanos) {
@@ -248,7 +255,7 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
             } else {
                 FLog.v(TAG, "Protected memory low (level=%d), ignoring signal", level);
             }
-        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
+        } else if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
             FLog.v(TAG, "Memory moderate (level=%d), ignoring signal", level);
         }
     }
@@ -276,11 +283,15 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
 
     private void shutdown() {
         FLog.d(TAG, "Service shutting down");
-        if (null != rcloneRcd) {
-            rcloneRcd.stopRcd();
-            rcloneRcd = null;
+        synchronized (availableLock) {
+            if (null != rcloneRcd) {
+                rcloneRcd.stopRcd();
+                rcloneRcd = null;
+            }
+            available = false;
+            shutdown = true;
+            availableLock.notifyAll();
         }
-        shutdown = true;
     }
 
     /**
@@ -328,12 +339,19 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
         return available;
     }
 
-    public RcloneRcd getLocalRcd() {
+    public synchronized RcloneRcd getLocalRcd() {
+        if (ca.pkay.rcloneexplorer.security.VaultManager.isLocked(getApplicationContext())) {
+            return null;
+        }
         if (null == rcloneRcd || !rcloneRcd.isAlive()) {
+            if (null != rcloneRcd) {
+                rcloneRcd.stopRcd();
+            }
             FLog.d(TAG, "Creating rcd process");
             rcloneRcd = new RcloneRcd(getApplicationContext(), this);
             rcloneRcd.startRcd();
         } else if (rcloneRcd.hasCrashed()) {
+            rcloneRcd.stopRcd();
             FLog.d(TAG, "Reviving rclone");
             rcloneRcd = new RcloneRcd(getApplicationContext(), this);
             rcloneRcd.startRcd();

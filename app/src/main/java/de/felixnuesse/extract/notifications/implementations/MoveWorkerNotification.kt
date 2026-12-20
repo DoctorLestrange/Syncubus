@@ -28,9 +28,9 @@ class MoveWorkerNotification(var context: Context) : WorkerNotification(context)
     override val channel_failed_title = channel_ongoing_title
     override val channel_failed_description = channel_ongoing_description
 
-    override val PERSISTENT_NOTIFICATION_ID = 43
+    override val PERSISTENT_NOTIFICATION_ID = 143
 
-    override val SUMMARY_ID = 44
+    override val SUMMARY_ID = 144
 
     override fun generateSuccessMessage(statusObject: StatusObject, fileItem: FileItem): String {
         return mContext.resources.getQuantityString(

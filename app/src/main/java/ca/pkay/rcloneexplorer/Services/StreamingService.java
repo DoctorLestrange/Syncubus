@@ -40,7 +40,7 @@ public class StreamingService extends IntentService {
     private final String CHANNEL_NAME = "Streaming service";
     private final int PERSISTENT_NOTIFICATION_ID = 179;
     private Rclone rclone;
-    private Process runningProcess;
+    private volatile Process runningProcess;
 
     /**
      * Creates an IntentService.  Invoked by your subclass's constructor.*
@@ -63,8 +63,8 @@ public class StreamingService extends IntentService {
         }
         final String servePath = intent.getStringExtra(SERVE_PATH_ARG);
         final RemoteItem remote = intent.getParcelableExtra(REMOTE_ARG);
-        if (remote == null) {
-            FLog.e(TAG, "onHandleIntent: missing remote argument");
+        if (remote == null || ca.pkay.rcloneexplorer.security.VaultManager.isLocked(this)) {
+            FLog.e(TAG, "onHandleIntent: missing remote argument or vault locked");
             return;
         }
         final Boolean showNotificationText = intent.getBooleanExtra(SHOW_NOTIFICATION_TEXT, false);
@@ -123,20 +123,33 @@ public class StreamingService extends IntentService {
         }
 
         if (runningProcess != null) {
+            final Process proc = runningProcess;
+            drainStream(proc.getInputStream());
+            drainStream(proc.getErrorStream());
             try {
-                runningProcess.waitFor();
-                if (runningProcess.exitValue() != 0) {
-                    rclone.logErrorOutput(runningProcess);
-                }
+                proc.waitFor();
             } catch (InterruptedException e) {
                 FLog.e(TAG, "onHandleIntent: error waiting for process", e);
-                runningProcess.destroy();
+                proc.destroy();
             } catch (IllegalThreadStateException e) {
                 FLog.e(TAG, "onHandleIntent: process still running", e);
             }
         }
 
         stopForeground(true);
+    }
+
+    private static void drainStream(final java.io.InputStream stream) {
+        Thread t = new Thread(() -> {
+            byte[] buf = new byte[4096];
+            try {
+                while (stream.read(buf) != -1) {
+                }
+            } catch (java.io.IOException ignored) {
+            }
+        });
+        t.setDaemon(true);
+        t.start();
     }
 
     @Override

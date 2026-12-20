@@ -75,10 +75,6 @@ class SyncServiceNotifications(var mContext: Context) {
         notificationId: Int,
         taskid: Long
     ) {
-        val i = Intent(mContext, SyncRestartAction::class.java)
-        i.putExtra(EXTRA_TASK_ID, taskid)
-
-        val retryPendingIntent = PendingIntent.getBroadcast(mContext, taskid.toInt(), i, GenericSyncNotification.getFlags())
         val builder = NotificationCompat.Builder(mContext, CHANNEL_FAIL_ID)
             .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
             .setContentTitle(mContext.getString(R.string.operation_failed))
@@ -88,11 +84,21 @@ class SyncServiceNotifications(var mContext: Context) {
             )
             .setGroup(OPERATION_FAILED_GROUP)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(
+        if (taskid > 0L) {
+            val i = Intent(mContext, SyncRestartAction::class.java)
+            i.putExtra(EXTRA_TASK_ID, taskid)
+            val retryPendingIntent = PendingIntent.getBroadcast(
+                mContext,
+                taskid.toInt(),
+                i,
+                GenericSyncNotification.getFlags() or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder.addAction(
                 R.drawable.ic_refresh,
                 mContext.getString(R.string.retry_failed_sync),
                 retryPendingIntent
             )
+        }
         NotificationUtils.createNotification(mContext, notificationId, builder.build())
     }
     fun showCancelledNotificationOrReport(
@@ -120,10 +126,6 @@ class SyncServiceNotifications(var mContext: Context) {
         notificationId: Int,
         taskid: Long
     ) {
-        val i = Intent(mContext, SyncRestartAction::class.java)
-        i.putExtra(EXTRA_TASK_ID, taskid)
-
-        val retryPendingIntent = PendingIntent.getBroadcast(mContext, taskid.toInt(), i, GenericSyncNotification.getFlags())
         val builder = NotificationCompat.Builder(mContext, CHANNEL_FAIL_ID)
             .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
             .setContentTitle(mContext.getString(R.string.operation_failed_cancelled))
@@ -133,11 +135,21 @@ class SyncServiceNotifications(var mContext: Context) {
             )
             .setGroup(OPERATION_FAILED_GROUP)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(
+        if (taskid > 0L) {
+            val i = Intent(mContext, SyncRestartAction::class.java)
+            i.putExtra(EXTRA_TASK_ID, taskid)
+            val retryPendingIntent = PendingIntent.getBroadcast(
+                mContext,
+                taskid.toInt(),
+                i,
+                GenericSyncNotification.getFlags() or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder.addAction(
                 R.drawable.ic_refresh,
                 mContext.getString(R.string.retry_failed_sync),
                 retryPendingIntent
             )
+        }
         NotificationUtils.createNotification(mContext, notificationId, builder.build())
     }
 

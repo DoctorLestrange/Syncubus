@@ -30,6 +30,7 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.net.ServerSocket;
@@ -117,7 +118,12 @@ public class RcloneRcd {
             port = nextAvailablePort();
             String addr = "localhost:" + port;
             String tmpDir = context.getCacheDir().getAbsolutePath();
-            String logFile = context.getExternalFilesDir("logs").getAbsolutePath() + "/rcd.log";
+            java.io.File logsDir = context.getExternalFilesDir("logs");
+            if (logsDir == null) {
+                logsDir = new java.io.File(context.getFilesDir(), "logs");
+                logsDir.mkdirs();
+            }
+            String logFile = logsDir.getAbsolutePath() + "/rcd.log";
             SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
             ArrayList<String> parameters = new ArrayList<>(Arrays.asList(
                     rclone,
@@ -126,7 +132,8 @@ public class RcloneRcd {
                     "--rc-user", rcUser,
                     "--rc-pass", rcPass,
                     "--rc-serve"));
-            if (pref.getBoolean(context.getString(R.string.pref_key_logs), false)) {
+            boolean loggingEnabled = pref.getBoolean(context.getString(R.string.pref_key_logs), false);
+            if (loggingEnabled) {
                 parameters.addAll(Arrays.asList(
                         "--log-file", logFile,
                         "--dump", "headers",
@@ -134,12 +141,30 @@ public class RcloneRcd {
             }
             parameters.add("rcd");
             rcd = Runtime.getRuntime().exec(parameters.toArray(new String[0]), getEnv());
+            // Always drain stdout/stderr so rcd never deadlocks when pipe buffers fill
+            drainStream(rcd.getInputStream());
+            if (!loggingEnabled) {
+                drainStream(rcd.getErrorStream());
+            }
         } catch (IOException e) {
             FLog.e(TAG, "startRcd: error", e);
             throw new RuntimeException(e);
         }
         // PendingRcloneJobs blocks thread until first job arrives
         jobsUpdateFuture = jobMonitorService.scheduleWithFixedDelay(new PendingRcloneJobs(), 0, 1, TimeUnit.SECONDS);
+    }
+
+    private static void drainStream(final InputStream stream) {
+        Thread drainer = new Thread(() -> {
+            byte[] buf = new byte[4096];
+            try {
+                while (stream.read(buf) != -1) {
+                }
+            } catch (IOException ignored) {
+            }
+        });
+        drainer.setDaemon(true);
+        drainer.start();
     }
 
     public String[] getEnv() {
@@ -151,12 +176,18 @@ public class RcloneRcd {
             String noProxy = pref.getString(context.getString(R.string.pref_key_no_proxy_hosts), "localhost");
             String protocol = pref.getString(context.getString(R.string.pref_key_proxy_protocol), "http");
             String host = pref.getString(context.getString(R.string.pref_key_proxy_host), "localhost");
-            String user = pref.getString(context.getString(R.string.pref_key_proxy_username), "user");
-            String pass = pref.getString(context.getString(R.string.pref_key_proxy_password), "pass");
+            String user = pref.getString(context.getString(R.string.pref_key_proxy_username), "");
+            String pass = pref.getString(context.getString(R.string.pref_key_proxy_password), "");
             int port = pref.getInt(context.getString(R.string.pref_key_proxy_port), 8080);
             String auth = "";
             if(!(user + pass).isEmpty()) {
-                auth = user+":"+pass+"@";
+                try {
+                    String encUser = java.net.URLEncoder.encode(user, "UTF-8").replace("+", "%20");
+                    String encPass = java.net.URLEncoder.encode(pass, "UTF-8").replace("+", "%20");
+                    auth = encUser + ":" + encPass + "@";
+                } catch (java.io.UnsupportedEncodingException e) {
+                    auth = user + ":" + pass + "@";
+                }
             }
             String url = protocol + "://" + auth + host + ":" + port;
             // per https://golang.org/pkg/net/http/#ProxyFromEnvironment
@@ -166,9 +197,13 @@ public class RcloneRcd {
         }
 
         // if TMPDIR is not set, golang uses /data/local/tmp which is only
-        // only accessible for the shell user
+        // accessible for the shell user
         String tmpDir = context.getCacheDir().getAbsolutePath();
+        String filesDir = context.getFilesDir().getAbsolutePath();
         environmentValues.add("TMPDIR=" + tmpDir);
+        environmentValues.add("HOME=" + filesDir);
+        environmentValues.add("XDG_CONFIG_HOME=" + filesDir);
+        environmentValues.add("XDG_CACHE_HOME=" + tmpDir);
 
         // ignore chtimes errors
         // ref: https://github.com/rclone/rclone/issues/2446
@@ -212,6 +247,7 @@ public class RcloneRcd {
         if (null != jobsUpdateFuture) {
             jobsUpdateFuture.cancel(true);
         }
+        jobMonitorService.shutdownNow();
         stopped = true;
     }
 
@@ -436,6 +472,10 @@ public class RcloneRcd {
                     if ("job not found".equals(e.getError())) {
                         continue;
                     }
+                }
+                if (response == null) {
+                    pending.add(jobId);
+                    continue;
                 }
                 if (response.finished) {
                     JobStatusHandler handler = jobsHandlers.get(jobId);

@@ -4,6 +4,7 @@ import android.app.IntentService
 import android.content.Intent
 import android.util.Log
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
+import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import de.felixnuesse.extract.extensions.tag
 
@@ -16,6 +17,10 @@ import de.felixnuesse.extract.extensions.tag
 class SyncService: IntentService("ca.pkay.rcexplorer.SYNC_SERCVICE"){
     override fun onHandleIntent(intent: Intent?) {
         if(intent == null){
+            return
+        }
+
+        if (VaultManager.isLocked(this)) {
             return
         }
 

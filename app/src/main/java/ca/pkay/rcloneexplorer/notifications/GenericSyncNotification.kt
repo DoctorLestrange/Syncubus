@@ -5,10 +5,12 @@ import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.PendingIntent.FLAG_IMMUTABLE
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
 
 class GenericSyncNotification(var mContext: Context) {
@@ -30,8 +32,13 @@ class GenericSyncNotification(var mContext: Context) {
                 bigText.append("\n")
             }
         }
-        val foregroundIntent = Intent(mContext, cls)
-        val pendingIntent = PendingIntent.getActivity(mContext, 0, foregroundIntent, FLAG_IMMUTABLE)
+        val targetClass: Class<*> = if (cls != null && Activity::class.java.isAssignableFrom(cls)) {
+            cls
+        } else {
+            MainActivity::class.java
+        }
+        val foregroundIntent = Intent(mContext, targetClass)
+        val pendingIntent = PendingIntent.getActivity(mContext, 0, foregroundIntent, FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
 
         val notificationBuilder = NotificationCompat.Builder(

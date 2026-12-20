@@ -48,14 +48,7 @@ class UpdateWorker(private var mContext: Context, workerParams: WorkerParameters
             return Result.success()
         }
 
-        // Only notify about a cached version if it is actually newer than the installed build.
-        if (versionComparator.isNewerVersion(BuildConfig.VERSION_NAME, lastFoundVersion)) {
-            notifyIfRequired(lastFoundVersion)
-            if (ignoredVersion != lastFoundVersion) {
-                return Result.success()
-            }
-        }
-
+        // Always query GitHub so newer releases published after a cached version are discovered.
         val source = GithubTagSource(
             ownerUsername = "DoctorLestrange",
             repoName = "Syncubus",

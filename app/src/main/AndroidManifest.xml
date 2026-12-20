@@ -125,6 +125,9 @@
         <receiver
             android:name=".BroadcastReceivers.ClearReportBroadcastReciever"
             android:exported="false" />
+        <receiver
+            android:name=".BroadcastReceivers.SyncRestartAction"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

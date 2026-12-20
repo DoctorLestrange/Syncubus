@@ -75,6 +75,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
     // States
     private val sIsLoggingEnabled = mPreferences.getBoolean(getString(R.string.pref_key_logs), false)
+    @Volatile
     private var sConnectivityChanged = false
     @Volatile
     private var receiverRegistered = false
@@ -87,7 +88,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     @Volatile
     private var endNotificationAlreadyPosted = false
     private var silentRun = false
-    private val ongoingNotificationID = Random().nextInt()
+    private val ongoingNotificationID = Random().nextInt(Int.MAX_VALUE - 1) + 1
 
 
     // Task
@@ -203,39 +204,50 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_start_sync))
         if (sRcloneProcess != null) {
             val localProcessReference = sRcloneProcess!!
-            try {
-                val reader = BufferedReader(InputStreamReader(localProcessReference.errorStream))
-                val iterator = reader.lineSequence().iterator()
-                while(iterator.hasNext()) {
-                    val line = iterator.next()
-                    try {
-                        val logline = JSONObject(line)
-                        //todo: migrate this to StatusObject, so that we can handle everything properly.
-                        if (logline.getString("level") == "error") {
-                            if (sIsLoggingEnabled) {
-                                log2File?.log(line)
-                            }
-                            statusObject.parseLoglineToStatusObject(logline)
-                        } else if (logline.getString("level") == "warning") {
-                            statusObject.parseLoglineToStatusObject(logline)
+            val stdoutDrainer = Thread {
+                try {
+                    BufferedReader(InputStreamReader(localProcessReference.inputStream)).use { out ->
+                        while (out.readLine() != null) {
                         }
+                    }
+                } catch (_: IOException) {
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            try {
+                BufferedReader(InputStreamReader(localProcessReference.errorStream)).use { reader ->
+                    val iterator = reader.lineSequence().iterator()
+                    while (iterator.hasNext()) {
+                        val line = iterator.next()
+                        try {
+                            val logline = JSONObject(line)
+                            if (logline.getString("level") == "error") {
+                                if (sIsLoggingEnabled) {
+                                    log2File?.log(line)
+                                }
+                                statusObject.parseLoglineToStatusObject(logline)
+                            } else if (logline.getString("level") == "warning") {
+                                statusObject.parseLoglineToStatusObject(logline)
+                            }
 
-                        updateForegroundNotification(mNotificationManager.updateSyncNotification(
-                            title,
-                            statusObject.notificationContent,
-                            statusObject.notificationBigText,
-                            statusObject.notificationPercent,
-                            ongoingNotificationID
-                        ))
-                    } catch (e: JSONException) {
-                        FLog.e(TAG, "SyncService-Error: the offending line: $line")
-                        //FLog.e(TAG, "onHandleIntent: error reading json", e)
+                            updateForegroundNotification(mNotificationManager.updateSyncNotification(
+                                title,
+                                statusObject.notificationContent,
+                                statusObject.notificationBigText,
+                                statusObject.notificationPercent,
+                                ongoingNotificationID
+                            ))
+                        } catch (e: JSONException) {
+                            FLog.e(TAG, "SyncService-Error: the offending line: $line")
+                        }
                     }
                 }
             } catch (e: InterruptedIOException) {
                 FLog.e(TAG, "onHandleIntent: I/O interrupted, stream closed", e)
             } catch (e: IOException) {
-                FLog.e(TAG, "onHandleIntent: error reading stdout", e)
+                FLog.e(TAG, "onHandleIntent: error reading stderr", e)
             }
             try {
                 val exitCode = localProcessReference.waitFor()
@@ -246,6 +258,11 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                 FLog.e(TAG, "onHandleIntent: error waiting for process", e)
                 if (failureReason == FAILURE_REASON.NO_FAILURE) {
                     failureReason = FAILURE_REASON.CANCELLED
+                }
+            } finally {
+                try {
+                    stdoutDrainer.join(500)
+                } catch (_: InterruptedException) {
                 }
             }
         } else {
@@ -478,11 +495,15 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     private val connectivityChangeBroadcastReceiver: BroadcastReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if(endNotificationAlreadyPosted){
+                if (endNotificationAlreadyPosted) {
                     return
                 }
-                sConnectivityChanged = true
-                failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
+                val connected = intent.getBooleanExtra(WifiManager.EXTRA_SUPPLICANT_CONNECTED, true)
+                val wifiOnly = (::mTask.isInitialized && mTask.wifionly)
+                if (!connected && wifiOnly) {
+                    sConnectivityChanged = true
+                    failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
+                }
             }
         }
 

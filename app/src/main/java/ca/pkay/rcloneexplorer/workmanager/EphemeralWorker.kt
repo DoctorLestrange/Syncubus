@@ -23,6 +23,7 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.notifications.prototypes.WorkerNotification
 import ca.pkay.rcloneexplorer.notifications.support.StatusObject
+import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.SyncLog
 import ca.pkay.rcloneexplorer.util.WifiConnectivitiyUtil
@@ -74,21 +75,29 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
 
     // States
     private val sIsLoggingEnabled = mPreferences.getBoolean(getString(R.string.pref_key_logs), false)
+    @Volatile
     private var sConnectivityChanged = false
     @Volatile
     private var receiverRegistered = false
 
+    @Volatile
     private var sRcloneProcess: Process? = null
     private val statusObject = StatusObject(mContext)
+    @Volatile
     private var failureReason = FAILURE_REASON.NO_FAILURE
+    @Volatile
     private var endNotificationAlreadyPosted = false
     private var silentRun = false
-    private val ongoingNotificationID = Random.nextInt()
+    private val ongoingNotificationID = Random.nextInt(1, Int.MAX_VALUE)
 
 
     private var mTitle: String = mNotificationManager?.initialTitle ?: ""
 
     override fun doWork(): Result {
+        if (VaultManager.isLocked(mContext)) {
+            log("Vault is locked; skipping ephemeral work")
+            return Result.failure()
+        }
         if (!inputData.keyValueMap.containsKey(EPHEMERAL_TYPE)) {
             log("Critical: No valid ephemeral type passed!")
             return Result.failure()
@@ -171,7 +180,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             }
 
             postSync()
-            Result.success()
+            if (failureReason == FAILURE_REASON.NO_FAILURE) Result.success() else Result.failure()
         } finally {
             unregisterConnectivityReceiver()
         }
@@ -217,47 +226,72 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     private fun handleSync(title: String) {
         if (sRcloneProcess != null) {
             val localProcessReference = sRcloneProcess!!
-            try {
-                val reader = BufferedReader(InputStreamReader(localProcessReference.errorStream))
-                val iterator = reader.lineSequence().iterator()
-                while(iterator.hasNext()) {
-                    val line = iterator.next()
-                    try {
-                        val logline = JSONObject(line)
-                        //todo: migrate this to StatusObject, so that we can handle everything properly.
-                        if (logline.getString("level") == "error") {
-                            if (sIsLoggingEnabled) {
-                                log2File?.log(line)
-                            }
-                            statusObject.parseLoglineToStatusObject(logline)
-                        } else if (logline.getString("level") == "warning") {
-                            statusObject.parseLoglineToStatusObject(logline)
+            val stdoutDrainer = Thread {
+                try {
+                    BufferedReader(InputStreamReader(localProcessReference.inputStream)).use { out ->
+                        while (out.readLine() != null) {
                         }
+                    }
+                } catch (_: IOException) {
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            try {
+                BufferedReader(InputStreamReader(localProcessReference.errorStream)).use { reader ->
+                    val iterator = reader.lineSequence().iterator()
+                    while (iterator.hasNext()) {
+                        val line = iterator.next()
+                        try {
+                            val logline = JSONObject(line)
+                            if (logline.getString("level") == "error") {
+                                if (sIsLoggingEnabled) {
+                                    log2File?.log(line)
+                                }
+                                statusObject.parseLoglineToStatusObject(logline)
+                            } else if (logline.getString("level") == "warning") {
+                                statusObject.parseLoglineToStatusObject(logline)
+                            }
 
-                        updateForegroundNotification(mNotificationManager?.updateNotification(
-                            title,
-                            statusObject.notificationContent,
-                            statusObject.notificationBigText,
-                            statusObject.notificationPercent,
-                            ongoingNotificationID
-                        ))
-                    } catch (e: JSONException) {
-                        Log.e(tag(), "Error: the offending line: $line")
-                        //FLog.e(TAG, "onHandleIntent: error reading json", e)
+                            updateForegroundNotification(mNotificationManager?.updateNotification(
+                                title,
+                                statusObject.notificationContent,
+                                statusObject.notificationBigText,
+                                statusObject.notificationPercent,
+                                ongoingNotificationID
+                            ))
+                        } catch (e: JSONException) {
+                            Log.e(tag(), "Error: the offending line: $line")
+                        }
                     }
                 }
             } catch (e: InterruptedIOException) {
                 FLog.e(tag(), "onHandleIntent: I/O interrupted, stream closed", e)
             } catch (e: IOException) {
-                FLog.e(tag(), "onHandleIntent: error reading stdout", e)
+                FLog.e(tag(), "onHandleIntent: error reading stderr", e)
             }
             try {
-                localProcessReference.waitFor()
+                val exitCode = localProcessReference.waitFor()
+                if (exitCode != 0 && failureReason == FAILURE_REASON.NO_FAILURE) {
+                    failureReason = FAILURE_REASON.RCLONE_ERROR
+                }
             } catch (e: InterruptedException) {
                 FLog.e(tag(), "onHandleIntent: error waiting for process", e)
+                if (failureReason == FAILURE_REASON.NO_FAILURE) {
+                    failureReason = FAILURE_REASON.CANCELLED
+                }
+            } finally {
+                try {
+                    stdoutDrainer.join(500)
+                } catch (_: InterruptedException) {
+                }
             }
         } else {
             log("Sync: No Rclone Process!")
+            if (failureReason == FAILURE_REASON.NO_FAILURE) {
+                failureReason = FAILURE_REASON.RCLONE_ERROR
+            }
         }
         mNotificationManager?.cancelSyncNotification(ongoingNotificationID)
     }
@@ -276,6 +310,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         when (failureReason) {
             FAILURE_REASON.NO_FAILURE -> {
                 showSuccessNotification(notificationId)
+                endNotificationAlreadyPosted = true
                 return
             }
             FAILURE_REASON.CANCELLED -> {
@@ -430,11 +465,15 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     private val connectivityChangeBroadcastReceiver: BroadcastReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if(endNotificationAlreadyPosted){
+                if (endNotificationAlreadyPosted) {
                     return
                 }
-                sConnectivityChanged = true
-                failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
+                val connected = intent.getBooleanExtra(WifiManager.EXTRA_SUPPLICANT_CONNECTED, true)
+                val wifiOnly = mPreferences.getBoolean(getString(R.string.pref_key_wifi_only_transfers), false)
+                if (!connected && wifiOnly) {
+                    sConnectivityChanged = true
+                    failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
+                }
             }
         }
 

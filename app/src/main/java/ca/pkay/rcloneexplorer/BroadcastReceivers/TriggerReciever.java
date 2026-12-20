@@ -28,10 +28,15 @@ public class TriggerReciever extends BroadcastReceiver {
         Intent service = new Intent(context, TriggerService.class);
         service.setAction(TriggerService.TRIGGER_RECIEVE);
         service.putExtra(TriggerService.TRIGGER_ID, i);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(service);
-        } else {
-            context.startService(service);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(service);
+            } else {
+                context.startService(service);
+            }
+        } catch (IllegalStateException e) {
+            // API 31-34 throws ForegroundServiceStartNotAllowedException for inexact repeating alarms in background
+            FLog.e(TAG, "Cannot start TriggerService from background (triggerId=" + i + ")", e);
         }
     }
 

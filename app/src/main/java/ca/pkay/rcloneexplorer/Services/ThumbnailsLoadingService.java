@@ -17,7 +17,7 @@ public class ThumbnailsLoadingService extends IntentService {
     public static final String SERVER_PORT = "ca.pkay.rcexplorer.ThumbnailsLoadingService.PORT";
 
     private Rclone rclone;
-    private Process process;
+    private volatile Process process;
 
     public ThumbnailsLoadingService() {
         super("ca.pkay.rcexplorer.ThumbnailLoadingService");
@@ -31,29 +31,54 @@ public class ThumbnailsLoadingService extends IntentService {
 
     @Override
     protected void onHandleIntent(@Nullable Intent intent) {
-        if (intent == null) {
+        if (intent == null || ca.pkay.rcloneexplorer.security.VaultManager.isLocked(this)) {
             return;
         }
 
         RemoteItem remote = intent.getParcelableExtra(REMOTE_ARG);
-        String hiddenPath = "/" + intent.getStringExtra(HIDDEN_PATH) + '/' + remote.getName();
+        String rawHiddenPath = intent.getStringExtra(HIDDEN_PATH);
+        if (remote == null || rawHiddenPath == null || rawHiddenPath.isEmpty()) {
+            FLog.e(TAG, "onHandleIntent: missing remote or hidden path argument");
+            return;
+        }
+        String hiddenPath = "/" + rawHiddenPath + '/' + remote.getName();
         int serverPort = intent.getIntExtra(SERVER_PORT, 29179);
         FLog.d(TAG, "onHandleIntent: hiddenPath=%s", hiddenPath);
-        process = rclone.serve(Rclone.SERVE_PROTOCOL_HTTP, serverPort, false, null, null, remote, "", hiddenPath);
-        if (process != null) {
-            try {
-                if(PreferenceManager.getDefaultSharedPreferences(this).
-                        getBoolean(getString(R.string.pref_key_logs), false)) {
-                    new Thread() {
-                        @Override
-                        public void run() {
-                            rclone.logErrorOutput(process);
-                        }
-                    }.start();
+        Process started = rclone.serve(Rclone.SERVE_PROTOCOL_HTTP, serverPort, false, null, null, remote, "", hiddenPath);
+        process = started;
+        if (started != null) {
+            Thread stdoutDrainer = new Thread(() -> {
+                byte[] buf = new byte[4096];
+                try {
+                    while (started.getInputStream().read(buf) != -1) {
+                    }
+                } catch (java.io.IOException ignored) {
                 }
-                process.waitFor();
+            });
+            stdoutDrainer.setDaemon(true);
+            stdoutDrainer.start();
+            try {
+                if (PreferenceManager.getDefaultSharedPreferences(this).
+                        getBoolean(getString(R.string.pref_key_logs), false)) {
+                    Thread errLogger = new Thread(() -> rclone.logErrorOutput(started));
+                    errLogger.setDaemon(true);
+                    errLogger.start();
+                } else {
+                    Thread errDrainer = new Thread(() -> {
+                        byte[] buf = new byte[4096];
+                        try {
+                            while (started.getErrorStream().read(buf) != -1) {
+                            }
+                        } catch (java.io.IOException ignored) {
+                        }
+                    });
+                    errDrainer.setDaemon(true);
+                    errDrainer.start();
+                }
+                started.waitFor();
             } catch (InterruptedException e) {
                 FLog.e(TAG, "onHandleIntent: error waiting for process", e);
+                started.destroy();
             }
         }
     }
@@ -61,8 +86,9 @@ public class ThumbnailsLoadingService extends IntentService {
     @Override
     public void onDestroy() {
         super.onDestroy();
-        if (process != null) {
-            process.destroy();
+        Process proc = process;
+        if (proc != null) {
+            proc.destroy();
         }
     }
 }
