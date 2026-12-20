@@ -2,15 +2,20 @@ package ca.pkay.rcloneexplorer.RemoteConfig;
 
 import android.content.Context;
 import android.os.Environment;
-import android.util.Log;
+import android.os.Looper;
 import android.widget.Toast;
 import ca.pkay.rcloneexplorer.Items.RemoteItem;
 import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.Rclone;
+import ca.pkay.rcloneexplorer.security.VaultManager;
 import es.dmoral.toasty.Toasty;
 import io.github.x0b.safdav.SafAccessProvider;
 import io.github.x0b.safdav.file.SafConstants;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 
 public class RemoteConfigHelper {
@@ -47,8 +52,25 @@ public class RemoteConfigHelper {
 
     private static void rcloneRun(Process process, Context context, ArrayList<String> options) {
         if (null == process) {
-            Toasty.error(context, context.getString(R.string.error_creating_remote), Toast.LENGTH_SHORT, true).show();
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                Toasty.error(context, context.getString(R.string.error_creating_remote), Toast.LENGTH_SHORT, true).show();
+            }
             return;
+        }
+        // Drain stdout and stderr to avoid pipe deadlocks
+        Thread errDrainer = new Thread(() -> {
+            try (BufferedReader err = new BufferedReader(new InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) {
+                while (err.readLine() != null) {
+                }
+            } catch (IOException ignored) {
+            }
+        });
+        errDrainer.setDaemon(true);
+        errDrainer.start();
+        try (BufferedReader out = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+            while (out.readLine() != null) {
+            }
+        } catch (IOException ignored) {
         }
         int exitCode;
         while (true) {
@@ -59,13 +81,22 @@ public class RemoteConfigHelper {
                 try {
                     exitCode = process.exitValue();
                     break;
-                } catch (IllegalStateException ignored) {}
+                } catch (IllegalThreadStateException ignored) {}
             }
         }
+        try {
+            errDrainer.join(500);
+        } catch (InterruptedException ignored) {
+        }
         if (0 != exitCode) {
-            Toasty.error(context, context.getString(R.string.error_creating_remote), Toast.LENGTH_SHORT, true).show();
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                Toasty.error(context, context.getString(R.string.error_creating_remote), Toast.LENGTH_SHORT, true).show();
+            }
         } else {
-            Toasty.success(context, context.getString(R.string.remote_creation_success), Toast.LENGTH_SHORT, true).show();
+            VaultManager.syncRcloneConfToVault(context);
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                Toasty.success(context, context.getString(R.string.remote_creation_success), Toast.LENGTH_SHORT, true).show();
+            }
         }
     }
 

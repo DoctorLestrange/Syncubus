@@ -1,11 +1,13 @@
 package ca.pkay.rcloneexplorer.RemoteConfig;
 
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.net.Uri;
 import androidx.annotation.NonNull;
 import androidx.browser.customtabs.CustomTabsIntent;
 import ca.pkay.rcloneexplorer.InteractiveRunner;
 import ca.pkay.rcloneexplorer.Rclone;
+import ca.pkay.rcloneexplorer.security.VaultManager;
 import ca.pkay.rcloneexplorer.util.FLog;
 
 import java.io.BufferedReader;
@@ -82,24 +84,39 @@ public class OauthHelper {
      * @param context a context to start
      * @return true if successful
      **/
+    public static void cancelPending() {
+        oauthProcessToken.forceRelease();
+        VaultManager.isExternalFlowActive = false;
+    }
+
     public static boolean createOptionsWithOauth(ArrayList<String> options, Rclone rclone, Context context) {
         // Since authorization uses a fixed port, shut down previous attempt.
         oauthProcessToken.forceRelease();
+        VaultManager.isExternalFlowActive = true;
 
-        Process process = rclone.configCreate(options);
-        if (null == process) {
-            return false;
-        }
-        UrlAuthThread currentAuth = new OauthHelper.UrlAuthThread(process, context);
-        oauthProcessToken.acquire(currentAuth);
-        currentAuth.start();
         try {
-            process.waitFor();
-        } catch (InterruptedException e) {
-            FLog.d(TAG, "Auth stopped by process interrupt");
-            currentAuth.forceStop();
+            Process process = rclone.configCreate(options);
+            if (null == process) {
+                return false;
+            }
+            UrlAuthThread currentAuth = new OauthHelper.UrlAuthThread(process, context);
+            oauthProcessToken.acquire(currentAuth);
+            currentAuth.start();
+            try {
+                process.waitFor();
+            } catch (InterruptedException e) {
+                FLog.d(TAG, "Auth stopped by process interrupt");
+                currentAuth.forceStop();
+                return false;
+            }
+            boolean ok = 0 == process.exitValue();
+            if (ok) {
+                VaultManager.syncRcloneConfToVault(context);
+            }
+            return ok;
+        } finally {
+            VaultManager.isExternalFlowActive = false;
         }
-        return 0 == process.exitValue();
     }
 
     /**
@@ -162,10 +179,7 @@ public class OauthHelper {
         CustomTabsIntent customTabsIntent = builder.build();
         try {
             customTabsIntent.launchUrl(context, Uri.parse(url));
-        } catch (SecurityException e) {
-            // This happens if a buggy third party component is registered for
-            // browser intents with a non-exported activity.
-            // TODO: Fix this for Android TV
+        } catch (SecurityException | ActivityNotFoundException e) {
             FLog.e(TAG, "Could not launch browser", e);
         }
     }

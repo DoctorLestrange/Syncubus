@@ -17,6 +17,7 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton
 
 
 class ProviderListFragment(private val mPreselection: String?) : Fragment() {
+    constructor() : this(null)
     interface ProviderSelectedListener {
         fun onProviderSelected(provider: Provider)
     }

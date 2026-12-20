@@ -50,6 +50,7 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
             actionBar.setDisplayShowHomeEnabled(true)
         }
 
+        mSearchBar = findViewById(R.id.search)
         val fragmentTransaction = supportFragmentManager.beginTransaction()
         if (savedInstanceState != null) {
             mFragment = supportFragmentManager.findFragmentByTag("new config")
@@ -62,8 +63,6 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
             return
         }
 
-        mSearchBar = findViewById(R.id.search)
-
         mFragment = newProviderListConfig()
         fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "config list")
         fragmentTransaction.commit()
@@ -75,8 +74,12 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
                 if (config != null) {
                     try {
                         val provider = rclone.getProvider(config["type"])
-                        mFragment = DynamicRemoteConfigFragment(provider.name, config)
-                        startConfig(provider)
+                        if (provider != null) {
+                            mFragment = DynamicRemoteConfigFragment(provider.name, config)
+                            startConfig(provider)
+                        } else {
+                            Toasty.error(this, getString(R.string.dynamic_config_unknown_error), Toast.LENGTH_LONG, true).show()
+                        }
                     } catch (e: JSONException) {
                         throw RuntimeException(e)
                     }
@@ -153,7 +156,6 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
     }
 
     override fun onBackPressed() {
-        super.onBackPressed()
         handleBackAction()
     }
 
@@ -194,8 +196,9 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
     private fun applyTheme() {
         ActivityHelper.applyTheme(this)
         val typedValue = TypedValue()
-        theme.resolveAttribute(R.attr.colorPrimaryDark, typedValue, true)
-        window.statusBarColor = typedValue.data
+        if (theme.resolveAttribute(android.R.attr.colorBackground, typedValue, true)) {
+            window.statusBarColor = typedValue.data
+        }
     }
 
     private fun startConfig(provider: Provider) {

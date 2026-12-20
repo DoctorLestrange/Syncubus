@@ -165,7 +165,13 @@ public class Rclone {
             int port = pref.getInt(context.getString(R.string.pref_key_proxy_port), 8080);
             String auth = "";
             if(!(user + pass).isEmpty()) {
-                auth = user+":"+pass+"@";
+                try {
+                    String encUser = java.net.URLEncoder.encode(user, "UTF-8").replace("+", "%20");
+                    String encPass = java.net.URLEncoder.encode(pass, "UTF-8").replace("+", "%20");
+                    auth = encUser + ":" + encPass + "@";
+                } catch (java.io.UnsupportedEncodingException e) {
+                    auth = user + ":" + pass + "@";
+                }
             }
             String url = protocol + "://" + auth + host + ":" + port;
             // per https://golang.org/pkg/net/http/#ProxyFromEnvironment
@@ -431,8 +437,8 @@ public class Rclone {
 
                 remoteItemList.add(newRemote);
             } catch (JSONException e) {
-                FLog.e(TAG, "getRemotes: error decoding remotes", e);
-                return new ArrayList<>();
+                FLog.e(TAG, "getRemotes: skipping malformed remote '%s'", e, key);
+                continue;
             }
         }
 
@@ -568,15 +574,20 @@ public class Rclone {
     @Nullable
     public Process configCreate(List<String> options) {
         // https://rclone.org/commands/rclone_config_create/
-        // See the NB-comment why we need to pass --obscure.
-        // Otherwise long passwords fail.
-        options.add("--obscure");
-        return config("create" , options);
+        // Copy list so caller is not mutated, and pass --obscure for new credentials.
+        ArrayList<String> args = new ArrayList<>(options);
+        if (!args.contains("--obscure")) {
+            args.add("--obscure");
+        }
+        return config("create", args);
     }
 
     @Nullable
     public Process configUpdate(List<String> options) {
-        return configCreate(options);
+        // Use `rclone config update` directly without --obscure so already-obscured
+        // values returned by `rclone config dump` are NOT double-obscured.
+        ArrayList<String> args = new ArrayList<>(options);
+        return config("update", args);
     }
     
     public Process config(String task, List<String> options) {
@@ -605,23 +616,32 @@ public class Rclone {
 
         HashMap<String, String> options = new HashMap<>();
 
+        StringBuffer errOutput = new StringBuffer();
         try {
-            process = getRuntimeProcess(command);
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            String line;
-            while ((line = reader.readLine()) != null) {
-                output.append(line);
+            process = getRuntimeProcess(command, getRcloneEnv());
+            Thread errDrainer = startStderrDrainer(process, errOutput);
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    output.append(line);
+                }
             }
 
             process.waitFor();
+            try {
+                errDrainer.join(500);
+            } catch (InterruptedException ignored) {
+            }
             if (process.exitValue() != 0) {
-                Toasty.error(context, context.getString(R.string.error_getting_config), Toast.LENGTH_SHORT, true).show();
-                logErrorOutput(process);
+                FLog.e(TAG, "getConfig: exit %d: %s", process.exitValue(), errOutput.toString().trim());
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    Toasty.error(context, context.getString(R.string.error_getting_config), Toast.LENGTH_SHORT, true).show();
+                }
             }
 
             configs = new JSONObject(output.toString());
         } catch (IOException | InterruptedException | JSONException e) {
-            FLog.e(TAG, "getRemotes: error retrieving remotes", e);
+            FLog.e(TAG, "getConfig: error retrieving config", e);
         }
 
         JSONObject selectedConfig = configs.optJSONObject(name);
@@ -648,33 +668,59 @@ public class Rclone {
 
     public void deleteRemote(String remoteName) {
         String[] command = createCommandWithOptions("config", "delete", remoteName);
-        Process process;
+        StringBuffer errOutput = new StringBuffer();
+        Process process = null;
 
         try {
             process = getRuntimeProcess(command, getRcloneEnv());
+            Thread errDrainer = startStderrDrainer(process, errOutput);
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                while (reader.readLine() != null) {
+                    // Drain stdout
+                }
+            }
             process.waitFor();
+            try {
+                errDrainer.join(500);
+            } catch (InterruptedException ignored) {
+            }
             ca.pkay.rcloneexplorer.security.VaultManager.syncRcloneConfToVault(context);
         } catch (IOException | InterruptedException e) {
+            if (process != null) {
+                process.destroy();
+            }
             FLog.e(TAG, "deleteRemote: error starting rclone", e);
         }
     }
 
     public String obscure(String pass) {
         String[] command = createCommand("obscure", pass);
-
-        Process process;
+        StringBuffer errOutput = new StringBuffer();
+        Process process = null;
         try {
-            process = getRuntimeProcess(command);
+            process = getRuntimeProcess(command, getRcloneEnv());
+            Thread errDrainer = startStderrDrainer(process, errOutput);
+            String result;
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                result = reader.readLine();
+                while (reader.readLine() != null) {
+                    // Drain remaining stdout
+                }
+            }
             process.waitFor();
+            try {
+                errDrainer.join(500);
+            } catch (InterruptedException ignored) {
+            }
             if (process.exitValue() != 0) {
                 return null;
             }
-
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            return  reader.readLine();
+            return result;
         } catch (IOException | InterruptedException e) {
+            if (process != null) {
+                process.destroy();
+            }
             FLog.e(TAG, "obscure: error starting rclone", e);
-            // TODO: guard callers against null result
             return null;
         }
     }
@@ -683,8 +729,12 @@ public class Rclone {
                          @Nullable String password, @NonNull RemoteItem remote, @Nullable String servePath,
                          @Nullable String baseUrl) {
         String remoteName = remote.getName();
-        String localRemotePath = (remote.isRemoteType(RemoteItem.LOCAL)) ? getLocalRemotePathPrefix(remote, context)  + "/" : "";
-        String path = (servePath.compareTo("//" + remoteName) == 0) ? remoteName + ":" + localRemotePath : remoteName + ":" + localRemotePath + servePath;
+        String safeServePath = servePath != null ? servePath : "";
+        boolean isRawLocal = remote.isRemoteType(RemoteItem.LOCAL) && (!remote.isAlias() && !remote.isCrypt() && !remote.isCache());
+        String localRemotePath = isRawLocal ? getLocalRemotePathPrefix(remote, context) + "/" : "";
+        String path = (safeServePath.isEmpty() || safeServePath.compareTo("//" + remoteName) == 0)
+                ? remoteName + ":" + localRemotePath
+                : remoteName + ":" + localRemotePath + safeServePath;
         String address;
         String commandProtocol;
 
@@ -711,17 +761,21 @@ public class Rclone {
         ArrayList<String> params = new ArrayList<>(Arrays.asList(
                 createCommandWithOptions("serve", commandProtocol, "--addr", address, path)));
 
-        if(null != user && user.length() > 0) {
+        // rclone serve dlna rejects --user, --pass, and --baseurl; ftp rejects --baseurl
+        boolean supportsAuth = protocol != SERVE_PROTOCOL_DLNA;
+        boolean supportsBaseUrl = protocol == SERVE_PROTOCOL_HTTP || protocol == SERVE_PROTOCOL_WEBDAV;
+
+        if (supportsAuth && null != user && user.length() > 0) {
             params.add("--user");
             params.add(user);
         }
 
-        if(null != password && password.length() > 0) {
+        if (supportsAuth && null != password && password.length() > 0) {
             params.add("--pass");
             params.add(password);
         }
 
-        if(null != baseUrl && baseUrl.length() > 0) {
+        if (supportsBaseUrl && null != baseUrl && baseUrl.length() > 0) {
             params.add("--baseurl");
             params.add(baseUrl);
         }
@@ -729,7 +783,12 @@ public class Rclone {
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
         boolean isLoggingEnabled = sharedPreferences.getBoolean(context.getString(R.string.pref_key_logs), false);
         if (isLoggingEnabled) {
-            File serveLog = new File(context.getExternalFilesDir("logs"), "serve.log");
+            File logsDir = context.getExternalFilesDir("logs");
+            if (logsDir == null) {
+                logsDir = new File(context.getFilesDir(), "logs");
+                logsDir.mkdirs();
+            }
+            File serveLog = new File(logsDir, "serve.log");
             params.add("--log-file");
             params.add(serveLog.getAbsolutePath());
         }
@@ -765,7 +824,8 @@ public class Rclone {
     public Process sync(RemoteItem remoteItem, String localPath, String remotePath, int syncDirection, boolean useMD5Sum) {
         String[] command;
         String remoteName = remoteItem.getName();
-        String localRemotePath = (remoteItem.isRemoteType(RemoteItem.LOCAL)) ? getLocalRemotePathPrefix(remoteItem, context)  + "/" : "";
+        boolean isRawLocal = remoteItem.isRemoteType(RemoteItem.LOCAL) && (!remoteItem.isAlias() && !remoteItem.isCrypt() && !remoteItem.isCache());
+        String localRemotePath = isRawLocal ? getLocalRemotePathPrefix(remoteItem, context) + "/" : "";
         String remoteSection = (remotePath.compareTo("//" + remoteName) == 0) ? remoteName + ":" + localRemotePath : remoteName + ":" + localRemotePath + remotePath;
 
         ArrayList<String> defaultParameter = new ArrayList<>(Arrays.asList("--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log"));
@@ -1034,117 +1094,128 @@ public class Rclone {
 
     public boolean emptyTrashCan(String remote) {
         String[] command = createCommandWithOptions("cleanup", remote + ":");
+        StringBuffer errOutput = new StringBuffer();
         Process process = null;
         String[] env = getRcloneEnv();
         try {
             process = getRuntimeProcess(command, env);
+            Thread errDrainer = startStderrDrainer(process, errOutput);
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                while (reader.readLine() != null) {
+                    // Drain stdout
+                }
+            }
             process.waitFor();
+            try {
+                errDrainer.join(500);
+            } catch (InterruptedException ignored) {
+            }
+            return process.exitValue() == 0;
         } catch (IOException | InterruptedException e) {
+            if (process != null) {
+                process.destroy();
+            }
             FLog.e(TAG, "emptyTrashCan: error running rclone", e);
+            return false;
         }
-
-        return process != null && process.exitValue() == 0;
     }
 
     public String link(RemoteItem remote, String filePath) {
         String linkPath = remote.getName() + ":";
-        linkPath += (remote.isRemoteType(RemoteItem.LOCAL)) ? getLocalRemotePathPrefix(remote, context) + "/" : "";
+        boolean isRawLocal = remote.isRemoteType(RemoteItem.LOCAL) && (!remote.isAlias() && !remote.isCrypt() && !remote.isCache());
+        linkPath += isRawLocal ? getLocalRemotePathPrefix(remote, context) + "/" : "";
         if (!filePath.equals("//" + remote.getName())) {
             linkPath += filePath;
         }
         String[] command = createCommandWithOptions("link", linkPath);
+        StringBuffer errOutput = new StringBuffer();
         Process process = null;
         String[] env = getRcloneEnv();
 
         try {
             process = getRuntimeProcess(command, env);
+            Thread errDrainer = startStderrDrainer(process, errOutput);
+            String firstLine;
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                firstLine = reader.readLine();
+                while (reader.readLine() != null) {
+                    // Drain remaining stdout
+                }
+            }
             process.waitFor();
+            try {
+                errDrainer.join(500);
+            } catch (InterruptedException ignored) {
+            }
             if (process.exitValue() != 0) {
-                logErrorOutput(process);
+                FLog.e(TAG, "link: exit %d: %s", process.exitValue(), errOutput.toString().trim());
                 return null;
             }
-
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-             return reader.readLine();
-
+            return firstLine;
         } catch (IOException | InterruptedException e) {
-            FLog.e(TAG, "link: error running rclone", e);
             if (process != null) {
-                logErrorOutput(process);
+                process.destroy();
             }
+            FLog.e(TAG, "link: error running rclone", e);
         }
         return null;
     }
 
-    public String calculateMD5(RemoteItem remote, FileItem fileItem) {
+    private String calculateHash(RemoteItem remote, FileItem fileItem, String hashCommand) {
         String localRemotePath;
-
         if (remote.isRemoteType(RemoteItem.LOCAL) && (!remote.isAlias() && !remote.isCrypt() && !remote.isCache())) {
             localRemotePath = getLocalRemotePathPrefix(remote, context) + "/";
         } else {
             localRemotePath = "";
         }
 
-        String remoteAndPath = remote.getName() + ":" + localRemotePath + fileItem.getName();
-        String[] command = createCommandWithOptions("md5sum", remoteAndPath);
+        String remoteAndPath = remote.getName() + ":" + localRemotePath + fileItem.getPath();
+        String[] command = createCommandWithOptions(hashCommand, remoteAndPath);
         String[] env = getRcloneEnv();
-        Process process;
+        StringBuffer errOutput = new StringBuffer();
+        Process process = null;
         try {
             process = getRuntimeProcess(command, env);
+            Thread errDrainer = startStderrDrainer(process, errOutput);
+            String line;
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                line = reader.readLine();
+                while (reader.readLine() != null) {
+                    // Drain remaining stdout
+                }
+            }
             process.waitFor();
+            try {
+                errDrainer.join(500);
+            } catch (InterruptedException ignored) {
+            }
             if (process.exitValue() != 0) {
+                FLog.e(TAG, "%s: exit %d: %s", hashCommand, process.exitValue(), errOutput.toString().trim());
                 return context.getString(R.string.hash_error);
             }
-
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            String line = reader.readLine();
-            String[] split = line.split("\\s+");
-            if (split[0].trim().isEmpty()) {
+            if (line == null || line.trim().isEmpty()) {
                 return context.getString(R.string.hash_unsupported);
-            } else {
-                return split[0];
             }
-        } catch (IOException e) {
-            FLog.e(TAG, "calculateMD5: error running rclone", e);
-            return context.getString(R.string.hash_error);
-        } catch (InterruptedException e) {
-            FLog.v(TAG, "calculateMD5: calculation stopped");
+            String[] split = line.trim().split("\\s+");
+            if (split.length == 0 || split[0].trim().isEmpty()) {
+                return context.getString(R.string.hash_unsupported);
+            }
+            return split[0];
+        } catch (IOException | InterruptedException e) {
+            if (process != null) {
+                process.destroy();
+            }
+            FLog.e(TAG, "%s: error running rclone", e, hashCommand);
             return context.getString(R.string.hash_error);
         }
     }
 
+    public String calculateMD5(RemoteItem remote, FileItem fileItem) {
+        return calculateHash(remote, fileItem, "md5sum");
+    }
+
     public String calculateSHA1(RemoteItem remote, FileItem fileItem) {
-        String localRemotePath;
-
-        if (remote.isRemoteType(RemoteItem.LOCAL) && (!remote.isAlias() && !remote.isCrypt() && !remote.isCache())) {
-            localRemotePath = getLocalRemotePathPrefix(remote, context) + "/";
-        } else {
-            localRemotePath = "";
-        }
-
-        String remoteAndPath = remote.getName() + ":" + localRemotePath + fileItem.getName();
-        String[] command = createCommandWithOptions("sha1sum", remoteAndPath);
-        String[] env = getRcloneEnv();
-        Process process;
-        try {
-            process = getRuntimeProcess(command, env);
-            process.waitFor();
-            if (process.exitValue() != 0) {
-                return context.getString(R.string.hash_error);
-            }
-
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            String line = reader.readLine();
-            String[] split = line.split("\\s+");
-            if (split[0].trim().isEmpty()) {
-                return context.getString(R.string.hash_unsupported);
-            } else {
-                return split[0];
-            }
-        } catch (IOException | InterruptedException e) {
-            FLog.e(TAG, "calculateSHA1: error running rclone", e);
-            return context.getString(R.string.hash_error);
-        }
+        return calculateHash(remote, fileItem, "sha1sum");
     }
 
     public String getRcloneVersion() {
@@ -1224,10 +1295,10 @@ public class Rclone {
 
         try {
             stats = new AboutResult(
-                    aboutJSON.opt("used") != null ? aboutJSON.getLong("used") : -1,
-                    aboutJSON.opt("total") != null ? aboutJSON.getLong("total") : -1,
-                    aboutJSON.opt("free") != null ? aboutJSON.getLong("free") : -1,
-                    aboutJSON.opt("trashed") != null ? aboutJSON.getLong("trashed") : -1
+                    !aboutJSON.isNull("used") ? aboutJSON.getLong("used") : -1,
+                    !aboutJSON.isNull("total") ? aboutJSON.getLong("total") : -1,
+                    !aboutJSON.isNull("free") ? aboutJSON.getLong("free") : -1,
+                    !aboutJSON.isNull("trashed") ? aboutJSON.getLong("trashed") : -1
             );
         } catch (JSONException e) {
             FLog.e(TAG, "aboutRemote: JSON format error ", e);
@@ -1401,37 +1472,34 @@ public class Rclone {
     }
 
     public File getFileFromZip(Uri uri, String target, File targetfile) throws IOException {
-
-        // The exact cause of the NPE is unknown, but the effect is the same
-        // - the copy process has failed, therefore bubble an IOException
-        // for handling at the appropriate layers.
         InputStream inputStream;
         try {
             inputStream = context.getContentResolver().openInputStream(uri);
-        } catch(NullPointerException e) {
+        } catch (NullPointerException e) {
             throw new IOException(e);
         }
-        ZipInputStream zipInputStream = new ZipInputStream(new BufferedInputStream(inputStream));
-
-        ZipEntry zipEntry;
-        int count = 0;
-        byte[] buffer = new byte[1024];
-
-        while ((zipEntry = zipInputStream.getNextEntry()) != null) {
-            if(zipEntry.getName().equals(target)){
-                FileOutputStream fileOutputStream = new FileOutputStream(targetfile);
-                while ((count = zipInputStream.read(buffer)) != -1) {
-                    fileOutputStream.write(buffer, 0, count);
-                }
-                fileOutputStream.flush();
-                fileOutputStream.close();
-                zipInputStream.closeEntry();
-                zipInputStream.close();
-                return targetfile;
-            }
-            zipInputStream.closeEntry();
+        if (inputStream == null) {
+            throw new IOException("Could not open zip stream");
         }
-        zipInputStream.close();
+        try (ZipInputStream zipInputStream = new ZipInputStream(new BufferedInputStream(inputStream))) {
+            ZipEntry zipEntry;
+            byte[] buffer = new byte[4096];
+            while ((zipEntry = zipInputStream.getNextEntry()) != null) {
+                if (zipEntry.getName().equals(target)) {
+                    try (FileOutputStream fileOutputStream = new FileOutputStream(targetfile)) {
+                        int count;
+                        while ((count = zipInputStream.read(buffer)) != -1) {
+                            fileOutputStream.write(buffer, 0, count);
+                        }
+                        fileOutputStream.flush();
+                        fileOutputStream.getFD().sync();
+                    }
+                    zipInputStream.closeEntry();
+                    return targetfile;
+                }
+                zipInputStream.closeEntry();
+            }
+        }
         return null;
     }
 
@@ -1445,39 +1513,58 @@ public class Rclone {
 
     public String readTextfileFromZip(Uri uri, String tempfile, String targetfile) throws Exception {
         File temp = new File(context.getFilesDir().getPath(), tempfile);
-        temp = getFileFromZip(uri, targetfile, temp);
-
-        char[] buffer = new char[4096];
-        StringBuilder json = new StringBuilder();
-        InputStream inputStream = new FileInputStream(temp);
-        Reader in = new InputStreamReader(inputStream, StandardCharsets.UTF_8);
-        for (int numRead; (numRead = in.read(buffer, 0, buffer.length)) > 0; ) {
-            json.append(buffer, 0, numRead);
+        try {
+            File extracted = getFileFromZip(uri, targetfile, temp);
+            if (extracted == null) {
+                throw new java.io.FileNotFoundException("Missing zip entry: " + targetfile);
+            }
+            char[] buffer = new char[4096];
+            StringBuilder json = new StringBuilder();
+            try (InputStream inputStream = new FileInputStream(extracted);
+                 Reader in = new InputStreamReader(inputStream, StandardCharsets.UTF_8)) {
+                for (int numRead; (numRead = in.read(buffer, 0, buffer.length)) > 0; ) {
+                    json.append(buffer, 0, numRead);
+                }
+            }
+            return json.toString();
+        } finally {
+            // Never leave extracted plaintext task/pref files on disk
+            ca.pkay.rcloneexplorer.security.VaultCrypto.secureDelete(temp);
         }
-        return json.toString();
     }
 
     private void replaceFileAtomically(File tempFile, File targetFile) throws IOException {
         if (tempFile.renameTo(targetFile)) {
             return;
         }
-        if (targetFile.exists() && !targetFile.delete()) {
-            // Fall back to direct stream copy below
-        }
-        if (tempFile.renameTo(targetFile)) {
-            return;
-        }
-        try (InputStream in = new FileInputStream(tempFile);
-             FileOutputStream out = new FileOutputStream(targetFile)) {
-            byte[] buf = new byte[4096];
-            int len;
-            while ((len = in.read(buf)) > 0) {
-                out.write(buf, 0, len);
+        File backupFile = new File(targetFile.getParentFile(), targetFile.getName() + ".bak");
+        boolean backedUp = false;
+        try {
+            if (targetFile.exists()) {
+                backupFile.delete();
+                backedUp = targetFile.renameTo(backupFile);
             }
-            out.flush();
-            out.getFD().sync();
-        } finally {
-            tempFile.delete();
+            if (!tempFile.renameTo(targetFile)) {
+                try (InputStream in = new FileInputStream(tempFile);
+                     FileOutputStream out = new FileOutputStream(targetFile)) {
+                    byte[] buf = new byte[4096];
+                    int len;
+                    while ((len = in.read(buf)) > 0) {
+                        out.write(buf, 0, len);
+                    }
+                    out.flush();
+                    out.getFD().sync();
+                }
+                tempFile.delete();
+            }
+            if (backedUp) {
+                backupFile.delete();
+            }
+        } catch (IOException e) {
+            if (backedUp && backupFile.exists() && !targetFile.exists()) {
+                backupFile.renameTo(targetFile);
+            }
+            throw e;
         }
     }
 
@@ -1486,14 +1573,17 @@ public class Rclone {
 
         File tempFile = new File(appsFileDir, "rclone.conf-tmp");
         File configFile = new File(appsFileDir, "rclone.conf");
-        tempFile = getFileFromZip(uri, "rclone.conf", tempFile);
+        File extracted = getFileFromZip(uri, "rclone.conf", tempFile);
+        if (extracted == null) {
+            return false;
+        }
 
-        if (isValidConfig(tempFile.getAbsolutePath())) {
-            replaceFileAtomically(tempFile, configFile);
+        if (isValidConfig(extracted.getAbsolutePath())) {
+            replaceFileAtomically(extracted, configFile);
             ca.pkay.rcloneexplorer.security.VaultManager.syncRcloneConfToVault(context);
             return true;
         }
-        tempFile.delete();
+        extracted.delete();
         return false;
     }
 
@@ -1559,10 +1649,13 @@ public class Rclone {
             } catch (InterruptedException ignored) {
             }
             if (process.exitValue() != 0) {
-                String combined = stdOutput.toString() + "\n" + errOutput.toString();
-                if (combined.contains("could not parse line")) {
-                    return false;
+                String combined = (stdOutput.toString() + "\n" + errOutput.toString()).toLowerCase(java.util.Locale.ROOT);
+                // Encrypted configs exit non-zero under --ask-password=false; allow those so the user can decrypt them.
+                if (combined.contains("password") || combined.contains("decrypt") || combined.contains("encrypted")) {
+                    return true;
                 }
+                FLog.w(TAG, "isValidConfig: rejected config (exit %d): %s", process.exitValue(), errOutput.toString().trim());
+                return false;
             }
         } catch (IOException | InterruptedException e) {
             return false;
@@ -1583,7 +1676,7 @@ public class Rclone {
             if (outputStream != null) {
                 outputStream.close();
             }
-            return;
+            throw new IOException("Could not open source or destination stream for backup export");
         }
         char[] buffer = new char[4096];
         StringBuilder out = new StringBuilder();
@@ -1613,15 +1706,19 @@ public class Rclone {
     }
 
     public boolean isCompatible() {
-        if (isCompatible != null) {
-            return isCompatible;
+        if (Boolean.TRUE.equals(isCompatible)) {
+            return true;
         }
         synchronized (Rclone.class) {
-            if (isCompatible == null) {
-                isCompatible = checkCompatibility();
+            if (!Boolean.TRUE.equals(isCompatible)) {
+                boolean compatible = checkCompatibility();
+                if (compatible) {
+                    isCompatible = true;
+                }
+                return compatible;
             }
         }
-        return isCompatible;
+        return true;
     }
 
     private boolean checkCompatibility() {
@@ -1676,56 +1773,81 @@ public class Rclone {
         if(!file.exists()) {
             String[] command = createCommand("config", "providers");
             StringBuilder output = new StringBuilder();
-            Process process;
+            StringBuffer errOutput = new StringBuffer();
+            Process process = null;
 
             try {
                 process = getRuntimeProcess(command, getRcloneEnv());
-                BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    output.append(line);
+                Thread errDrainer = startStderrDrainer(process, errOutput);
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        output.append(line);
+                    }
                 }
 
                 process.waitFor();
+                try {
+                    errDrainer.join(500);
+                } catch (InterruptedException ignored) {
+                }
                 if (process.exitValue() != 0) {
-                    if(!silent){
+                    FLog.e(TAG, "getProviders: exit %d: %s", process.exitValue(), errOutput.toString().trim());
+                    if (!silent && Looper.myLooper() == Looper.getMainLooper()) {
                         Toasty.error(context, context.getString(R.string.error_getting_remotes), Toast.LENGTH_SHORT, true).show();
                     }
-                    logErrorOutput(process);
                     return new ArrayList<>();
                 }
 
                 remotesJSON = new JSONArray(output.toString());
             } catch (IOException | InterruptedException | JSONException e) {
-                FLog.e(TAG, "getRemotes: error retrieving remotes", e);
+                if (process != null) {
+                    process.destroy();
+                }
+                FLog.e(TAG, "getProviders: error retrieving providers", e);
                 return new ArrayList<>();
             }
 
             try {
-                FileWriter fw = new FileWriter(file.getAbsoluteFile());
-                BufferedWriter bw = new BufferedWriter(fw);
-                bw.write(remotesJSON.toString(4));
-                bw.close();
+                File tmp = new File(file.getParentFile(), file.getName() + ".tmp");
+                byte[] jsonBytes = remotesJSON.toString(4).getBytes(StandardCharsets.UTF_8);
+                try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                    fos.write(jsonBytes);
+                    fos.flush();
+                    fos.getFD().sync();
+                }
+                replaceFileAtomically(tmp, file);
             } catch (IOException e) {
-                Toasty.error(context, context.getString(R.string.error_getting_remotes), Toast.LENGTH_SHORT, true).show();
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    Toasty.error(context, context.getString(R.string.error_getting_remotes), Toast.LENGTH_SHORT, true).show();
+                }
                 FLog.e(TAG, "Could not save providers to cache!", e);
                 return new ArrayList<>();
             }
         } else {
-            StringBuilder fileContent = new StringBuilder();
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
             try (FileInputStream inputstream = new FileInputStream(file)) {
-                byte[] buffer = new byte[8128];
+                byte[] buffer = new byte[8192];
                 int size;
                 while ((size = inputstream.read(buffer)) != -1) {
-                    fileContent.append(new String(buffer, 0, size, StandardCharsets.UTF_8));
+                    baos.write(buffer, 0, size);
                 }
             } catch (IOException e) {
-                Toasty.error(context, context.getString(R.string.error_getting_remotes), Toast.LENGTH_SHORT, true).show();
-                FLog.e(TAG, "Could not read cached providers, but the file exists! Please clear your app cache.", e);
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    Toasty.error(context, context.getString(R.string.error_getting_remotes), Toast.LENGTH_SHORT, true).show();
+                }
+                FLog.e(TAG, "Could not read cached providers, deleting corrupt cache", e);
+                file.delete();
                 return new ArrayList<>();
             }
 
-            remotesJSON = new JSONArray(fileContent.toString());
+            try {
+                remotesJSON = new JSONArray(new String(baos.toByteArray(), StandardCharsets.UTF_8));
+            } catch (JSONException e) {
+                FLog.e(TAG, "Corrupt cached providers JSON, deleting cache", e);
+                file.delete();
+                throw e;
+            }
         }
 
         ArrayList<Provider> providerItems = new ArrayList<>();

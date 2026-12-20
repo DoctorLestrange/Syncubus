@@ -47,7 +47,7 @@ class ConfigCreate internal constructor(
 
     override fun onCancelled() {
         super.onCancelled()
-        process?.destroy()
+        OauthHelper.cancelPending()
     }
 
     override fun onPostExecute(success: Boolean) {
@@ -60,6 +60,7 @@ class ConfigCreate internal constructor(
                 true
             ).show()
         } else {
+            ca.pkay.rcloneexplorer.security.VaultManager.syncRcloneConfToVault(mContext)
             Toasty.success(
                 mContext,
                 mContext.getString(R.string.remote_creation_success),

@@ -43,7 +43,7 @@ import com.google.android.material.textfield.TextInputLayout
 import java.util.Locale
 
 
-class DynamicRemoteConfigFragment(private val mProviderTitle: String, private val optionMap: HashMap<String, String>?) : Fragment() {
+class DynamicRemoteConfigFragment(private var mProviderTitle: String, private val optionMap: HashMap<String, String>?) : Fragment() {
 
     private val TAG = "DynamicRemoteConfigFragment"
     private lateinit var mContext: Context
@@ -63,6 +63,7 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
     private var mUseOauth = false
     private var mOptionFilter = ""
 
+    constructor() : this("", null)
     constructor(providerTitle: String) : this(providerTitle, null)
 
     init {
@@ -87,6 +88,7 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
             Log.e(this::class.java.simpleName, "Unknown Provider: $mProviderTitle")
             Toast.makeText(this.mContext, R.string.dynamic_config_unknown_error, Toast.LENGTH_LONG).show()
             requireActivity().finish()
+            return
         }
 
         this.mUseOauth = when (mProvider?.name) {
@@ -191,7 +193,8 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
             mRemoteName?.isEnabled = false
         }
 
-        mProvider!!.options.forEach {
+        val provider = mProvider ?: return
+        provider.options.forEach {
 
             if(it.advanced && !mShowAdvanced ) {
                 return@forEach
@@ -342,7 +345,6 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
         )
 
         input.setAdapter(adapter)
-        input.isEnabled = false
 
         textinput.addView(input)
 
@@ -393,20 +395,11 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
         suffixContainer.boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
         suffixContainer.setPadding(padding, padding, 0, 0)
         suffixContainer.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, 1.3f)
-        valueInput.setText(suffix)
-
-        val items = listOf("P", "T", "G", "M", "K", "B")
-        val adapter = ArrayAdapter(
-            this.mContext,
-            android.R.layout.simple_spinner_item,
-            items
-        )
-
         val suffixSpinner = AutoCompleteTextView(suffixContainer.context)
         suffixSpinner.setPadding(padding)
         suffixSpinner.hint = getString(R.string.dynamic_config_suffixselector_suffix_hint)
         suffixSpinner.setAdapter(adapter)
-        //suffixSpinner.isEnabled = false
+        suffixSpinner.setText(suffix.uppercase(Locale.ROOT), false)
         suffixContainer.addView(suffixSpinner)
 
 
@@ -521,17 +514,20 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
             }
         }
         for ((key, value) in mOptionMap) {
-            //Log.e("TAG", "key: $key value: $value (${value.length})")
+            if (key == RCLONE_CONFIG_NAME_KEY || key == "type") {
+                continue
+            }
             options.add(key)
             options.add(value)
         }
 
-        if(mIsEditTask) {
+        if (mIsEditTask) {
             RemoteConfigHelper.updateAndWait(context, options)
             requireActivity().finish()
+            return
         }
 
-        if(mUseOauth){
+        if (mUseOauth) {
             mAuthTask = ConfigCreate(
                 options, mFormView!!, mAuthView!!,
                 requireContext(), rclone!!
