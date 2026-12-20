@@ -42,9 +42,22 @@
 -keep class io.github.x0b.safdav.** { *; }
 
 # Keep AndroidX startup/lifecycle/WorkManager entry points and Fragment no-arg constructors.
+# R8 full mode (default in AGP 9) strips `<init>()` when a consumer rule only keeps the class name.
 -keep class androidx.startup.** { *; }
 -keep class androidx.lifecycle.ProcessLifecycleInitializer { *; }
 -keep class androidx.work.WorkManagerInitializer { *; }
+-keep class * extends androidx.room.RoomDatabase {
+    void <init>();
+}
+-keep class * extends androidx.work.InputMerger {
+    public <init>();
+}
+-keep public class * implements com.bumptech.glide.module.GlideModule {
+    public <init>();
+}
+-keep public class * extends com.fasterxml.jackson.core.type.TypeReference {
+    <init>();
+}
 -keepclassmembers class * extends androidx.fragment.app.Fragment {
     public <init>();
 }
