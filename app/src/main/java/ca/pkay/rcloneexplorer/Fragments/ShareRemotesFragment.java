@@ -12,6 +12,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -47,12 +48,18 @@ public class ShareRemotesFragment extends Fragment {
     public void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (getContext() == null) {
+            remotes = new ArrayList<>();
             return;
         }
 
-        ((FragmentActivity) context).setTitle(getString(R.string.remotes_toolbar_title));
+        if (getActivity() != null) {
+            getActivity().setTitle(getString(R.string.remotes_toolbar_title));
+        }
         Rclone rclone = new Rclone(getContext());
         remotes = rclone.getRemotes();
+        if (remotes == null) {
+            remotes = new ArrayList<>();
+        }
         RemoteItem.prepareDisplay(getContext(), remotes);
         Collections.sort(remotes);
     }
@@ -66,7 +73,10 @@ public class ShareRemotesFragment extends Fragment {
         RecyclerView recyclerView =  view.findViewById(R.id.share_remotes_list);
         recyclerView.setItemAnimator(new LandingAnimator());
         recyclerView.setLayoutManager(new LinearLayoutManager(context));
-        ShareRemotesRecyclerViewAdapter recyclerViewAdapter = new ShareRemotesRecyclerViewAdapter(remotes, remoteClickListener);
+        ShareRemotesRecyclerViewAdapter recyclerViewAdapter = new ShareRemotesRecyclerViewAdapter(
+                remotes != null ? remotes : new ArrayList<>(),
+                remoteClickListener
+        );
         recyclerView.setAdapter(recyclerViewAdapter);
 
         return view;

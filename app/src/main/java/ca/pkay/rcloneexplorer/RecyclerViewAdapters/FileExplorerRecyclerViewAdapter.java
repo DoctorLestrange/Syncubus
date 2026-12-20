@@ -109,7 +109,7 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
             String server = "http://127.0.0.1:29179/";
             boolean localLoad = item.getRemote().getType() == RemoteItem.SAFW;
             String mimeType = item.getMimeType();
-            if ((mimeType.startsWith("image/") || mimeType.startsWith("video/")) && item.getSize() <= sizeLimit) {
+            if (mimeType != null && (mimeType.startsWith("image/") || mimeType.startsWith("video/")) && item.getSize() <= sizeLimit) {
                 RequestOptions glideOption = new RequestOptions()
                         .centerCrop()
                         .diskCacheStrategy(DiskCacheStrategy.ALL)
@@ -311,21 +311,24 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
         diff.removeAll(newData);
         for (FileItem fileItem : diff) {
             int index = files.indexOf(fileItem);
-            files.remove(index);
-            if (selectedItems.contains(fileItem)) {
-                selectedItems.remove(fileItem);
-                isInSelectMode = !selectedItems.isEmpty();
-                listener.onFileDeselected();
+            if (index >= 0 && index < files.size()) {
+                files.remove(index);
+                if (selectedItems.contains(fileItem)) {
+                    selectedItems.remove(fileItem);
+                    isInSelectMode = !selectedItems.isEmpty();
+                    listener.onFileDeselected();
+                }
+                notifyItemRemoved(index);
             }
-            notifyItemRemoved(index);
         }
 
         diff = new ArrayList<>(data);
         diff.removeAll(files);
         for (FileItem fileItem : diff) {
             int index = newData.indexOf(fileItem);
-            files.add(index, fileItem);
-            notifyItemInserted(index);
+            int insertAt = Math.min(Math.max(index, 0), files.size());
+            files.add(insertAt, fileItem);
+            notifyItemInserted(insertAt);
         }
     }
 
@@ -457,7 +460,6 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
             holder.view.setBackgroundColor(Color.TRANSPARENT);
             if (selectedItems.size() == 0) {
                 isInSelectMode = false;
-                listener.onFileDeselected();
             }
             listener.onFileDeselected();
         } else {

@@ -45,23 +45,16 @@ class PermissionFragment : Fragment() {
     }
 
     fun updateVisibilities() {
-        if(mPermissionManager.grantedStorage()) {
-            binding.cardStorage.visibility = View.GONE
-        }
-        if(mPermissionManager.grantedAlarms()) {
-            binding.cardAlarms.visibility = View.GONE
-        }
-        if(mPermissionManager.grantedNotifications()) {
-            binding.cardNotifications.visibility = View.GONE
-        }
-        if(mPermissionManager.grantedBatteryOptimizationExemption()) {
-            binding.cardBatteryOptimizations.visibility = View.GONE
-        }
+        binding.cardStorage.visibility = if (mPermissionManager.grantedStorage()) View.GONE else View.VISIBLE
+        binding.cardAlarms.visibility = if (mPermissionManager.grantedAlarms()) View.GONE else View.VISIBLE
+        binding.cardNotifications.visibility = if (mPermissionManager.grantedNotifications()) View.GONE else View.VISIBLE
+        binding.cardBatteryOptimizations.visibility = if (mPermissionManager.grantedBatteryOptimizationExemption()) View.GONE else View.VISIBLE
 
-        if(mPermissionManager.grantedStorage() &&
+        if (mPermissionManager.grantedStorage() &&
             mPermissionManager.grantedNotifications() &&
             mPermissionManager.grantedBatteryOptimizationExemption() &&
-            mPermissionManager.grantedStorage()) {
+            mPermissionManager.grantedAlarms()
+        ) {
             (requireActivity() as MainActivity).startRemotesFragment()
         }
     }

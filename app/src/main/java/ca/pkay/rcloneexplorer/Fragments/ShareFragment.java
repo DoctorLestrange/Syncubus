@@ -130,18 +130,6 @@ public class ShareFragment extends Fragment implements  SwipeRefreshLayout.OnRef
         swipeRefreshLayout = view.findViewById(R.id.swipe_refresh_layout);
         swipeRefreshLayout.setOnRefreshListener(this);
 
-        if (remote.isRemoteType(RemoteItem.SFTP) && !goToDefaultSet & savedInstanceState == null) {
-            showSFTPgoToDialog();
-        } else {
-            if (directoryObject.isDirectoryContentEmpty()) {
-                swipeRefreshLayout.setRefreshing(true);
-                fetchDirectoryTask = new FetchDirectoryContent().execute();
-                swipeRefreshLayout.setRefreshing(true);
-            } else {
-                recyclerViewAdapter.newData(directoryObject.getDirectoryContent());
-            }
-        }
-
         isDarkTheme = ActivityHelper.isDarkTheme(this.getActivity());
 
         RecyclerView recyclerView = view.findViewById(R.id.recycler_view);
@@ -154,6 +142,17 @@ public class ShareFragment extends Fragment implements  SwipeRefreshLayout.OnRef
         recyclerView.setAdapter(recyclerViewAdapter);
         recyclerViewAdapter.setMoveMode(true);
         recyclerViewAdapter.setCanSelect(false);
+
+        if (remote.isRemoteType(RemoteItem.SFTP) && !goToDefaultSet && savedInstanceState == null) {
+            showSFTPgoToDialog();
+        } else {
+            if (directoryObject.isDirectoryContentEmpty()) {
+                swipeRefreshLayout.setRefreshing(true);
+                fetchDirectoryTask = new FetchDirectoryContent().execute();
+            } else {
+                recyclerViewAdapter.newData(directoryObject.getDirectoryContent());
+            }
+        }
 
         breadcrumbView = ((FragmentActivity)context).findViewById(R.id.breadcrumb_view);
         breadcrumbView.setOnClickListener(this);
@@ -291,8 +290,7 @@ public class ShareFragment extends Fragment implements  SwipeRefreshLayout.OnRef
             fetchDirectoryTask.cancel(true);
         }
         directoryObject.setPath(path);
-        //noinspection StatementWithEmptyBody
-        while (!pathStack.pop().equals(path)) {
+        while (!pathStack.empty() && !pathStack.pop().equals(path)) {
             // pop stack until we find path
         }
         breadcrumbView.removeCrumbsUpTo(path);
@@ -421,19 +419,19 @@ public class ShareFragment extends Fragment implements  SwipeRefreshLayout.OnRef
         switch (sortOrder) {
             case SortDialog.MOD_TIME_DESCENDING:
                 Collections.sort(directoryContent, new FileComparators.SortModTimeDescending());
-                sortOrder = SortDialog.MOD_TIME_ASCENDING;
+                sortOrder = SortDialog.MOD_TIME_DESCENDING;
                 break;
             case SortDialog.MOD_TIME_ASCENDING:
                 Collections.sort(directoryContent, new FileComparators.SortModTimeAscending());
-                sortOrder = SortDialog.MOD_TIME_DESCENDING;
+                sortOrder = SortDialog.MOD_TIME_ASCENDING;
                 break;
             case SortDialog.SIZE_DESCENDING:
                 Collections.sort(directoryContent, new FileComparators.SortSizeDescending());
-                sortOrder = SortDialog.SIZE_ASCENDING;
+                sortOrder = SortDialog.SIZE_DESCENDING;
                 break;
             case SortDialog.SIZE_ASCENDING:
                 Collections.sort(directoryContent, new FileComparators.SortSizeAscending());
-                sortOrder = SortDialog.SIZE_DESCENDING;
+                sortOrder = SortDialog.SIZE_ASCENDING;
                 break;
             case SortDialog.ALPHA_ASCENDING:
                 Collections.sort(directoryContent, new FileComparators.SortAlphaAscending());
@@ -452,14 +450,12 @@ public class ShareFragment extends Fragment implements  SwipeRefreshLayout.OnRef
             return false;
         }
         swipeRefreshLayout.setRefreshing(false);
-        fetchDirectoryTask.cancel(true);
-        breadcrumbView.removeLastCrumb();
-        String path = pathStack.pop();
-        recyclerViewAdapter.clear();
-
         if (fetchDirectoryTask != null) {
             fetchDirectoryTask.cancel(true);
         }
+        breadcrumbView.removeLastCrumb();
+        String path = pathStack.pop();
+        recyclerViewAdapter.clear();
 
         if (directoryObject.isPathInCache(path) && directoryObject.isContentValid(path)) {
             directoryObject.restoreFromCache(path);
@@ -522,6 +518,9 @@ public class ShareFragment extends Fragment implements  SwipeRefreshLayout.OnRef
         @Override
         protected void onPostExecute(List<FileItem> fileItems) {
             super.onPostExecute(fileItems);
+            if (!isRunning || !isAdded() || context == null) {
+                return;
+            }
             if (fileItems == null) {
                 Toasty.error(context, getString(R.string.error_getting_dir_content), Toast.LENGTH_SHORT, true).show();
                 fileItems = new ArrayList<>();

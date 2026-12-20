@@ -139,19 +139,21 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
             options,
             checkedItems
         ) { _: DialogInterface?, which: Int, isChecked: Boolean ->
-            if (userSelected.size >= 4 && isChecked) {
-                Toasty.info(
-                    requireContext(),
-                    getString(R.string.app_shortcuts_max_toast),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
-                //((AlertDialog)dialog).getListView().setItemChecked(which, false); This doesn't work
-            }
+            val remoteName = remotes[which].name
             if (isChecked) {
-                userSelected.add(options[which].toString())
+                if (userSelected.size >= 4) {
+                    Toasty.info(
+                        requireContext(),
+                        getString(R.string.app_shortcuts_max_toast),
+                        Toast.LENGTH_SHORT,
+                        true
+                    ).show()
+                }
+                if (!userSelected.contains(remoteName)) {
+                    userSelected.add(remoteName)
+                }
             } else {
-                userSelected.remove(options[which].toString())
+                userSelected.remove(remoteName)
             }
         }
 

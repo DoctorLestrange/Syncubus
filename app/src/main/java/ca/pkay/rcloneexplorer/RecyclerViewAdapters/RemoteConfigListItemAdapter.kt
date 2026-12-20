@@ -20,7 +20,8 @@ class RemoteConfigListItemAdapter(
     private val mPreselection: String?
 ): RecyclerView.Adapter<RemoteConfigListItemAdapter.ViewHolder>() {
 
-    private var mLastSelected: RadioButton? = null
+    private var mSelectedProviderName: String? = mPreselection?.lowercase(java.util.Locale.ROOT)
+    private var mPreselectionNotified: Boolean = false
 
     override fun onCreateViewHolder(viewGroup: ViewGroup, viewType: Int): ViewHolder {
         val view = LayoutInflater.from(viewGroup.context)
@@ -39,27 +40,32 @@ class RemoteConfigListItemAdapter(
             ContextCompat.getDrawable(mContext, getIconIfAvailable(provider.name))
         )
 
-        viewHolder.itemView.setOnClickListener { v: View ->
-            val rb = v.findViewById<RadioButton>(R.id.provider_rb)
-            setSelected(rb, provider)
+        viewHolder.isSelectedButton.isChecked = provider.name == mSelectedProviderName
+
+        viewHolder.itemView.setOnClickListener {
+            setSelected(provider)
+        }
+        viewHolder.isSelectedButton.setOnClickListener {
+            setSelected(provider)
         }
 
-        if(mPreselection != null) {
-            if(provider.name == mPreselection.lowercase()){
-                val rb = viewHolder.isSelectedButton.findViewById<RadioButton>(R.id.provider_rb)
-                setSelected(rb, provider)
-            }
+        if (!mPreselectionNotified && mSelectedProviderName != null && provider.name == mSelectedProviderName) {
+            mPreselectionNotified = true
+            mSelectionChange.onProviderChanged(provider)
         }
     }
 
     override fun getItemCount() = mProvider.size
 
-    private fun setSelected(radioButton: RadioButton, provider: Provider) {
-        if (mLastSelected != null) {
-            mLastSelected!!.isChecked = false
+    private fun setSelected(provider: Provider) {
+        val previous = mSelectedProviderName
+        mSelectedProviderName = provider.name
+        if (previous != null) {
+            val prevIdx = mProvider.indexOfFirst { it.name == previous }
+            if (prevIdx >= 0) notifyItemChanged(prevIdx)
         }
-        radioButton.isChecked = true
-        mLastSelected = radioButton
+        val newIdx = mProvider.indexOfFirst { it.name == provider.name }
+        if (newIdx >= 0) notifyItemChanged(newIdx)
         mSelectionChange.onProviderChanged(provider)
     }
 

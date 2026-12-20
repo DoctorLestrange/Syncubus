@@ -59,11 +59,17 @@ public class RemotesRecyclerViewAdapter extends RecyclerView.Adapter<RemotesRecy
             holder.pinIcon.setVisibility(View.INVISIBLE);
         }
 
-        holder.options.setOnClickListener(v -> optionsListener.onRemoteOptionsClicked(holder.options, remotes.get(holder.getAdapterPosition())));
+        holder.options.setOnClickListener(v -> {
+            int adapterPos = holder.getAdapterPosition();
+            if (adapterPos != RecyclerView.NO_POSITION && adapterPos < remotes.size()) {
+                optionsListener.onRemoteOptionsClicked(holder.options, remotes.get(adapterPos));
+            }
+        });
 
         holder.view.setOnClickListener(view -> {
-            if (null != clickListener) {
-                clickListener.onRemoteClick(remotes.get(holder.getAdapterPosition()));
+            int adapterPos = holder.getAdapterPosition();
+            if (null != clickListener && adapterPos != RecyclerView.NO_POSITION && adapterPos < remotes.size()) {
+                clickListener.onRemoteClick(remotes.get(adapterPos));
             }
         });
     }

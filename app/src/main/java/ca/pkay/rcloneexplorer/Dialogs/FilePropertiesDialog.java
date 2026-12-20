@@ -219,6 +219,9 @@ public class FilePropertiesDialog extends DialogFragment {
         @Override
         protected void onPostExecute(String md5) {
             super.onPostExecute(md5);
+            if (!isAdded() || getContext() == null || view == null) {
+                return;
+            }
             ((TextView)view.findViewById(R.id.file_md5)).setText(md5);
 
             if (!md5.equals(getString(R.string.hash_error)) && !md5.equals(getString(R.string.hash_unsupported))) {
@@ -246,6 +249,9 @@ public class FilePropertiesDialog extends DialogFragment {
         @Override
         protected void onPostExecute(String sha1) {
             super.onPostExecute(sha1);
+            if (!isAdded() || getContext() == null || view == null) {
+                return;
+            }
             ((TextView)view.findViewById(R.id.file_sha1)).setText(sha1);
 
             if (!sha1.equals(getString(R.string.hash_error)) && !sha1.equals(getString(R.string.hash_unsupported))) {

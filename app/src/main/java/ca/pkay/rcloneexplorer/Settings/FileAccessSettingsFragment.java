@@ -158,14 +158,18 @@ public class FileAccessSettingsFragment extends Fragment {
     }
 
     private void setSafEnabled(boolean isChecked) {
+        final Context appContext = context.getApplicationContext();
         if (isChecked) {
             listView.setVisibility(View.VISIBLE);
             addButtonContainer.setVisibility(View.VISIBLE);
-            createSafRemote();
+            new Thread(() -> RemoteConfigHelper.enableSaf(appContext)).start();
         } else {
             listView.setVisibility(View.GONE);
             addButtonContainer.setVisibility(View.GONE);
-            rclone.deleteRemote(SafConstants.SAF_REMOTE_NAME);
+            new Thread(() -> {
+                rclone.deleteRemote(SafConstants.SAF_REMOTE_NAME);
+                ca.pkay.rcloneexplorer.security.VaultManager.syncRcloneConfToVault(appContext);
+            }).start();
         }
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
         SharedPreferences.Editor editor = sharedPreferences.edit();
@@ -245,8 +249,12 @@ public class FileAccessSettingsFragment extends Fragment {
     @SuppressLint("WrongConstant") // i am not sure why the flags are not recognized, so we ignore it
     private void onTreeResult(int resultCode, Intent data) {
         if (Activity.RESULT_OK == resultCode) {
+            if (data == null || data.getData() == null) {
+                Toasty.error(context, getString(R.string.saf_uri_permission_error), Toast.LENGTH_LONG, true).show();
+                return;
+            }
             Uri uri = data.getData();
-            if (null == uri || uri.getAuthority().equals(BuildConfig.VCP_AUTHORITY)) {
+            if (BuildConfig.VCP_AUTHORITY.equals(uri.getAuthority())) {
                 Toasty.error(context, getString(R.string.saf_uri_permission_error), Toast.LENGTH_LONG, true).show();
                 return;
             }
@@ -283,7 +291,12 @@ public class FileAccessSettingsFragment extends Fragment {
         public PermissionsViewHolder(@NonNull View itemView, final PermissionListAdapter adapter) {
             super(itemView);
             text = itemView.findViewById(R.id.permission_path);
-            itemView.findViewById(R.id.permission_remove).setOnClickListener(v -> adapter.remove(getAdapterPosition()));
+            itemView.findViewById(R.id.permission_remove).setOnClickListener(v -> {
+                int pos = getAdapterPosition();
+                if (pos != RecyclerView.NO_POSITION) {
+                    adapter.remove(pos);
+                }
+            });
         }
     }
 
@@ -307,6 +320,9 @@ public class FileAccessSettingsFragment extends Fragment {
             holder.permission = permissions.get(position);
             String authority = holder.permission.getUri().getAuthority();
             String permissionLabel = holder.permission.getUri().getPath();
+            if (permissionLabel == null) {
+                permissionLabel = "";
+            }
             if (permissionLabel.startsWith("/tree/")) {
                 permissionLabel = permissionLabel.substring(6);
             }
@@ -331,6 +347,9 @@ public class FileAccessSettingsFragment extends Fragment {
         }
 
         public void remove(int index) {
+            if (index < 0 || index >= permissions.size()) {
+                return;
+            }
             UriPermission permission = permissions.get(index);
             context.getContentResolver().releasePersistableUriPermission(permission.getUri(),
                     Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);

@@ -455,6 +455,9 @@ public class RemoteDestinationDialog extends DialogFragment implements  SwipeRef
         @Override
         protected void onPostExecute(List<FileItem> fileItems) {
             super.onPostExecute(fileItems);
+            if (!isAdded() || getContext() == null || context == null) {
+                return;
+            }
             if (fileItems == null) {
                 Toasty.error(context, getString(R.string.error_getting_dir_content), Toast.LENGTH_SHORT, true).show();
                 fileItems = new ArrayList<>();
@@ -493,6 +496,9 @@ public class RemoteDestinationDialog extends DialogFragment implements  SwipeRef
         @Override
         protected void onPostExecute(Boolean result) {
             super.onPostExecute(result);
+            if (!isAdded() || getContext() == null || context == null) {
+                return;
+            }
             if (result) {
                 Toasty.success(context, getString(R.string.make_directory_success), Toast.LENGTH_SHORT, true).show();
             } else {

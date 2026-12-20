@@ -27,7 +27,6 @@ public class SharedPreferencesBackup {
         String proxyProtocol = sharedPreferences.getString(context.getString(R.string.pref_key_proxy_protocol), "http");
         String proxyHost = sharedPreferences.getString(context.getString(R.string.pref_key_proxy_host), "localhost");
         int proxyPort = sharedPreferences.getInt(context.getString(R.string.pref_key_proxy_port), 8080);
-        String proxyUser = sharedPreferences.getString(context.getString(R.string.pref_key_proxy_username), "");
 
         // File Access
         boolean safEnabled = sharedPreferences.getBoolean(context.getString(R.string.pref_key_enable_saf), false);
@@ -37,7 +36,12 @@ public class SharedPreferencesBackup {
         boolean vcpGrantAll = sharedPreferences.getBoolean(context.getString(R.string.pref_key_vcp_grant_all), false);
 
         // Look and Feel
-        int oldTheme = sharedPreferences.getInt(context.getString(R.string.pref_key_theme_old), FOLLOW_SYSTEM);
+        int oldTheme = FOLLOW_SYSTEM;
+        try {
+            oldTheme = sharedPreferences.getInt(context.getString(R.string.pref_key_theme_old), FOLLOW_SYSTEM);
+        } catch (ClassCastException ignored) {
+            oldTheme = FOLLOW_SYSTEM;
+        }
         String newTheme = sharedPreferences.getString(context.getString(R.string.pref_key_theme), String.valueOf(oldTheme));
         boolean isWrapFilenames = sharedPreferences.getBoolean(context.getString(R.string.pref_key_wrap_filenames), true);
 
@@ -57,7 +61,6 @@ public class SharedPreferencesBackup {
         main.put("proxyProtocol", proxyProtocol);
         main.put("proxyHost", proxyHost);
         main.put("proxyPort", proxyPort);
-        main.put("proxyUser", proxyUser);
         main.put("safEnabled", safEnabled);
         main.put("refreshLaEnabled", refreshLaEnabled);
         main.put("vcpEnabled", vcpEnabled);
@@ -78,46 +81,77 @@ public class SharedPreferencesBackup {
         SharedPreferences.Editor editor = sharedPreferences.edit();
 
         //General Settings
-        editor.putBoolean(context.getString(R.string.pref_key_show_thumbnails), jsonObject.optBoolean("showThumbnails", false));
-        editor.putBoolean(context.getString(R.string.pref_key_wifi_only_transfers), jsonObject.optBoolean("isWifiOnly", false));
-        editor.putBoolean(context.getString(R.string.pref_key_use_proxy), jsonObject.optBoolean("useProxy", false));
-        editor.putBoolean(context.getString(R.string.shared_preferences_allow_sync_trigger_while_idle), jsonObject.optBoolean("allowWhileIdle", false));
-        editor.putString(context.getString(R.string.pref_key_proxy_protocol), jsonObject.optString("proxyProtocol", "http"));
-        editor.putString(context.getString(R.string.pref_key_proxy_host), jsonObject.optString("proxyHost", "localhost"));
-        editor.putInt(context.getString(R.string.pref_key_proxy_port), jsonObject.optInt("proxyPort", 8080));
-        editor.putString(context.getString(R.string.pref_key_proxy_username), jsonObject.optString("proxyUser", ""));
+        if (jsonObject.has("showThumbnails")) {
+            editor.putBoolean(context.getString(R.string.pref_key_show_thumbnails), jsonObject.optBoolean("showThumbnails", false));
+        }
+        if (jsonObject.has("isWifiOnly")) {
+            editor.putBoolean(context.getString(R.string.pref_key_wifi_only_transfers), jsonObject.optBoolean("isWifiOnly", false));
+        }
+        if (jsonObject.has("useProxy")) {
+            editor.putBoolean(context.getString(R.string.pref_key_use_proxy), jsonObject.optBoolean("useProxy", false));
+        }
+        if (jsonObject.has("allowWhileIdle")) {
+            editor.putBoolean(context.getString(R.string.shared_preferences_allow_sync_trigger_while_idle), jsonObject.optBoolean("allowWhileIdle", false));
+        }
+        if (jsonObject.has("proxyProtocol")) {
+            editor.putString(context.getString(R.string.pref_key_proxy_protocol), jsonObject.optString("proxyProtocol", "http"));
+        }
+        if (jsonObject.has("proxyHost")) {
+            editor.putString(context.getString(R.string.pref_key_proxy_host), jsonObject.optString("proxyHost", "localhost"));
+        }
+        if (jsonObject.has("proxyPort")) {
+            editor.putInt(context.getString(R.string.pref_key_proxy_port), jsonObject.optInt("proxyPort", 8080));
+        }
 
         // File Access
-        editor.putBoolean(context.getString(R.string.pref_key_enable_saf), jsonObject.optBoolean("safEnabled", false));
-        editor.putBoolean(context.getString(R.string.pref_key_refresh_local_aliases), jsonObject.optBoolean("refreshLaEnabled", true));
-        editor.putBoolean(context.getString(R.string.pref_key_enable_vcp), jsonObject.optBoolean("vcpEnabled", false));
-        editor.putBoolean(context.getString(R.string.pref_key_vcp_declare_local), jsonObject.optBoolean("vcpDeclareLocal", true));
-        editor.putBoolean(context.getString(R.string.pref_key_vcp_grant_all), jsonObject.optBoolean("vcpGrantAll", false));
+        if (jsonObject.has("safEnabled")) {
+            editor.putBoolean(context.getString(R.string.pref_key_enable_saf), jsonObject.optBoolean("safEnabled", false));
+        }
+        if (jsonObject.has("refreshLaEnabled")) {
+            editor.putBoolean(context.getString(R.string.pref_key_refresh_local_aliases), jsonObject.optBoolean("refreshLaEnabled", true));
+        }
+        if (jsonObject.has("vcpEnabled")) {
+            editor.putBoolean(context.getString(R.string.pref_key_enable_vcp), jsonObject.optBoolean("vcpEnabled", false));
+        }
+        if (jsonObject.has("vcpDeclareLocal")) {
+            editor.putBoolean(context.getString(R.string.pref_key_vcp_declare_local), jsonObject.optBoolean("vcpDeclareLocal", true));
+        }
+        if (jsonObject.has("vcpGrantAll")) {
+            editor.putBoolean(context.getString(R.string.pref_key_vcp_grant_all), jsonObject.optBoolean("vcpGrantAll", false));
+        }
 
         // Look and Feel
-        // The type changed across versions; handle String, Boolean, Number, or missing safely
-        Object darkTheme = jsonObject.opt("isDarkTheme");
-        int valueForTheme = FOLLOW_SYSTEM;
-        if (darkTheme instanceof String) {
-            try {
-                valueForTheme = Integer.parseInt((String) darkTheme);
-            } catch (NumberFormatException ignored) {
-                valueForTheme = FOLLOW_SYSTEM;
+        // The type changed across versions; handle String, Boolean, or Number safely
+        if (jsonObject.has("isDarkTheme")) {
+            Object darkTheme = jsonObject.opt("isDarkTheme");
+            int valueForTheme = FOLLOW_SYSTEM;
+            if (darkTheme instanceof String) {
+                try {
+                    valueForTheme = Integer.parseInt((String) darkTheme);
+                } catch (NumberFormatException ignored) {
+                    valueForTheme = FOLLOW_SYSTEM;
+                }
+            } else if (darkTheme instanceof Boolean) {
+                valueForTheme = ((Boolean) darkTheme) ? DARK : LIGHT;
+            } else if (darkTheme instanceof Number) {
+                valueForTheme = ((Number) darkTheme).intValue();
             }
-        } else if (darkTheme instanceof Boolean) {
-            valueForTheme = ((Boolean) darkTheme) ? DARK : LIGHT;
-        } else if (darkTheme instanceof Number) {
-            valueForTheme = ((Number) darkTheme).intValue();
+            editor.putString(context.getString(R.string.pref_key_theme), String.valueOf(valueForTheme));
         }
-        editor.putString(context.getString(R.string.pref_key_theme), String.valueOf(valueForTheme));
 
-        editor.putBoolean(context.getString(R.string.pref_key_wrap_filenames), jsonObject.optBoolean("isWrapFilenames", true));
+        if (jsonObject.has("isWrapFilenames")) {
+            editor.putBoolean(context.getString(R.string.pref_key_wrap_filenames), jsonObject.optBoolean("isWrapFilenames", true));
+        }
 
         // Notifications
-        editor.putBoolean(context.getString(R.string.pref_key_app_updates), jsonObject.optBoolean("appUpdates", false));
+        if (jsonObject.has("appUpdates")) {
+            editor.putBoolean(context.getString(R.string.pref_key_app_updates), jsonObject.optBoolean("appUpdates", false));
+        }
 
         // Logging
-        editor.putBoolean(context.getString(R.string.pref_key_logs), jsonObject.optBoolean("useLogs", false));
+        if (jsonObject.has("useLogs")) {
+            editor.putBoolean(context.getString(R.string.pref_key_logs), jsonObject.optBoolean("useLogs", false));
+        }
 
         editor.apply();
     }

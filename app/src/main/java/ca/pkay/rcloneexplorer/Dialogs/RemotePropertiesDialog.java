@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.os.AsyncTask;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.format.Formatter;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -29,6 +31,7 @@ import ca.pkay.rcloneexplorer.Rclone;
 import ca.pkay.rcloneexplorer.RemoteConfig.OauthHelper;
 import ca.pkay.rcloneexplorer.RemoteConfig.OauthHelper.InitOauthStep;
 import ca.pkay.rcloneexplorer.RemoteConfig.OauthHelper.OauthFinishStep;
+import ca.pkay.rcloneexplorer.security.VaultManager;
 import ca.pkay.rcloneexplorer.util.FLog;
 import es.dmoral.toasty.Toasty;
 
@@ -132,6 +135,9 @@ public class RemotePropertiesDialog extends DialogFragment {
     private void updateStorageUsage() {
         remoteStorageStats.setText(R.string.calculating);
         new AboutRemoteTask(rclone, remote, result -> {
+            if (!isAdded() || getContext() == null || remoteStorageStats == null) {
+                return;
+            }
             if (result.hasFailed()) {
                 remoteStorageStats.setText(R.string.remote_properties_about_failed);
                 return;
@@ -241,7 +247,8 @@ public class RemotePropertiesDialog extends DialogFragment {
                     process.destroy();
                     // Appcenter #965158510
                     if (e instanceof ActivityNotFoundException) {
-                        Toasty.error(appContext, appContext.getString(R.string.no_app_found_for_this_link), Toast.LENGTH_LONG).show();
+                        new Handler(Looper.getMainLooper()).post(() ->
+                                Toasty.error(appContext, appContext.getString(R.string.no_app_found_for_this_link), Toast.LENGTH_LONG).show());
                     }
                 };
 
@@ -253,6 +260,8 @@ public class RemotePropertiesDialog extends DialogFragment {
                     process.waitFor();
                 } catch (InterruptedException e) {
                     FLog.e(TAG, "doInBackground: ", e);
+                } finally {
+                    VaultManager.syncRcloneConfToVault(appContext);
                 }
             }
             return null;

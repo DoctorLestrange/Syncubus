@@ -24,6 +24,7 @@ import jp.wasabeef.recyclerview.animators.LandingAnimator;
 public class TasksFragment extends Fragment {
 
     private View fragmentView;
+    private RecyclerView.OnChildAttachStateChangeListener childAttachListener;
 
     public TasksFragment() {
         // Required empty public constructor
@@ -71,32 +72,47 @@ public class TasksFragment extends Fragment {
         Activity activity = getActivity();
         Context context = getContext();
 
-        if(activity==null){
-            Toasty.error(context, context.getResources().getString(R.string.importer_unknown_error), Toast.LENGTH_SHORT, true).show();
+        if (activity == null) {
+            if (context != null) {
+                Toasty.error(context, context.getResources().getString(R.string.importer_unknown_error), Toast.LENGTH_SHORT, true).show();
+            }
         }
     }
 
-    private void updateVisibilities(View view){
+    private void updateVisibilities(View view) {
+        if (view == null) {
+            return;
+        }
         DatabaseHandler dbHandler = new DatabaseHandler(view.getContext());
-        if(dbHandler.getAllTasks().size() > 0 ){
+        if (dbHandler.getAllTasks().size() > 0) {
             view.findViewById(R.id.layout_error).setVisibility(View.GONE);
             view.findViewById(R.id.layout_tasklist).setVisibility(View.VISIBLE);
+        } else {
+            view.findViewById(R.id.layout_error).setVisibility(View.VISIBLE);
+            view.findViewById(R.id.layout_tasklist).setVisibility(View.GONE);
         }
     }
 
-    private void populateTaskList(View v){
+    private void populateTaskList(View v) {
+        if (v == null) {
+            return;
+        }
         Context c = v.getContext();
         DatabaseHandler dbHandler = new DatabaseHandler(c);
 
-        RecyclerView recyclerView =  v.findViewById(R.id.task_list);
+        RecyclerView recyclerView = v.findViewById(R.id.task_list);
         recyclerView.setLayoutManager(new LinearLayoutManager(c));
         recyclerView.setItemAnimator(new LandingAnimator());
 
         TasksRecyclerViewAdapter recyclerViewAdapter = new TasksRecyclerViewAdapter(dbHandler.getAllTasks(), c);
         recyclerView.setAdapter(recyclerViewAdapter);
-        recyclerView.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
+        if (childAttachListener != null) {
+            recyclerView.removeOnChildAttachStateChangeListener(childAttachListener);
+        }
+        childAttachListener = new RecyclerView.OnChildAttachStateChangeListener() {
             @Override public void onChildViewAttachedToWindow(final View view) { updateVisibilities(fragmentView); }
             @Override public void onChildViewDetachedFromWindow(View view) { updateVisibilities(fragmentView); }
-        });
+        };
+        recyclerView.addOnChildAttachStateChangeListener(childAttachListener);
     }
 }

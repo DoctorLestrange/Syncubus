@@ -50,6 +50,7 @@ class GlobalSearchActivity : AppCompatActivity() {
     private var pendingSearch: Runnable? = null
     private lateinit var searchEngine: RemoteSearchEngine
 
+    @Volatile
     private var allRemotes: List<RemoteItem> = emptyList()
     private var selectedRemoteName: String? = null // null = all non-hidden remotes
     private var currentFilter = RemoteSearchEngine.ItemFilter.BOTH
@@ -108,33 +109,42 @@ class GlobalSearchActivity : AppCompatActivity() {
     }
 
     private fun loadRemotes() {
-        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
-        val hidden = prefs.getStringSet(getString(R.string.shared_preferences_hidden_remotes), emptySet()) ?: emptySet()
-        allRemotes = Rclone(this).remotes.filter { it.name !in hidden }
+        val appContext = applicationContext
+        val hidden = PreferenceManager.getDefaultSharedPreferences(appContext)
+            .getStringSet(getString(R.string.shared_preferences_hidden_remotes), emptySet())
+            ?.toSet() ?: emptySet()
+        Thread {
+            val loaded = Rclone(appContext).remotes
+                .filter { it.name !in hidden }
+                .sorted()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                allRemotes = loaded
+                remoteChipGroup.removeAllViews()
+                val allChip = Chip(this).apply {
+                    id = View.generateViewId()
+                    text = getString(R.string.global_search_filter_all)
+                    isCheckable = true
+                    isChecked = true
+                    tag = null
+                }
+                remoteChipGroup.addView(allChip)
 
-        remoteChipGroup.removeAllViews()
-        val allChip = Chip(this).apply {
-            id = View.generateViewId()
-            text = getString(R.string.global_search_filter_all)
-            isCheckable = true
-            isChecked = true
-            tag = null
-        }
-        remoteChipGroup.addView(allChip)
+                allRemotes.forEach { remote ->
+                    val chip = Chip(this).apply {
+                        id = View.generateViewId()
+                        text = remote.displayName
+                        isCheckable = true
+                        tag = remote.name
+                    }
+                    remoteChipGroup.addView(chip)
+                }
 
-        allRemotes.forEach { remote ->
-            val chip = Chip(this).apply {
-                id = View.generateViewId()
-                text = remote.displayName
-                isCheckable = true
-                tag = remote.name
+                if (allRemotes.isEmpty()) {
+                    statusText.setText(R.string.global_search_no_remotes)
+                }
             }
-            remoteChipGroup.addView(chip)
-        }
-
-        if (allRemotes.isEmpty()) {
-            statusText.setText(R.string.global_search_no_remotes)
-        }
+        }.start()
     }
 
     private fun setupListeners() {

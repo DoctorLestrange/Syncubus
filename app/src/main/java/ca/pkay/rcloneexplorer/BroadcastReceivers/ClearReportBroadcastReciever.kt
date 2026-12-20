@@ -12,24 +12,25 @@ import kotlinx.coroutines.runBlocking
 class ClearReportBroadcastReciever: BroadcastReceiver() {
 
     override fun onReceive(context: Context?, intent: Intent?) {
-        val action = intent?.action
-        if (action == ReportNotifications.REPORT_SUCCESS_DELETE_INTENT) {
-            if(context != null){
+        if (context == null) return
+        val action = intent?.action ?: return
+        val prefKey = when (action) {
+            ReportNotifications.REPORT_SUCCESS_DELETE_INTENT -> ReportNotifications.NOTIFICATION_CACHE_SUCCESS_PREFERENCE
+            ReportNotifications.REPORT_FAIL_DELETE_INTENT -> ReportNotifications.NOTIFICATION_CACHE_FAIL_PREFERENCE
+            else -> return
+        }
+        val appContext = context.applicationContext
+        val pendingResult = goAsync()
+        Thread {
+            try {
                 runBlocking {
-                    context.dataStore.edit { settings ->
-                        settings[ReportNotifications.NOTIFICATION_CACHE_SUCCESS_PREFERENCE] = ""
+                    appContext.dataStore.edit { settings ->
+                        settings[prefKey] = ""
                     }
                 }
+            } finally {
+                pendingResult.finish()
             }
-        }
-        if (action == ReportNotifications.REPORT_FAIL_DELETE_INTENT) {
-            if(context != null){
-                runBlocking {
-                    context.dataStore.edit { settings ->
-                        settings[ReportNotifications.NOTIFICATION_CACHE_FAIL_PREFERENCE] = ""
-                    }
-                }
-            }
-        }
+        }.start()
     }
 }

@@ -274,7 +274,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         goToDefaultSet = sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false);
         String wrapFilenamesKey = getString(R.string.pref_key_wrap_filenames);
         prefChangeListener = (pref, key) -> {
-            if (key.equals(wrapFilenamesKey) && recyclerViewAdapter != null) {
+            if (wrapFilenamesKey.equals(key) && recyclerViewAdapter != null) {
                 recyclerViewAdapter.setWrapFileNames(pref.getBoolean(wrapFilenamesKey, true));
             }
         };
@@ -395,8 +395,14 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             } else {
                 searchDirContent("");
                 searchField.setText("");
-                InputMethodManager keyboard = (InputMethodManager) getActivity().getSystemService(Context.INPUT_METHOD_SERVICE);
-                keyboard.hideSoftInputFromWindow(getActivity().getCurrentFocus().getWindowToken(), InputMethodManager.HIDE_IMPLICIT_ONLY);
+                Activity activity = getActivity();
+                if (activity != null) {
+                    InputMethodManager keyboard = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+                    View focused = activity.getCurrentFocus();
+                    if (keyboard != null && focused != null) {
+                        keyboard.hideSoftInputFromWindow(focused.getWindowToken(), InputMethodManager.HIDE_IMPLICIT_ONLY);
+                    }
+                }
             }
         });
 
@@ -450,7 +456,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         if (recyclerViewAdapter.isInSelectMode()) {
             outState.putParcelableArrayList(SAVED_SELECTED_ITEMS, new ArrayList<>(recyclerViewAdapter.getSelectedItems()));
         }
-        if (isInMoveMode) {
+        if (isInMoveMode && moveList != null) {
             outState.putBoolean(SAVED_IS_IN_MOVE_MODE, true);
             outState.putParcelableArrayList(SAVED_SELECTED_ITEMS, new ArrayList<>(moveList));
         }
@@ -602,7 +608,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 EphemeralTaskManager.Companion.queueUpload(this.context, remote, uploadFile, directoryObject.getCurrentPath());
             }
         } else if (requestCode == FILE_PICKER_DOWNLOAD_RESULT) {
-            if (resultCode != FragmentActivity.RESULT_OK) {
+            if (downloadList == null) {
+                downloadList = new ArrayList<>();
+            }
+            if (resultCode != FragmentActivity.RESULT_OK || data == null) {
                 downloadList.clear();
                 return;
             }
@@ -1128,10 +1137,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             }
             buildStackFromPath(remoteName, moveStartPath);
             breadcrumbView.clearCrumbs();
+            breadcrumbView.addCrumb(remote.getDisplayName(), "//" + remoteName);
             if (!moveStartPath.equals("//" + remoteName)) {
                 breadcrumbView.buildBreadCrumbsFromPath(directoryObject.getCurrentPath());
             }
-            breadcrumbView.addCrumb(remote.getDisplayName(), "//" + remoteName);
             moveStartPath = null;
         }
     }
@@ -1147,9 +1156,11 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         recyclerViewAdapter.refreshData();
         isInMoveMode = false;
         showNavDrawerButtonInToolbar();
-        if (moveList.size() < 1) {
+        if (moveList == null || moveList.size() < 1) {
             Toasty.error(context, getString(R.string.error_moving_file), Toast.LENGTH_SHORT, true).show();
-            moveList.clear();
+            if (moveList != null) {
+                moveList.clear();
+            }
             moveStartPath = null;
             return;
         }
@@ -1262,19 +1273,19 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         switch (sortOrder) {
             case SortDialog.MOD_TIME_DESCENDING:
                 Collections.sort(directoryContent, new FileComparators.SortModTimeDescending());
-                sortOrder = SortDialog.MOD_TIME_ASCENDING;
+                sortOrder = SortDialog.MOD_TIME_DESCENDING;
                 break;
             case SortDialog.MOD_TIME_ASCENDING:
                 Collections.sort(directoryContent, new FileComparators.SortModTimeAscending());
-                sortOrder = SortDialog.MOD_TIME_DESCENDING;
+                sortOrder = SortDialog.MOD_TIME_ASCENDING;
                 break;
             case SortDialog.SIZE_DESCENDING:
                 Collections.sort(directoryContent, new FileComparators.SortSizeDescending());
-                sortOrder = SortDialog.SIZE_ASCENDING;
+                sortOrder = SortDialog.SIZE_DESCENDING;
                 break;
             case SortDialog.SIZE_ASCENDING:
                 Collections.sort(directoryContent, new FileComparators.SortSizeAscending());
-                sortOrder = SortDialog.SIZE_DESCENDING;
+                sortOrder = SortDialog.SIZE_ASCENDING;
                 break;
             case SortDialog.ALPHA_ASCENDING:
                 Collections.sort(directoryContent, new FileComparators.SortAlphaAscending());
@@ -1327,6 +1338,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         searchBar.setVisibility(View.INVISIBLE);
         ((FragmentActivity) context).setTitle(originalToolbarTitle);
         showNavDrawerButtonInToolbar();
+        if (prefChangeListener != null && context != null) {
+            PreferenceManager.getDefaultSharedPreferences(context)
+                    .unregisterOnSharedPreferenceChangeListener(prefChangeListener);
+        }
         prefChangeListener = null;
         isRunning = false;
         context = null;
@@ -1387,7 +1402,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     @Override
     public void onFileClicked(FileItem fileItem) {
         String type = fileItem.getMimeType();
-        if (type.startsWith("video/") || type.startsWith("audio/")) {
+        if (type != null && (type.startsWith("video/") || type.startsWith("audio/"))) {
             // stream video or audio
             new StreamTask().execute(fileItem);
         } else {
@@ -2050,7 +2065,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             FileItem fileItem = fileItems[0];
             mimeType = fileItem.getMimeType();
             File[] extCacheDirs = ContextCompat.getExternalCacheDirs(context);
-            if (extCacheDirs.length < 1) {
+            if (extCacheDirs.length < 1 || extCacheDirs[0] == null) {
                 return false;
             }
             String saveLocation = extCacheDirs[0].getAbsolutePath();
@@ -2175,9 +2190,9 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 intent.setDataAndType(uri, "audio/*");
             } else {
                 String type = fileItem.getMimeType();
-                if (type.startsWith("audio/")) {
+                if (type != null && type.startsWith("audio/")) {
                     intent.setDataAndType(uri, "audio/*");
-                } else if (type.startsWith("video/")) {
+                } else if (type != null && type.startsWith("video/")) {
                     intent.setDataAndType(uri, "video/*");
                 } else {
                     intent.setData(uri);
@@ -2190,19 +2205,20 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
             long waitTime = 30 * 1000;
             boolean available = false;
-            while (waitTime > 0) {
+            while (waitTime > 0 && !isCancelled()) {
                 long waitStart = System.nanoTime();
                 try {
                     FLog.v(TAG, "doInBackground: HEAD %s", uri.toString());
-                    Response response = client.newCall(request).execute();
-                    code = response.code();
+                    try (Response response = client.newCall(request).execute()) {
+                        code = response.code();
 
-                    if(BuildConfig.DEBUG) {
-                        Map<String, List<String>> headerFields =  response.headers().toMultimap();
-                        String headers = StreamSupport.stream(headerFields.keySet())
-                                .map(k -> k + '=' + headerFields.get(k))
-                                .collect(Collectors.joining(",", "{", "}"));
-                        FLog.v(TAG, "doInBackground: Response %s", headers);
+                        if (BuildConfig.DEBUG) {
+                            Map<String, List<String>> headerFields = response.headers().toMultimap();
+                            String headers = StreamSupport.stream(headerFields.keySet())
+                                    .map(k -> k + '=' + headerFields.get(k))
+                                    .collect(Collectors.joining(",", "{", "}"));
+                            FLog.v(TAG, "doInBackground: Response %s", headers);
+                        }
                     }
                 } catch (IOException e) {
                     FLog.v(TAG, "doInBackground: Server not (yet) online");
@@ -2226,20 +2242,15 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
         @Override
         protected void onPostExecute(Boolean success) {
-            if (!isRunning) {
-                // TODO: restructure user flow
-                //       1) Start the host service and display a notification
-                //          "Loading file for streaming"
-                //       2) If the stream becomes available, set notification
-                //          intent to start stream
-                //          a) The user has not navigated away -> invoke Intent
-                //          b) The user has navigated away -> Send an intent to
-                //             the service to update its notification
+            Dialogs.dismissSilently(loadingDialog);
+            if (!isRunning || !isAdded() || context == null) {
                 FLog.w(TAG, "Streaming failed: user navigated away before stream could load");
+                if (serveIntent != null && getContext() != null) {
+                    getContext().getApplicationContext().stopService(serveIntent);
+                }
                 return;
             }
-            Dialogs.dismissSilently(loadingDialog);
-            if(success) {
+            if (success) {
                 Activity activity = getActivity();
                 if (null == activity) {
                     return;

@@ -27,6 +27,7 @@ public class TriggerFragment extends Fragment {
 
     private View fragmentView;
     private DatabaseHandler dbHandler;
+    private RecyclerView.OnChildAttachStateChangeListener childAttachListener;
 
 
     public TriggerFragment() {
@@ -81,8 +82,11 @@ public class TriggerFragment extends Fragment {
         populateTriggerList(fragmentView);
     }
 
-    private void updateVisibilities(View view){
-        if(dbHandler == null){
+    private void updateVisibilities(View view) {
+        if (view == null) {
+            return;
+        }
+        if (dbHandler == null) {
             dbHandler = new DatabaseHandler(view.getContext());
         }
 
@@ -115,21 +119,28 @@ public class TriggerFragment extends Fragment {
 
     }
 
-    private void populateTriggerList(View v){
+    private void populateTriggerList(View v) {
+        if (v == null) {
+            return;
+        }
         Context c = v.getContext();
-        if(dbHandler == null){
+        if (dbHandler == null) {
             dbHandler = new DatabaseHandler(c);
         }
 
-        RecyclerView recyclerView =  v.findViewById(R.id.trigger_list);
+        RecyclerView recyclerView = v.findViewById(R.id.trigger_list);
         recyclerView.setLayoutManager(new LinearLayoutManager(c));
         recyclerView.setItemAnimator(new LandingAnimator());
 
         TriggerRecyclerViewAdapter recyclerViewAdapter = new TriggerRecyclerViewAdapter(dbHandler.getAllTrigger(), c);
         recyclerView.setAdapter(recyclerViewAdapter);
-        recyclerView.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
+        if (childAttachListener != null) {
+            recyclerView.removeOnChildAttachStateChangeListener(childAttachListener);
+        }
+        childAttachListener = new RecyclerView.OnChildAttachStateChangeListener() {
             @Override public void onChildViewAttachedToWindow(final View view) { updateVisibilities(fragmentView); }
             @Override public void onChildViewDetachedFromWindow(View view) { updateVisibilities(fragmentView); }
-        });
+        };
+        recyclerView.addOnChildAttachStateChangeListener(childAttachListener);
     }
 }

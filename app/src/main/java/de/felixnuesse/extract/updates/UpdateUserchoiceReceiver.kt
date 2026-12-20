@@ -52,6 +52,11 @@ class UpdateUserchoiceReceiver : BroadcastReceiver() {
 
                 val abi = Build.SUPPORTED_ABIS.firstOrNull { it in SUPPORTED_ABIS } ?: "universal"
                 val cleanVersion = rawVersion.removePrefix("v")
+                if (!cleanVersion.matches(Regex("^[A-Za-z0-9._-]+$"))) {
+                    Log.e(tag(), "Refusing invalid update version string: $rawVersion")
+                    AppUpdateNotification(context).cancelNotification()
+                    return
+                }
                 val tagName = if (rawVersion.startsWith("v")) rawVersion else "v$cleanVersion"
                 val fileName = "syncubus_v$cleanVersion-oss-$abi-release.apk"
                 val downloadUrl =
@@ -80,6 +85,10 @@ class UpdateUserchoiceReceiver : BroadcastReceiver() {
             return
         }
         val target = File(cacheDir, fileName)
+        if (!target.canonicalPath.startsWith(cacheDir.canonicalPath + File.separator)) {
+            Log.e(tag(), "Refusing unsafe update target path: $fileName")
+            return
+        }
         var connection: HttpURLConnection? = null
         try {
             connection = (url.openConnection() as HttpURLConnection).apply {
@@ -118,11 +127,20 @@ class UpdateUserchoiceReceiver : BroadcastReceiver() {
             target
         )
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            Log.w(tag(), "Install unknown apps permission not granted; APK saved to ${target.absolutePath}")
+            return
+        }
+
         val installIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(fileUri, "application/vnd.android.package-archive")
             flags = Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(installIntent)
+        try {
+            context.startActivity(installIntent)
+        } catch (e: Exception) {
+            Log.e(tag(), "Failed to launch APK installer", e)
+        }
     }
 }

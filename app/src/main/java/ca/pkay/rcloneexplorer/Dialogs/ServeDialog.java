@@ -40,7 +40,7 @@ public class ServeDialog extends DialogFragment {
     @NonNull
     @Override
     public Dialog onCreateDialog(Bundle savedInstanceState) {
-        if (getParentFragment() != null) {
+        if (getParentFragment() instanceof Callback) {
             callback = (Callback) getParentFragment();
         }
 
@@ -78,7 +78,7 @@ public class ServeDialog extends DialogFragment {
             }
         });
 
-        return builder.show();
+        return builder.create();
     }
 
     @Override
@@ -153,6 +153,8 @@ public class ServeDialog extends DialogFragment {
                 .putBoolean(getString(R.string.pref_choice_serve_dialog_allow_ext), allowRemoteAccess.isChecked())
                 .apply();
 
-        callback.onServeOptionsSelected(selectedProtocol, allowRemoteAccess.isChecked(), user.getText().toString(), password.getText().toString());
+        if (callback != null) {
+            callback.onServeOptionsSelected(selectedProtocol, allowRemoteAccess.isChecked(), user.getText().toString(), password.getText().toString());
+        }
     }
 }

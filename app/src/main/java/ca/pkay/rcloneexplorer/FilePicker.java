@@ -81,6 +81,9 @@ public class FilePicker extends AppCompatActivity implements FilePickerAdapter.O
         if (savedInstanceState != null) {
             destinationPickerType = savedInstanceState.getBoolean(SAVED_DESTINATION_PICKER_TYPE);
             availableStorage = new ArrayList<>(getStorageDirectories());
+            if (availableStorage.isEmpty()) {
+                availableStorage.add(getFilesDir().getAbsolutePath());
+            }
             String path = savedInstanceState.getString(SAVED_PATH);
             if (path == null) {
                 root = current = new File(availableStorage.get(0));
@@ -92,11 +95,19 @@ public class FilePicker extends AppCompatActivity implements FilePickerAdapter.O
                         break;
                     }
                 }
-                actionBar.setTitle(current.getName());
+                if (root == null) {
+                    root = new File(availableStorage.get(0));
+                }
+                if (actionBar != null) {
+                    actionBar.setTitle(current.getName());
+                }
             }
         } else {
             destinationPickerType = getIntent().getBooleanExtra(FILE_PICKER_PICK_DESTINATION_TYPE, false);
             availableStorage = new ArrayList<>(getStorageDirectories());
+            if (availableStorage.isEmpty()) {
+                availableStorage.add(getFilesDir().getAbsolutePath());
+            }
             root = current = new File(availableStorage.get(0));
         }
 
@@ -233,7 +244,8 @@ public class FilePicker extends AppCompatActivity implements FilePickerAdapter.O
 
     @Override
     public void onBackPressed() {
-        if (current.equals(root)) {
+        File parent = current != null ? current.getParentFile() : null;
+        if (current == null || root == null || current.equals(root) || parent == null) {
             super.onBackPressed();
             if (filePickerAdapter.isDataSelected()) {
                 setResultData(filePickerAdapter.getSelectedFiles());
@@ -241,11 +253,13 @@ public class FilePicker extends AppCompatActivity implements FilePickerAdapter.O
                 finish();
             }
         } else {
-            current = current.getParentFile();
-            if (current.equals(root)) {
-                actionBar.setTitle(R.string.file_picker_root_title);
-            } else {
-                actionBar.setTitle(current.getName());
+            current = parent;
+            if (actionBar != null) {
+                if (current.equals(root)) {
+                    actionBar.setTitle(R.string.file_picker_root_title);
+                } else {
+                    actionBar.setTitle(current.getName());
+                }
             }
             fileList.clear();
             File[] files = current.listFiles();
@@ -332,11 +346,18 @@ public class FilePicker extends AppCompatActivity implements FilePickerAdapter.O
         builder.setTitle(R.string.select_storage);
 
         final int[] userSelected = new int[1];
-        int selected = availableStorage.indexOf(root.getAbsolutePath());
+        int selected = root != null ? availableStorage.indexOf(root.getAbsolutePath()) : 0;
+        if (selected < 0) {
+            selected = 0;
+        }
+        userSelected[0] = selected;
         final CharSequence[] options = availableStorage.toArray(new CharSequence[availableStorage.size()]);
         builder.setSingleChoiceItems(options, selected, (dialog, which) -> userSelected[0] = which);
         builder.setNegativeButton(R.string.cancel, null);
         builder.setPositiveButton(R.string.select, (dialog, which) -> {
+            if (userSelected[0] < 0 || userSelected[0] >= availableStorage.size()) {
+                return;
+            }
             try {
                 switchStorage(userSelected[0]);
             } catch (IOException e) {
@@ -388,19 +409,19 @@ public class FilePicker extends AppCompatActivity implements FilePickerAdapter.O
         switch (sortOrder) {
             case SortDialog.MOD_TIME_DESCENDING:
                 Collections.sort(fileList, new FileComparators.SortFileModTimeDescending());
-                sortOrder = SortDialog.MOD_TIME_ASCENDING;
+                sortOrder = SortDialog.MOD_TIME_DESCENDING;
                 break;
             case SortDialog.MOD_TIME_ASCENDING:
                 Collections.sort(fileList, new FileComparators.SortFileModTimeAscending());
-                sortOrder = SortDialog.MOD_TIME_DESCENDING;
+                sortOrder = SortDialog.MOD_TIME_ASCENDING;
                 break;
             case SortDialog.SIZE_DESCENDING:
                 Collections.sort(fileList, new FileComparators.SortFileSizeDescending());
-                sortOrder = SortDialog.SIZE_ASCENDING;
+                sortOrder = SortDialog.SIZE_DESCENDING;
                 break;
             case SortDialog.SIZE_ASCENDING:
                 Collections.sort(fileList, new FileComparators.SortFileSizeAscending());
-                sortOrder = SortDialog.SIZE_DESCENDING;
+                sortOrder = SortDialog.SIZE_ASCENDING;
                 break;
             case SortDialog.ALPHA_ASCENDING:
                 Collections.sort(fileList, new FileComparators.SortFileAlphaAscending());
