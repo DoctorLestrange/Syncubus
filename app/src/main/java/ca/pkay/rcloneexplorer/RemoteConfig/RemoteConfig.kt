@@ -8,6 +8,7 @@ import android.view.MenuItem
 import android.view.View
 import android.widget.SearchView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.fragment.app.Fragment
@@ -51,6 +52,11 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
         }
 
         mSearchBar = findViewById(R.id.search)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleBackAction()
+            }
+        })
         val fragmentTransaction = supportFragmentManager.beginTransaction()
         if (savedInstanceState != null) {
             mFragment = supportFragmentManager.findFragmentByTag("new config")
@@ -153,10 +159,6 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
     override fun onSupportNavigateUp(): Boolean {
         handleBackAction()
         return true
-    }
-
-    override fun onBackPressed() {
-        handleBackAction()
     }
 
     private fun handleBackAction() {
