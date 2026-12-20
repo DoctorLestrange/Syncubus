@@ -1,3 +1,9 @@
+### 0.2.2
+* **Fix (Release Startup Crash / R8):** Added explicit `<init>()` keep rules for `androidx.room.RoomDatabase`, `androidx.work.InputMerger`, `com.bumptech.glide.module.GlideModule`, and `com.fasterxml.jackson.core.type.TypeReference` so R8 full mode preserves `WorkDatabase_Impl()` and `InputMerger` constructors
+* **Chore (Public Readiness):** Updated `SECURITY.md` to document the opt-in Password Vault and shipped SAF provider, updated `CONTRIBUTING.md`, issue templates, and `lint.yml` from `master` to `main` and current toolchain versions, hardened `.gitignore` for signing keys/secrets/`rclone.conf`, and removed unused legacy `app/src/rcx/CrashLogger.kt` and `BuildConfig.CLI`
+
+***
+
 ### 0.2.1
 * **Fix (Release Crash & R8):** Added `-dontoptimize` to `proguard-rules.pro` (restoring `v0.1.4`'s R8 safety profile under AGP 9) to stop aggressive cross-library class merging, and added explicit keep rules for `de.felixnuesse.**`, `io.github.x0b.safdav.**`, `com.fasterxml.jackson`, `androidx.startup`, `ProcessLifecycleInitializer`, `WorkManagerInitializer`, and `Fragment` constructors
 * **Fix (Startup Lifecycle):** Guarded `MainActivity.onResume()` and `onPostCreate()` against uninitialized `lateinit` fields when redirecting to `OnboardingActivity` and finishing during `onCreate()`
