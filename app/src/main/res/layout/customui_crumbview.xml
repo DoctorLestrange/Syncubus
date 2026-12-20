@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/container"
     android:layout_width="wrap_content"
     android:layout_height="30dp"
@@ -16,7 +17,8 @@
         android:layout_marginEnd="4dp"
         android:layout_marginStart="4dp"
         android:layout_weight="1"
-        android:src="@drawable/twotone_home_24" />
+        android:src="@drawable/twotone_home_24"
+        app:tint="?attr/colorOnSurfaceVariant" />
 
     <TextView
         android:id="@+id/title"
@@ -34,5 +36,6 @@
         android:layout_marginStart="2dp"
         android:layout_marginEnd="2dp"
         android:contentDescription="@string/breadcrumb_next_description"
-        android:src="@drawable/ic_arrow_right" />
+        android:src="@drawable/ic_arrow_right"
+        app:tint="?attr/colorOnSurfaceVariant" />
 </LinearLayout>

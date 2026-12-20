@@ -58,7 +58,7 @@
         android:paddingTop="16dp"
         android:paddingBottom="16dp"
         android:text="@string/authentication"
-        android:textColor="@color/colorAccent" />
+        android:textColor="?attr/colorPrimary" />
 
     <com.google.android.material.textfield.TextInputLayout
         android:id="@+id/text_input_layout_user"
@@ -86,7 +86,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         app:passwordToggleEnabled="true"
-        app:passwordToggleTint="@color/iconTint">
+        app:passwordToggleTint="?attr/colorOnSurfaceVariant">
 
         <EditText
             android:id="@+id/edit_text_password"

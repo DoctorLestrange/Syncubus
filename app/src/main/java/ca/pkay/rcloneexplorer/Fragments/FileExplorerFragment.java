@@ -14,6 +14,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.util.TypedValue;
 import android.os.AsyncTask;
 import android.os.Bundle;
 import android.text.Editable;
@@ -363,12 +364,15 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             }
             return false;
         });
+        TypedValue accentColorValue = new TypedValue();
+        this.context.getTheme().resolveAttribute(R.attr.colorPrimary, accentColorValue, true);
+        int fabIconTint = accentColorValue.data;
         fab.addActionItem(new SpeedDialActionItem.Builder(R.id.fab_upload, R.drawable.ic_file_upload)
-                .setFabImageTintColor(ResourcesCompat.getColor(getResources(), R.color.colorAccent, this.context.getTheme()))
+                .setFabImageTintColor(fabIconTint)
                 .setLabel(getString(R.string.fab_upload_files))
                 .create());
         fab.addActionItem(new SpeedDialActionItem.Builder(R.id.fab_add_folder, R.drawable.ic_create_new_folder)
-                .setFabImageTintColor(ResourcesCompat.getColor(getResources(), R.color.colorAccent, this.context.getTheme()))
+                .setFabImageTintColor(fabIconTint)
                 .setLabel(getString(R.string.fab_new_folder))
                 .create());
 
@@ -1184,7 +1188,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         ActionBar actionbar = ((AppCompatActivity) context).getSupportActionBar();
         if (actionbar != null) {
             actionbar.setDisplayHomeAsUpEnabled(true);
-            actionbar.setHomeAsUpIndicator(R.drawable.ic_cancel_white);
+            actionbar.setHomeAsUpIndicator(R.drawable.ic_cancel);
         }
     }
 

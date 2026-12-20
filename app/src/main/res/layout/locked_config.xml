@@ -21,7 +21,7 @@
             android:layout_centerHorizontal="true"
             android:layout_alignParentTop="true"
             android:contentDescription="@string/locked_configuration_password"
-            app:tint="@color/cardColor" />
+            app:tint="?attr/colorOnSurfaceVariant" />
 
         <TextView
             android:id="@+id/locked_config_message"

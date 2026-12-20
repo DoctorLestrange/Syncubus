@@ -12,10 +12,11 @@
 
         <androidx.appcompat.widget.Toolbar
             android:id="@+id/toolbar"
+            style="@style/MainViewToolbar"
             android:theme="@style/MainViewToolbar"
             android:layout_width="match_parent"
             android:layout_height="?attr/actionBarSize"
-            android:background="?attr/colorPrimary">
+            android:background="?attr/colorSurfaceVariant">
             <SearchView
                 android:id="@+id/search"
                 android:visibility="gone"

@@ -74,6 +74,7 @@
                 android:minHeight="48dp"
                 android:padding="4dp"
                 android:src="@drawable/ic_more_vert"
+                app:tint="?attr/colorOnSurfaceVariant"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintTop_toTopOf="parent" />
 
@@ -112,7 +113,7 @@
                         android:layout_marginEnd="2dp"
                         android:singleLine="true"
                         android:text="fromid"
-                        android:textColor="@color/textColorHighlight"
+                        android:textColor="?attr/colorPrimary"
                         android:textStyle="italic"
                         tools:ignore="HardcodedText" />
 
@@ -140,7 +141,7 @@
                         android:singleLine="true"
                         android:text="toid"
                         android:textAllCaps="false"
-                        android:textColor="@color/textColorHighlight"
+                        android:textColor="?attr/colorPrimary"
                         android:textStyle="italic"
                         tools:ignore="HardcodedText" />
 

@@ -1,4 +1,4 @@
-<vector android:height="24dp" android:viewportHeight="5120"
+<vector android:tint="?attr/colorOnSurface" android:height="24dp" android:viewportHeight="5120"
     android:viewportWidth="5120" android:width="24dp" xmlns:android="http://schemas.android.com/apk/res/android">
     <path android:fillColor="#000000"
         android:pathData="M1242,4763c-271,-469 -1233,-2198 -1229,-2211 3,-9 288,-521 635,-1137l630,-1120 1283,0 1283,0 632,1125c348,619 633,1131 634,1139 0,8 -285,522 -632,1143l-633,1127 -1282,1 -1282,0 -39,-67zM3539,3920c112,-19 211,-89 259,-185 40,-81 42,-125 42,-1079l0,-921 -267,-267 -268,-268 -862,0c-635,0 -874,3 -907,12 -100,27 -208,135 -238,238 -10,36 -13,263 -13,1120l0,1075 23,57c45,111 152,198 269,218 73,12 1885,12 1962,0z" android:strokeColor="#00000000"/>

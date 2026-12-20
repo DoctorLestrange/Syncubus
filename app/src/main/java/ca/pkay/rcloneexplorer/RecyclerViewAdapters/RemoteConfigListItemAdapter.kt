@@ -1,6 +1,8 @@
 package ca.pkay.rcloneexplorer.RecyclerViewAdapters
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -8,6 +10,7 @@ import android.widget.ImageView
 import android.widget.RadioButton
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.widget.ImageViewCompat
 import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteConfig.ProviderListFragment
@@ -36,9 +39,16 @@ class RemoteConfigListItemAdapter(
 
         viewHolder.titleTextview.text = provider.getNameCapitalized()
         viewHolder.descriptionTextview.text = provider.description
-        viewHolder.icon.setImageDrawable(
-            ContextCompat.getDrawable(mContext, getIconIfAvailable(provider.name))
-        )
+        val iconRes = getIconIfAvailable(provider.name)
+        viewHolder.icon.setImageDrawable(ContextCompat.getDrawable(mContext, iconRes))
+        if (iconRes == R.drawable.ic_rclone_logo) {
+            val tv = TypedValue()
+            if (mContext.theme.resolveAttribute(R.attr.colorOnSurface, tv, true)) {
+                ImageViewCompat.setImageTintList(viewHolder.icon, ColorStateList.valueOf(tv.data))
+            }
+        } else {
+            ImageViewCompat.setImageTintList(viewHolder.icon, null)
+        }
 
         viewHolder.isSelectedButton.isChecked = provider.name == mSelectedProviderName
 

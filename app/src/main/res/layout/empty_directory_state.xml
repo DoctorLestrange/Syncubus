@@ -28,7 +28,7 @@
                 android:layout_height="140dp"
                 android:contentDescription="@string/content_description_circle"
                 android:src="@drawable/ic_circle"
-                app:tint="@color/cardColor" />
+                app:tint="?attr/colorSurfaceVariant" />
 
             <ImageView
                 android:layout_width="80dp"
@@ -36,7 +36,7 @@
                 android:layout_gravity="center"
                 android:contentDescription="@string/empty_folder"
                 android:src="@drawable/ic_folder_open"
-                app:tint="@color/iconTint" />
+                app:tint="?attr/colorOnSurfaceVariant" />
         </FrameLayout>
 
         <TextView

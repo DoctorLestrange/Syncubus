@@ -159,9 +159,6 @@ public class ShareFragment extends Fragment implements  SwipeRefreshLayout.OnRef
         breadcrumbView.setVisibility(View.VISIBLE);
         breadcrumbView.addCrumb(remote.getName(), "//" + remote.getName());
 
-        final TypedValue accentColorValue = new TypedValue ();
-        context.getTheme().resolveAttribute (R.attr.colorAccent, accentColorValue, true);
-        view.findViewById(R.id.move_bar).setBackgroundColor(accentColorValue.data);
         view.findViewById(R.id.move_bar).setVisibility(View.VISIBLE);
         view.findViewById(R.id.cancel_move).setOnClickListener(v -> ((FragmentActivity) context).finish());
         view.findViewById(R.id.select_move).setOnClickListener(
