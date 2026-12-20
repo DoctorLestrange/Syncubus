@@ -249,6 +249,7 @@ object VaultCrypto {
      * Note: Flash/SSD wear-leveling prevents physical sector overwrite guarantees,
      * which is why sensitive data is kept encrypted whenever the vault is locked.
      */
+    @JvmStatic
     fun secureDelete(file: File) {
         if (!file.exists()) {
             return
