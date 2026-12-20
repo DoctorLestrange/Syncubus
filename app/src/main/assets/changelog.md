@@ -1,3 +1,10 @@
+### 0.2.1
+* **Fix (Release Crash & R8):** Added `-dontoptimize` to `proguard-rules.pro` (restoring `v0.1.4`'s R8 safety profile under AGP 9) to stop aggressive cross-library class merging, and added explicit keep rules for `de.felixnuesse.**`, `io.github.x0b.safdav.**`, `com.fasterxml.jackson`, `androidx.startup`, `ProcessLifecycleInitializer`, `WorkManagerInitializer`, and `Fragment` constructors
+* **Fix (Startup Lifecycle):** Guarded `MainActivity.onResume()` and `onPostCreate()` against uninitialized `lateinit` fields when redirecting to `OnboardingActivity` and finishing during `onCreate()`
+* **Fix (Updates & Dependencies):** Replaced `com.github.Sharkaboi:AppUpdateChecker` (flagged as `NonFreeNet` by IzzyOnDroid's dependency scanner) with a direct `OkHttpClient` GitHub Releases API check and numeric semantic version comparison
+
+***
+
 ### 0.2.0
 * **Internal (Kotlin Migration):** Migrated the entire `app` and `safdav` modules (including tests) from Java to Kotlin — zero Java sources remain
 * **New (Toolchain & rclone):** Upgraded to Gradle `9.9.4`, AGP `9.5.3`, Kotlin `2.5.0`, Go `1.27.5`, Android NDK `r30`, and **rclone** `v1.76.1`
