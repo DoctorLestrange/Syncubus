@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.security
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import ca.pkay.rcloneexplorer.util.FLog
@@ -51,7 +52,7 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
             VaultManager.lock(context, "autolock_immediate")
             backgroundedAtMs = 0L
         } else {
-            backgroundedAtMs = System.currentTimeMillis()
+            backgroundedAtMs = SystemClock.elapsedRealtime()
             FLog.d(TAG, "onStop: app backgrounded, timeoutMs=%d", timeout)
         }
     }
@@ -71,7 +72,7 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
             backgroundedAtMs = 0L
             return
         }
-        val elapsed = System.currentTimeMillis() - backgroundedAtMs
+        val elapsed = SystemClock.elapsedRealtime() - backgroundedAtMs
         if (elapsed >= timeout) {
             VaultManager.lock(context, "autolock_timeout_${elapsed}ms")
         } else {

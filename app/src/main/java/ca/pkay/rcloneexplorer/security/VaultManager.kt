@@ -9,6 +9,7 @@ import ca.pkay.rcloneexplorer.Database.json.Importer
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Services.RcdService
 import ca.pkay.rcloneexplorer.Services.StreamingService
+import ca.pkay.rcloneexplorer.Services.SyncService
 import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
 import ca.pkay.rcloneexplorer.util.FLog
 import org.json.JSONObject
@@ -36,6 +37,10 @@ object VaultManager {
     private const val PREFS_FILE = "vault_prefs.enc"
     private const val RCLONE_CONF_ENC_FILE = "rclone.conf.enc"
     private const val RCLONE_CONF_FILE = "rclone.conf"
+    private const val REKEY_JOURNAL_FILE = "vault_rekey.journal"
+    private const val BACKOFF_PREFS_NAME = "syncubus_vault_backoff"
+    private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
+    private const val KEY_NEXT_ATTEMPT_MS = "next_attempt_ms"
 
     private const val AAD_SECRETS = "syncubus.vault.v1:secrets"
     private const val AAD_TASKS = "syncubus.vault.v1:tasks"
@@ -57,6 +62,40 @@ object VaultManager {
     @Volatile
     private var nextAllowedAttemptAtMs: Long = 0L
 
+    @Volatile
+    private var backoffLoaded: Boolean = false
+
+    private fun ensureBackoffLoaded(context: Context) {
+        if (backoffLoaded) return
+        val prefs = context.applicationContext.getSharedPreferences(BACKOFF_PREFS_NAME, Context.MODE_PRIVATE)
+        failedAttempts = prefs.getInt(KEY_FAILED_ATTEMPTS, 0)
+        nextAllowedAttemptAtMs = prefs.getLong(KEY_NEXT_ATTEMPT_MS, 0L)
+        backoffLoaded = true
+    }
+
+    private fun persistBackoff(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(BACKOFF_PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putInt(KEY_FAILED_ATTEMPTS, failedAttempts)
+            .putLong(KEY_NEXT_ATTEMPT_MS, nextAllowedAttemptAtMs)
+            .commit()
+    }
+
+    private fun resetBackoff(context: Context) {
+        failedAttempts = 0
+        nextAllowedAttemptAtMs = 0L
+        backoffLoaded = true
+        persistBackoff(context)
+    }
+
+    private fun recordFailedAttempt(context: Context) {
+        ensureBackoffLoaded(context)
+        failedAttempts++
+        val backoffMs = minOf(30_000L, 1000L shl (failedAttempts - 1).coerceAtMost(5))
+        nextAllowedAttemptAtMs = System.currentTimeMillis() + backoffMs
+        persistBackoff(context)
+    }
+
     /** Temporarily pauses immediate auto-lock while an OAuth Custom Tab or document picker is open. */
     @Volatile
     @JvmField
@@ -71,6 +110,20 @@ object VaultManager {
     private fun prefsFile(context: Context): File = File(vaultDir(context), PREFS_FILE)
     private fun rcloneConfEncFile(context: Context): File = File(vaultDir(context), RCLONE_CONF_ENC_FILE)
     private fun rcloneConfFile(context: Context): File = File(context.applicationContext.filesDir, RCLONE_CONF_FILE)
+    private fun rekeyJournalFile(context: Context): File = File(vaultDir(context), REKEY_JOURNAL_FILE)
+    private fun vfsCacheDir(context: Context): File = File(context.applicationContext.cacheDir, "rclone_vfs")
+
+    private fun wipeDirectorySecurely(dir: File) {
+        if (!dir.exists()) return
+        dir.listFiles()?.forEach { child ->
+            if (child.isDirectory) {
+                wipeDirectorySecurely(child)
+            } else {
+                VaultCrypto.secureDelete(child)
+            }
+        }
+        dir.delete()
+    }
 
     @JvmStatic
     fun isVaultEnabled(context: Context): Boolean {
@@ -109,21 +162,45 @@ object VaultManager {
     @JvmStatic
     @Synchronized
     fun wipeOrphanedPlaintextIfLocked(context: Context) {
-        if (isVaultEnabled(context) && !isUnlocked()) {
-            val plainConf = rcloneConfFile(context)
+        val appCtx = context.applicationContext
+        ensureBackoffLoaded(appCtx)
+        if (isVaultEnabled(appCtx) && !isUnlocked()) {
+            val plainConf = rcloneConfFile(appCtx)
             if (plainConf.exists()) {
                 FLog.w(TAG, "wipeOrphanedPlaintextIfLocked: orphaned plaintext rclone.conf found (previous process ended while unlocked)")
                 VaultCrypto.secureDelete(plainConf)
             }
+            wipeDirectorySecurely(vfsCacheDir(appCtx))
             // Also wipe plaintext SQLite rows if encrypted vault_tasks.enc exists
-            if (tasksFile(context).exists()) {
+            if (tasksFile(appCtx).exists()) {
+                val db = DatabaseHandler(appCtx)
                 try {
-                    DatabaseHandler(context.applicationContext).deleteEveryting()
+                    db.deleteEveryting()
+                    db.purgePlaintextFromDisk()
                 } catch (_: Exception) {
+                } finally {
+                    db.close()
                 }
             }
-            // Remove any leftover staged rekey/backup files from an interrupted password change
-            vaultDir(context).listFiles { f -> f.name.endsWith(".rekey") || f.name.endsWith(".old") }?.forEach {
+            clearSensitivePrefs(appCtx)
+            val dir = vaultDir(appCtx)
+            val journal = rekeyJournalFile(appCtx)
+            if (journal.exists()) {
+                // App crashed mid-rekey swap: roll back all targets from their *.old backups.
+                FLog.w(TAG, "wipeOrphanedPlaintextIfLocked: recovering interrupted vault rekey from backups")
+                dir.listFiles { f -> f.name.endsWith(".old") }?.forEach { backup ->
+                    val targetName = backup.name.removeSuffix(".old")
+                    val target = File(dir, targetName)
+                    try {
+                        VaultCrypto.writeAtomic(target, backup.readBytes())
+                    } catch (e: Exception) {
+                        FLog.e(TAG, "Failed restoring backup %s", e, backup.name)
+                    }
+                }
+                VaultCrypto.secureDelete(journal)
+            }
+            // Remove any leftover staged rekey/backup files
+            dir.listFiles { f -> f.name.endsWith(".rekey") || f.name.endsWith(".old") }?.forEach {
                 VaultCrypto.secureDelete(it)
             }
         }
@@ -201,8 +278,7 @@ object VaultManager {
             // 6. Activate unlocked session
             VaultCrypto.zero(masterKey)
             masterKey = key
-            failedAttempts = 0
-            nextAllowedAttemptAtMs = 0L
+            resetBackoff(appCtx)
         } catch (e: Exception) {
             VaultCrypto.zero(key)
             // Roll back partial vault directory if metadata wasn't written yet
@@ -225,66 +301,87 @@ object VaultManager {
         if (!isVaultEnabled(appCtx)) {
             return true
         }
+        ensureBackoffLoaded(appCtx)
         if (System.currentTimeMillis() < nextAllowedAttemptAtMs) {
             return false
         }
 
-        val (salt, params) = readMeta(appCtx) ?: return false
-        val candidateKey = VaultCrypto.deriveKey(password, salt, params)
+        var candidateKey: ByteArray? = null
+        var secretsPlain: ByteArray? = null
+        var confBytes: ByteArray? = null
+        var tasksBytes: ByteArray? = null
+        var prefsBytes: ByteArray? = null
+        var wrotePlaintext = false
         return try {
-            val secretsPlain = VaultCrypto.decrypt(secretsFile(appCtx).readBytes(), candidateKey, AAD_SECRETS)
+            val (salt, params) = readMeta(appCtx) ?: return false
+            candidateKey = VaultCrypto.deriveKey(password, salt, params)
+
+            // Decrypt and validate ALL envelopes in memory before writing any plaintext to disk.
+            secretsPlain = VaultCrypto.decrypt(secretsFile(appCtx).readBytes(), candidateKey, AAD_SECRETS)
             val secretsJson = JSONObject(String(secretsPlain, StandardCharsets.UTF_8))
-            VaultCrypto.zero(secretsPlain)
             if (secretsJson.optString("magic") != VERIFY_MAGIC) {
                 throw SecurityException("Vault verification marker mismatch")
             }
 
-            // Decrypt rclone.conf back to app-private filesDir while session is active
             val confEncFile = rcloneConfEncFile(appCtx)
             if (confEncFile.exists()) {
-                val confBytes = VaultCrypto.decrypt(confEncFile.readBytes(), candidateKey, AAD_RCLONE_CONF)
-                try {
-                    VaultCrypto.writeAtomic(rcloneConfFile(appCtx), confBytes)
-                } finally {
-                    VaultCrypto.zero(confBytes)
-                }
+                confBytes = VaultCrypto.decrypt(confEncFile.readBytes(), candidateKey, AAD_RCLONE_CONF)
             }
-
-            // Restore tasks/triggers into runtime DB if encrypted snapshot exists
             val tFile = tasksFile(appCtx)
             if (tFile.exists()) {
-                val tasksBytes = VaultCrypto.decrypt(tFile.readBytes(), candidateKey, AAD_TASKS)
-                try {
-                    Importer.importJson(String(tasksBytes, StandardCharsets.UTF_8), appCtx)
-                } finally {
-                    VaultCrypto.zero(tasksBytes)
-                }
+                tasksBytes = VaultCrypto.decrypt(tFile.readBytes(), candidateKey, AAD_TASKS)
+            }
+            val pFile = prefsFile(appCtx)
+            val prefsJson = if (pFile.exists()) {
+                prefsBytes = VaultCrypto.decrypt(pFile.readBytes(), candidateKey, AAD_PREFS)
+                JSONObject(String(prefsBytes, StandardCharsets.UTF_8))
+            } else {
+                null
             }
 
-            // Restore sensitive preferences while unlocked
-            val pFile = prefsFile(appCtx)
-            if (pFile.exists()) {
-                val prefsBytes = VaultCrypto.decrypt(pFile.readBytes(), candidateKey, AAD_PREFS)
-                try {
-                    restoreSensitivePrefs(appCtx, JSONObject(String(prefsBytes, StandardCharsets.UTF_8)))
-                } finally {
-                    VaultCrypto.zero(prefsBytes)
-                }
+            wrotePlaintext = true
+            if (confBytes != null) {
+                VaultCrypto.writeAtomic(rcloneConfFile(appCtx), confBytes)
+            }
+            if (tasksBytes != null) {
+                Importer.importJson(String(tasksBytes, StandardCharsets.UTF_8), appCtx)
+            }
+            if (prefsJson != null) {
+                restoreSensitivePrefs(appCtx, prefsJson)
             }
 
             VaultCrypto.zero(masterKey)
             masterKey = candidateKey
-            failedAttempts = 0
-            nextAllowedAttemptAtMs = 0L
+            candidateKey = null
+            resetBackoff(appCtx)
             true
         } catch (_: OutOfMemoryError) {
-            VaultCrypto.zero(candidateKey)
+            if (wrotePlaintext) wipeRestoredPlaintext(appCtx)
             false
         } catch (_: Exception) {
-            VaultCrypto.zero(candidateKey)
-            recordFailedAttempt()
+            if (wrotePlaintext) wipeRestoredPlaintext(appCtx)
+            recordFailedAttempt(appCtx)
             false
+        } finally {
+            VaultCrypto.zero(secretsPlain)
+            VaultCrypto.zero(confBytes)
+            VaultCrypto.zero(tasksBytes)
+            VaultCrypto.zero(prefsBytes)
+            VaultCrypto.zero(candidateKey)
         }
+    }
+
+    private fun wipeRestoredPlaintext(appCtx: Context) {
+        VaultCrypto.secureDelete(rcloneConfFile(appCtx))
+        val db = DatabaseHandler(appCtx)
+        try {
+            db.deleteEveryting()
+            db.purgePlaintextFromDisk()
+        } catch (_: Exception) {
+        } finally {
+            db.close()
+        }
+        clearSensitivePrefs(appCtx)
     }
 
     /**
@@ -306,12 +403,8 @@ object VaultManager {
             } finally {
                 VaultCrypto.zero(confBytes)
             }
-        } else {
-            val encFile = rcloneConfEncFile(appCtx)
-            if (encFile.exists()) {
-                VaultCrypto.secureDelete(encFile)
-            }
         }
+        // Do NOT delete rclone.conf.enc when plainConf is absent to avoid accidental backup loss.
     }
 
     /**
@@ -373,9 +466,14 @@ object VaultManager {
 
         // Stop services that hold live access to rclone.conf / remotes
         try {
+            StreamingService.stopActiveProcess()
+            ThumbnailsLoadingService.stopActiveProcess()
             appCtx.stopService(Intent(appCtx, RcdService::class.java))
             appCtx.stopService(Intent(appCtx, StreamingService::class.java))
             appCtx.stopService(Intent(appCtx, ThumbnailsLoadingService::class.java))
+            appCtx.stopService(Intent(appCtx, SyncService::class.java))
+            ca.pkay.rcloneexplorer.workmanager.SyncManager(appCtx).cancel()
+            ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager(appCtx).cancel()
         } catch (_: Exception) {
         }
 
@@ -392,12 +490,18 @@ object VaultManager {
                 syncSucceeded = false
             }
         }
+        // Always wipe cached streamed plaintext files on lock (may include decrypted crypt remote data)
+        wipeDirectorySecurely(vfsCacheDir(appCtx))
         if (syncSucceeded) {
             // Wipe plaintext rclone.conf, DB rows, and sensitive pref keys from disk
             VaultCrypto.secureDelete(rcloneConfFile(appCtx))
+            val db = DatabaseHandler(appCtx)
             try {
-                DatabaseHandler(appCtx).deleteEveryting()
+                db.deleteEveryting()
+                db.purgePlaintextFromDisk()
             } catch (_: Exception) {
+            } finally {
+                db.close()
             }
             clearSensitivePrefs(appCtx)
         }
@@ -456,18 +560,24 @@ object VaultManager {
             VaultCrypto.writeAtomic(stagedMeta, meta.toString().toByteArray(StandardCharsets.UTF_8))
             stagedPairs.add(stagedMeta to metaFile(appCtx))
 
-            // All new envelopes are encrypted and fsynced on disk; back up old files before swapping
-            // so a mid-swap failure can roll back cleanly without bricking the vault.
+            // All new envelopes are encrypted and fsynced on disk; back up old files and write
+            // a rollback journal before swapping so any crash mid-swap recovers cleanly on next launch.
             val swapped = mutableListOf<Pair<File, File>>()
+            val journal = rekeyJournalFile(appCtx)
             try {
-                for ((staged, target) in stagedPairs) {
+                for ((_, target) in stagedPairs) {
                     val backup = File(dir, "${target.name}.old")
                     if (target.exists()) {
                         VaultCrypto.writeAtomic(backup, target.readBytes())
                         swapped.add(backup to target)
                     }
+                }
+                VaultCrypto.writeAtomic(journal, "SWAPPING".toByteArray(StandardCharsets.UTF_8))
+                for ((staged, target) in stagedPairs) {
                     VaultCrypto.writeAtomic(target, staged.readBytes())
                 }
+                // Commit point: all targets (including meta.json) now hold the new key; clear journal first.
+                VaultCrypto.secureDelete(journal)
                 for ((staged, _) in stagedPairs) {
                     VaultCrypto.secureDelete(staged)
                 }
@@ -484,13 +594,13 @@ object VaultManager {
                         }
                     }
                 }
+                VaultCrypto.secureDelete(journal)
                 throw swapErr
             }
 
             VaultCrypto.zero(masterKey)
             masterKey = newKey
-            failedAttempts = 0
-            nextAllowedAttemptAtMs = 0L
+            resetBackoff(appCtx)
             true
         } catch (_: Exception) {
             for ((staged, _) in stagedPairs) {
@@ -529,8 +639,7 @@ object VaultManager {
             vaultDir(appCtx).delete()
             VaultCrypto.zero(masterKey)
             masterKey = null
-            failedAttempts = 0
-            nextAllowedAttemptAtMs = 0L
+            resetBackoff(appCtx)
             true
         } catch (_: Exception) {
             false
@@ -541,6 +650,7 @@ object VaultManager {
     @Synchronized
     fun verifyPassword(context: Context, password: CharArray): Boolean {
         val appCtx = context.applicationContext
+        ensureBackoffLoaded(appCtx)
         if (System.currentTimeMillis() < nextAllowedAttemptAtMs) {
             return false
         }
@@ -556,24 +666,17 @@ object VaultManager {
             VaultCrypto.zero(plain)
             val ok = json.optString("magic") == VERIFY_MAGIC
             if (ok) {
-                failedAttempts = 0
-                nextAllowedAttemptAtMs = 0L
+                resetBackoff(appCtx)
             } else {
-                recordFailedAttempt()
+                recordFailedAttempt(appCtx)
             }
             ok
         } catch (_: Exception) {
-            recordFailedAttempt()
+            recordFailedAttempt(appCtx)
             false
         } finally {
             VaultCrypto.zero(candidate)
         }
-    }
-
-    private fun recordFailedAttempt() {
-        failedAttempts++
-        val backoffMs = minOf(30_000L, 1000L shl (failedAttempts - 1).coerceAtMost(5))
-        nextAllowedAttemptAtMs = System.currentTimeMillis() + backoffMs
     }
 
     private fun stageReencryptIfPresent(
