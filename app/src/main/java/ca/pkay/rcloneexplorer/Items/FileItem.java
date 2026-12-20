@@ -34,8 +34,10 @@ public class FileItem implements Parcelable {
         this.size = size;
         this.humanReadableSize = sizeToHumanReadable(size);
         try {
-            this.modTime = rfc3339Parser.parseCalendar(modTime).getTimeInMillis();
-        } catch (ParseException e) {
+            this.modTime = (modTime != null && !modTime.isEmpty())
+                    ? rfc3339Parser.parseCalendar(modTime).getTimeInMillis()
+                    : -1;
+        } catch (Exception e) {
             this.modTime = -1;
         }
         this.humanReadableModTime = modTimeToHumanReadable(this.modTime);
@@ -112,10 +114,11 @@ public class FileItem implements Parcelable {
     }
 
     public static String getMimeType(String mimeType, String path) {
-        if ("application/octet-stream".equals(mimeType)) {
+        if ("application/octet-stream".equals(mimeType) && path != null) {
             String extension = MimeTypeMap.getFileExtensionFromUrl(path);
-            if ((extension == null || "".equals(extension)) && path.lastIndexOf('.') < path.length() + 1) {
-                extension = path.substring(path.lastIndexOf('.') + 1);
+            int dot = path.lastIndexOf('.');
+            if ((extension == null || "".equals(extension)) && dot >= 0 && dot < path.length() - 1) {
+                extension = path.substring(dot + 1);
             }
             if (extension != null) {
                 String mimeQueryResult = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
@@ -128,10 +131,13 @@ public class FileItem implements Parcelable {
     }
 
     private String sizeToHumanReadable(long size) {
+        if (size < 0) return "";
         int unit = 1000;
         if (size < unit) return size + " B";
         int exp = (int) (Math.log(size) / Math.log(unit));
-        Character pre = "kMGTPE".charAt(exp - 1);
+        String prefixes = "kMGTPE";
+        exp = Math.max(1, Math.min(exp, prefixes.length()));
+        char pre = prefixes.charAt(exp - 1);
         return String.format(Locale.US, "%.1f %sB", size / Math.pow(unit, exp), pre);
     }
 

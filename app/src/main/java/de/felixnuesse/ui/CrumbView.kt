@@ -1,11 +1,14 @@
 package de.felixnuesse.ui
 
 import android.content.Context
+import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
+import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.LinearLayout
 import androidx.appcompat.widget.TooltipCompat
+import androidx.core.content.ContextCompat
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.databinding.CustomuiCrumbviewBinding
 
@@ -72,8 +75,8 @@ class CrumbView : LinearLayout {
 
         var textFieldPadding = 0
 
-        if(mIsActive) {
-            binding.root.setBackgroundResource(R.drawable.pill)
+        if (mIsActive) {
+            binding.root.background = buildPillBackground()
             binding.arrow.setColorFilter(mTextDefaultColor)
             binding.icon.setColorFilter(mTextDefaultColor)
             binding.title.setTextColor(mTextDefaultColor)
@@ -82,7 +85,7 @@ class CrumbView : LinearLayout {
             textFieldPadding = getPixelFromDp(8)
         } else {
             binding.root.background = null
-            var color = resources.getColor(R.color.textColorHighlight)
+            val color = resolveThemeColor(R.attr.colorPrimary, R.color.textColorHighlight)
             binding.arrow.setColorFilter(color)
             binding.icon.setColorFilter(color)
             binding.title.setTextColor(color)
@@ -90,12 +93,34 @@ class CrumbView : LinearLayout {
             binding.title.maxWidth = getPixelFromDp(90)
         }
 
-        if(binding.icon.visibility == View.VISIBLE) {
+        if (binding.icon.visibility == View.VISIBLE) {
             binding.title.setPadding(0, 0, textFieldPadding, 0)
         } else {
             binding.title.setPadding(textFieldPadding, 0, textFieldPadding, 0)
         }
 
+    }
+
+    private fun buildPillBackground(): GradientDrawable {
+        val fill = resolveThemeColor(R.attr.colorSurfaceVariant, R.color.cardColor)
+        val stroke = resolveThemeColor(R.attr.colorOutline, R.color.dividerColor)
+        val radius = resources.getDimension(R.dimen.pillCornerRadius)
+        val strokeWidth = (1 * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radius
+            setColor(fill)
+            setStroke(strokeWidth, stroke)
+        }
+    }
+
+    private fun resolveThemeColor(attrRes: Int, fallbackColorRes: Int): Int {
+        val tv = TypedValue()
+        return if (context.theme.resolveAttribute(attrRes, tv, true)) {
+            tv.data
+        } else {
+            ContextCompat.getColor(context, fallbackColorRes)
+        }
     }
 
     private fun getPixelFromDp(dp: Int ): Int {

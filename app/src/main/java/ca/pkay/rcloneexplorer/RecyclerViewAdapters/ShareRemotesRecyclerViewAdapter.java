@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.RecyclerViewAdapters;
 
 
 import androidx.annotation.NonNull;
+import androidx.appcompat.content.res.AppCompatResources;
 import androidx.recyclerview.widget.RecyclerView;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -43,7 +44,7 @@ public class ShareRemotesRecyclerViewAdapter extends RecyclerView.Adapter<ShareR
         holder.tvName.setText(remotes.get(position).getDisplayName());
 
         int icon = remotes.get(position).getRemoteIcon();
-        holder.ivIcon.setImageDrawable(view.getResources().getDrawable(icon));
+        holder.ivIcon.setImageDrawable(AppCompatResources.getDrawable(holder.itemView.getContext(), icon));
 
         if (isPinned) {
             holder.pinIcon.setVisibility(View.VISIBLE);

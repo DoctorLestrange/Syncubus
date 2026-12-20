@@ -265,7 +265,8 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             renameItem = savedInstanceState.getParcelable(SAVED_RENAME_ITEM);
         }
 
-        originalToolbarTitle = ((FragmentActivity) context).getTitle().toString();
+        CharSequence currentTitle = ((FragmentActivity) context).getTitle();
+        originalToolbarTitle = currentTitle != null ? currentTitle.toString() : "";
         setTitle();
 
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
@@ -297,13 +298,23 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.fragment_file_explorer_list, container, false);
+        if (remote == null || directoryObject == null) {
+            return view;
+        }
         if (savedInstanceState != null) {
             startAtRoot = savedInstanceState.getBoolean(SAVED_START_AT_BOOT);
         }
 
         if (showThumbnails) {
-            initializeThumbnailParams();
-            startThumbnailService();
+            try {
+                initializeThumbnailParams();
+                if (!isThumbnailsServiceRunning) {
+                    startThumbnailService();
+                }
+            } catch (IllegalStateException e) {
+                FLog.e(TAG, "onCreateView: disabling thumbnails, no port available", e);
+                showThumbnails = false;
+            }
         }
 
         searchOptionsBar = view.findViewById(R.id.search_options_bar);
@@ -365,8 +376,12 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             return false;
         });
         TypedValue accentColorValue = new TypedValue();
-        this.context.getTheme().resolveAttribute(R.attr.colorPrimary, accentColorValue, true);
-        int fabIconTint = accentColorValue.data;
+        int fabIconTint;
+        if (this.context.getTheme().resolveAttribute(R.attr.colorPrimary, accentColorValue, true)) {
+            fabIconTint = accentColorValue.data;
+        } else {
+            fabIconTint = ContextCompat.getColor(this.context, R.color.colorAccent);
+        }
         fab.addActionItem(new SpeedDialActionItem.Builder(R.id.fab_upload, R.drawable.ic_file_upload)
                 .setFabImageTintColor(fabIconTint)
                 .setLabel(getString(R.string.fab_upload_files))
@@ -377,38 +392,48 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 .create());
 
         breadcrumbView = ((FragmentActivity) context).findViewById(R.id.breadcrumb_view);
-        breadcrumbView.setOnClickListener(this);
-        breadcrumbView.setVisibility(View.VISIBLE);
-        breadcrumbView.addCrumb(remote.getDisplayName(), "//" + remoteName);
-        if (savedInstanceState != null) {
-            if (!directoryObject.getCurrentPath().equals("//" + remoteName)) {
-                breadcrumbView.buildBreadCrumbsFromPath(directoryObject.getCurrentPath());
+        if (breadcrumbView != null) {
+            breadcrumbView.setOnClickListener(this);
+            breadcrumbView.setVisibility(View.VISIBLE);
+            String crumbTitle = remote.getDisplayName() != null ? remote.getDisplayName() : remoteName;
+            breadcrumbView.addCrumb(crumbTitle, "//" + remoteName);
+            if (savedInstanceState != null) {
+                if (!directoryObject.getCurrentPath().equals("//" + remoteName)) {
+                    breadcrumbView.buildBreadCrumbsFromPath(directoryObject.getCurrentPath());
+                }
             }
         }
 
         searchBar = ((FragmentActivity) context).findViewById(R.id.search_bar);
         searchButton = ((FragmentActivity) context).findViewById(R.id.searchButton);
-        searchButton.setOnClickListener(click -> searchClicked());
-        searchButton.setVisibility(View.VISIBLE);
+        if (searchButton != null) {
+            searchButton.setOnClickListener(click -> searchClicked());
+            searchButton.setVisibility(View.VISIBLE);
+        }
 
         searchClear = ((FragmentActivity) context).findViewById(R.id.search_clear);
-        searchClear.setOnClickListener(v -> {
-            EditText searchField = searchBar.findViewById(R.id.search_field);
-            if (searchField.getText().toString().isEmpty()) {
-                searchClicked();
-            } else {
-                searchDirContent("");
-                searchField.setText("");
-                Activity activity = getActivity();
-                if (activity != null) {
-                    InputMethodManager keyboard = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
-                    View focused = activity.getCurrentFocus();
-                    if (keyboard != null && focused != null) {
-                        keyboard.hideSoftInputFromWindow(focused.getWindowToken(), InputMethodManager.HIDE_IMPLICIT_ONLY);
+        if (searchClear != null && searchBar != null) {
+            searchClear.setOnClickListener(v -> {
+                EditText searchField = searchBar.findViewById(R.id.search_field);
+                if (searchField == null) {
+                    return;
+                }
+                if (searchField.getText().toString().isEmpty()) {
+                    searchClicked();
+                } else {
+                    searchDirContent("");
+                    searchField.setText("");
+                    Activity activity = getActivity();
+                    if (activity != null) {
+                        InputMethodManager keyboard = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+                        View focused = activity.getCurrentFocus();
+                        if (keyboard != null && focused != null) {
+                            keyboard.hideSoftInputFromWindow(focused.getWindowToken(), InputMethodManager.HIDE_IMPLICIT_ONLY);
+                        }
                     }
                 }
-            }
-        });
+            });
+        }
 
         if (view.findViewById(R.id.background) != null) {
             view.findViewById(R.id.background).setOnClickListener(v -> onClickOutsideOfView());
@@ -428,10 +453,21 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     @Override
     public void onStart() {
         super.onStart();
+        if (remote == null || directoryObject == null) {
+            return;
+        }
         registerReceivers();
 
-        if (showThumbnails) {
-            startThumbnailService();
+        if (showThumbnails && !isThumbnailsServiceRunning) {
+            try {
+                if (thumbnailServerAuth == null || thumbnailServerPort <= 0) {
+                    initializeThumbnailParams();
+                }
+                startThumbnailService();
+            } catch (IllegalStateException e) {
+                FLog.e(TAG, "onStart: disabling thumbnails, no port available", e);
+                showThumbnails = false;
+            }
         }
 
         if (directoryObject.isContentValid()) {

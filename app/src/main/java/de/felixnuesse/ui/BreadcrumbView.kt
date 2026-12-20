@@ -73,7 +73,7 @@ class BreadcrumbView : HorizontalScrollView {
     }
 
     fun addCrumb(crumbTitle: String, path: String) {
-        val crumb = CrumbView(context.applicationContext)
+        val crumb = CrumbView(context)
         crumb.setTitle(crumbTitle)
         crumb.setPath(path)
         crumb.setActive(true)

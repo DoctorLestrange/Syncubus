@@ -4,7 +4,6 @@
     android:id="@+id/container"
     android:layout_width="wrap_content"
     android:layout_height="30dp"
-    android:background="@drawable/pill"
     android:gravity="center_vertical"
     android:padding="2dp">
 

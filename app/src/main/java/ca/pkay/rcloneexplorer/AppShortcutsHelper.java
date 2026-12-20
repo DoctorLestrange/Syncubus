@@ -45,6 +45,13 @@ public class AppShortcutsHelper {
 
         RemoteItem.prepareDisplay(context, remotes);
         for (RemoteItem remoteItem : remotes) {
+            if (remoteItem == null || remoteItem.getName() == null || remoteItem.getName().trim().isEmpty()) {
+                continue;
+            }
+            String label = remoteItem.getDisplayName();
+            if (label == null || label.trim().isEmpty()) {
+                label = remoteItem.getName();
+            }
             String id = getUniqueIdFromString(remoteItem.getName());
 
             Intent intent = new Intent(Intent.ACTION_MAIN, Uri.EMPTY, context, MainActivity.class);
@@ -52,7 +59,7 @@ public class AppShortcutsHelper {
             intent.putExtra(APP_SHORTCUT_REMOTE_NAME, remoteItem.getName());
 
             ShortcutInfo shortcut = new ShortcutInfo.Builder(context, id)
-                    .setShortLabel(remoteItem.getDisplayName())
+                    .setShortLabel(label)
                     .setIcon(Icon.createWithResource(context, AppShortcutsHelper.getRemoteIcon(remoteItem.getType(), remoteItem.isCrypt())))
                     .setIntent(intent)
                     .build();
@@ -65,9 +72,12 @@ public class AppShortcutsHelper {
             }
         }
 
-        shortcutManager.setDynamicShortcuts(shortcutInfoList);
-        editor.putStringSet(context.getString(R.string.shared_preferences_app_shortcuts), shortcutSet);
-        editor.apply();
+        try {
+            shortcutManager.setDynamicShortcuts(shortcutInfoList);
+            editor.putStringSet(context.getString(R.string.shared_preferences_app_shortcuts), shortcutSet);
+            editor.apply();
+        } catch (Exception ignored) {
+        }
     }
 
     public static void removeAllAppShortcuts(Context context) {
@@ -80,7 +90,10 @@ public class AppShortcutsHelper {
             return;
         }
 
-        shortcutManager.removeAllDynamicShortcuts();
+        try {
+            shortcutManager.removeAllDynamicShortcuts();
+        } catch (Exception ignored) {
+        }
 
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
         SharedPreferences.Editor editor = sharedPreferences.edit();
@@ -139,17 +152,23 @@ public class AppShortcutsHelper {
             return;
         }
 
+        if (remoteName == null) {
+            return;
+        }
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
         Set<String> appShortcutIds = sharedPreferences.getStringSet(context.getString(R.string.shared_preferences_app_shortcuts), new HashSet<>());
 
         String id = getUniqueIdFromString(remoteName);
 
-        if (appShortcutIds.contains(id)) {
+        if (appShortcutIds != null && appShortcutIds.contains(id)) {
             ShortcutManager shortcutManager = context.getSystemService(ShortcutManager.class);
             if (shortcutManager == null) {
                 return;
             }
-            shortcutManager.reportShortcutUsed(id);
+            try {
+                shortcutManager.reportShortcutUsed(id);
+            } catch (Exception ignored) {
+            }
         }
     }
 

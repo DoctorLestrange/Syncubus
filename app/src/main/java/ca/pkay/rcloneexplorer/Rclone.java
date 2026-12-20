@@ -266,6 +266,9 @@ public class Rclone {
 
     @Nullable
     public List<FileItem> getDirectoryContent(RemoteItem remote, String path, boolean startAtRoot) {
+        if (remote == null || remote.getName() == null || path == null) {
+            return null;
+        }
         String remoteAndPath = remote.getName() + ":";
         if (startAtRoot) {
             remoteAndPath += "/";
@@ -298,9 +301,11 @@ public class Rclone {
         String[] env = getRcloneEnv();
         JSONArray results;
         Process process;
+        StringBuffer errOutput = new StringBuffer();
         try {
             FLog.d(TAG, "getDirectoryContent[ENV]: %s", Arrays.toString(redactEnv(env)));
             process = getRuntimeProcess(command, env);
+            Thread errDrainer = startStderrDrainer(process, errOutput);
 
             StringBuilder output = new StringBuilder();
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
@@ -311,13 +316,25 @@ public class Rclone {
             }
 
             process.waitFor();
+            try {
+                errDrainer.join(500);
+            } catch (InterruptedException ignored) {
+            }
             // For local/alias remotes, exit(6) is not a fatal error.
             if (process.exitValue() != 0 && (process.exitValue() != 6 || !remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.ALIAS))) {
-                logErrorOutput(process);
+                String errText = errOutput.toString().trim();
+                FLog.e(TAG, "getDirectoryContent: exit %d: %s", process.exitValue(), errText);
+                SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+                if (!errText.isEmpty() && prefs.getBoolean(context.getString(R.string.pref_key_logs), false)) {
+                    log2File.log(errText);
+                }
                 return null;
             }
 
-            String outputStr = output.toString();
+            String outputStr = output.toString().trim();
+            if (outputStr.isEmpty()) {
+                return new ArrayList<>();
+            }
             results = new JSONArray(outputStr);
 
         } catch (InterruptedException e) {
@@ -330,30 +347,35 @@ public class Rclone {
 
         List<FileItem> fileItemList = new ArrayList<>();
         for (int i = 0; i < results.length(); i++) {
-            try {
-                JSONObject jsonObject = results.getJSONObject(i);
-                String filePath = (path.compareTo("//" + remote.getName()) == 0) ? "" : path + "/";
-                filePath += jsonObject.getString("Path");
-                String fileName = jsonObject.getString("Name");
-                long fileSize = jsonObject.getLong("Size");
-                String fileModTime = jsonObject.getString("ModTime");
-                boolean fileIsDir = jsonObject.getBoolean("IsDir");
-                String mimeType = jsonObject.getString("MimeType");
+            JSONObject jsonObject = results.optJSONObject(i);
+            if (jsonObject == null) {
+                continue;
+            }
+            String relPath = jsonObject.optString("Path", "");
+            String fileName = jsonObject.optString("Name", "");
+            if (relPath.isEmpty() && fileName.isEmpty()) {
+                continue;
+            }
+            String filePath = (path.compareTo("//" + remote.getName()) == 0) ? "" : path + "/";
+            filePath += relPath;
+            long fileSize = jsonObject.optLong("Size", -1L);
+            String fileModTime = jsonObject.optString("ModTime", "");
+            boolean fileIsDir = jsonObject.optBoolean("IsDir", false);
+            String mimeType = jsonObject.optString("MimeType", "application/octet-stream");
 
-                if (remote.isCrypt()) {
-                    String extension = fileName.substring(fileName.lastIndexOf(".") + 1);
+            if (remote.isCrypt()) {
+                int dot = fileName.lastIndexOf('.');
+                if (dot >= 0 && dot < fileName.length() - 1) {
+                    String extension = fileName.substring(dot + 1);
                     String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
                     if (type != null) {
                         mimeType = type;
                     }
                 }
-
-                FileItem fileItem = new FileItem(remote, filePath, fileName, fileSize, fileModTime, mimeType, fileIsDir, startAtRoot);
-                fileItemList.add(fileItem);
-            } catch (JSONException e) {
-                FLog.e(TAG, "getDirectoryContent: Could not decode JSON", e);
-                return null;
             }
+
+            FileItem fileItem = new FileItem(remote, filePath, fileName, fileSize, fileModTime, mimeType, fileIsDir, startAtRoot);
+            fileItemList.add(fileItem);
         }
         return fileItemList;
     }

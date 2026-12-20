@@ -713,17 +713,23 @@ public class MainActivity extends AppCompatActivity
 
     @Override
     public void onRemoteClick(RemoteItem remote) {
+        if (remote == null || remote.getName() == null) {
+            return;
+        }
         startRemote(remote, true);
     }
 
     private void startRemote(RemoteItem remote, boolean addToBackStack) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
         fragment = FileExplorerFragment.newInstance(remote);
         FragmentTransaction transaction = getSupportFragmentManager().beginTransaction();
         transaction.replace(R.id.flFragment, fragment, FILE_EXPLORER_FRAGMENT_TAG);
         if (addToBackStack) {
             transaction.addToBackStack(null);
         }
-        transaction.commit();
+        transaction.commitAllowingStateLoss();
 
         AppShortcutsHelper.reportAppShortcutUsage(this, remote.getName());
         //navigationView.getMenu().getItem(0).setChecked(false);
@@ -898,9 +904,13 @@ public class MainActivity extends AppCompatActivity
                 return;
             }
 
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
             SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
             if(sharedPreferences.getBoolean(getString(R.string.pref_key_enable_saf), false)){
-                RemoteConfigHelper.enableSaf(context);
+                final Context appCtx = context.getApplicationContext();
+                new Thread(() -> RemoteConfigHelper.enableSaf(appCtx)).start();
             }
 
             SharedPreferences.Editor editor = sharedPreferences.edit();
