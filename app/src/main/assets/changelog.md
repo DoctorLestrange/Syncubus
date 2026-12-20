@@ -1,3 +1,11 @@
+### 0.1.2
+* **Fix:** Added `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, and `TMPDIR` to `rclone` subprocess environments, drained `stderr` in parallel to prevent pipe deadlocks, and restricted `isConfigEncrypted()` to encryption error markers — fixing missing remotes after config import
+* **Fix:** Made config replacement atomic with `getFD().sync()` and fallback copy, synced imported/decrypted/edited `rclone.conf` immediately to the Password Vault, deferred imports if the vault auto-locked while the file picker was open, refreshed the drawer and remotes screen after decrypt/import, and added imported remote count feedback
+* **Fix:** Enabled `adjustResize`, scrollable viewport, and IME/system-bar insets on **VaultUnlockActivity** so the password field and **Unlock** button stay above the keyboard
+* **New:** Replaced the purple theme with a clean, neutral Material 3 UI (`#F8F9FA` light / `#0F1115` dark) with restrained slate-teal accents, flat outlined toolbars and remote cards, neutral splash screen and nav header, readable breadcrumbs, and adaptive monochrome toolbar icons
+
+***
+
 ### 0.1.1
 * **Fix:** Preserved explicit task and trigger IDs when unlocking the Password Vault so scheduled triggers and Tasker/ADB intents stay intact across lock/unlock cycles
 * **Fix:** Made Password Vault password changes atomic using staged `.rekey` files, enforced brute-force backoff in `verifyPassword()`, deleted `rclone.conf.enc` when the last remote is removed, and flushed/wiped sensitive preferences synchronously (`commit()`)
