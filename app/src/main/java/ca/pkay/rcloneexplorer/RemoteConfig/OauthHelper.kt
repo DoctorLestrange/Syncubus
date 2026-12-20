@@ -203,12 +203,14 @@ object OauthHelper {
         val answeredKeep = AtomicBoolean(false)
         val answeredOneDriveType = AtomicBoolean(false)
         val answeredOneDriveDrive = AtomicBoolean(false)
+        val promptLock = Any()
         val lastErrorLine = StringBuilder()
 
-        fun sendLine(value: String, logLabel: String) {
+        fun sendLine(value: String, logLabel: String, promptBuffer: StringBuilder) {
             synchronized(stdinLock) {
                 try {
                     FLog.d(TAG, "reconnect[%s] -> %s", remoteItem.name, logLabel)
+                    promptBuffer.setLength(0)
                     stdin.print(value)
                     stdin.print('\n')
                     stdin.flush()
@@ -218,52 +220,65 @@ object OauthHelper {
             }
         }
 
-        fun handlePrompt(promptText: String) {
-            val lower = promptText.lowercase()
-            if (lower.contains("already have a token") && answeredRefresh.compareAndSet(false, true)) {
-                sendLine("y", "refresh_token=y")
-            } else if ((lower.contains("use web browser") || lower.contains("use auto config")) &&
-                lower.contains("y/n>") &&
-                answeredAutoConfig.compareAndSet(false, true)
-            ) {
-                if (useBrowser) {
-                    sendLine("y", "auto_config=y")
-                } else {
-                    sendLine("n", "auto_config=n")
-                }
-            } else if (!useBrowser &&
-                (lower.contains("config_token>") || lower.contains("verification code") || lower.contains("paste the following")) &&
-                answeredToken.compareAndSet(false, true)
-            ) {
-                val token = manualToken?.trim().orEmpty()
-                if (token.isNotEmpty()) {
-                    sendLine(token, "config_token=<redacted>")
-                } else {
-                    sendLine("", "config_token=<empty>")
-                }
-            } else if (lower.contains("onedrive personal or business") &&
-                answeredOneDriveType.compareAndSet(false, true)
-            ) {
-                sendLine("onedrive", "onedrive_type=onedrive")
-            } else if ((lower.contains("chose drive to use") || lower.contains("choose drive to use")) &&
-                answeredOneDriveDrive.compareAndSet(false, true)
-            ) {
-                sendLine("0", "onedrive_drive=0")
-            } else if ((lower.contains("shared drive") || lower.contains("team drive")) &&
-                lower.contains("y/n>") &&
-                answeredTeamDrive.compareAndSet(false, true)
-            ) {
-                sendLine("n", "team_drive=n")
-            } else if ((lower.contains("keep this") || lower.contains("found drive")) &&
-                lower.contains("y/n>") &&
-                answeredKeep.compareAndSet(false, true)
-            ) {
-                sendLine("y", "keep=y")
-            } else if (lower.contains("y/n>") && answeredRefresh.get() && !answeredAutoConfig.get()) {
-                // Fallback if rclone phrased the auto-config prompt differently
-                if (answeredAutoConfig.compareAndSet(false, true)) {
-                    val answer = if (useBrowser) "y" else "n"
-                    sendLine(answer, "fallback_auto_config=$answer")
+        fun handlePrompt(promptBuffer: StringBuilder) {
+            synchronized(promptLock) {
+                val lower = promptBuffer.toString().lowercase()
+                when {
+                    // rclone v1.76+: "Token already configured - replace it?"
+                    // older rclone:  "Already have a token - refresh?"
+                    lower.contains("y/n>") &&
+                        (lower.contains("token already configured") ||
+                            lower.contains("already have a token") ||
+                            lower.contains("replace it?") ||
+                            lower.contains("refresh?")) &&
+                        answeredRefresh.compareAndSet(false, true) -> {
+                        sendLine("y", "refresh_token=y", promptBuffer)
+                    }
+
+                    // "Use web browser to automatically authenticate rclone with remote?"
+                    lower.contains("y/n>") &&
+                        (lower.contains("use web browser") || lower.contains("use auto config")) &&
+                        answeredAutoConfig.compareAndSet(false, true) -> {
+                        val answer = if (useBrowser) "y" else "n"
+                        sendLine(answer, "auto_config=$answer", promptBuffer)
+                    }
+
+                    // Manual headless token/code prompt
+                    !useBrowser &&
+                        (lower.contains("config_token>") ||
+                            lower.contains("config_verification_code>") ||
+                            lower.contains("verification code") ||
+                            lower.contains("paste the result")) &&
+                        answeredToken.compareAndSet(false, true) -> {
+                        val token = manualToken?.trim().orEmpty()
+                        if (token.isNotEmpty()) {
+                            sendLine(token, "config_token=<redacted>", promptBuffer)
+                        } else {
+                            sendLine("", "config_token=<empty>", promptBuffer)
+                        }
+                    }
+
+                    lower.contains("onedrive personal or business") &&
+                        answeredOneDriveType.compareAndSet(false, true) -> {
+                        sendLine("onedrive", "onedrive_type=onedrive", promptBuffer)
+                    }
+
+                    (lower.contains("chose drive to use") || lower.contains("choose drive to use")) &&
+                        answeredOneDriveDrive.compareAndSet(false, true) -> {
+                        sendLine("0", "onedrive_drive=0", promptBuffer)
+                    }
+
+                    lower.contains("y/n>") &&
+                        (lower.contains("shared drive") || lower.contains("team drive")) &&
+                        answeredTeamDrive.compareAndSet(false, true) -> {
+                        sendLine("n", "team_drive=n", promptBuffer)
+                    }
+
+                    lower.contains("y/n>") &&
+                        (lower.contains("keep this") || lower.contains("found drive") || lower.contains("is that okay")) &&
+                        answeredKeep.compareAndSet(false, true) -> {
+                        sendLine("y", "keep=y", promptBuffer)
+                    }
                 }
             }
         }
@@ -279,19 +294,27 @@ object OauthHelper {
                         if (read == -1) break
                         for (i in 0 until read) {
                             val ch = charBuf[i]
-                            recent.append(ch)
-                            if (recent.length > 1024) {
-                                recent.delete(0, recent.length - 512)
+                            synchronized(promptLock) {
+                                recent.append(ch)
+                                if (recent.length > 2048) {
+                                    recent.delete(0, recent.length - 1024)
+                                }
                             }
                             if (ch == '\n') {
                                 val line = lineBuf.toString().trim()
                                 lineBuf.setLength(0)
                                 if (line.isNotEmpty()) {
                                     FLog.d(TAG, "rclone[%s]: %s", if (isStderr) "err" else "out", line)
-                                    if (isStderr && !line.contains("NOTICE:", ignoreCase = true) && !line.contains("http://")) {
-                                        lastErrorLine.setLength(0)
-                                        lastErrorLine.append(line)
-                                    } else if (line.contains("ERROR", ignoreCase = true) || line.contains("Failed", ignoreCase = true)) {
+                                    val isBenignBrowserMsg =
+                                        line.contains("go to the following link", ignoreCase = true) ||
+                                            line.contains("Failed to open browser automatically", ignoreCase = true) ||
+                                            line.contains("NOTICE:", ignoreCase = true)
+                                    if (!isBenignBrowserMsg && (
+                                            (isStderr && !line.contains("http://")) ||
+                                                line.contains("ERROR", ignoreCase = true) ||
+                                                line.contains("Failed", ignoreCase = true)
+                                            )
+                                    ) {
                                         lastErrorLine.setLength(0)
                                         lastErrorLine.append(line)
                                     }
@@ -303,16 +326,11 @@ object OauthHelper {
                                             }
                                         }
                                     }
-                                    // Handle newline-terminated prompts with trailing question text
-                                    handlePrompt(recent.toString())
                                 }
                             } else if (ch != '\r') {
                                 lineBuf.append(ch)
                                 if (ch == '>') {
-                                    val partial = lineBuf.toString()
-                                    if (partial.endsWith("y/n>") || partial.endsWith(">")) {
-                                        handlePrompt(recent.toString())
-                                    }
+                                    handlePrompt(recent)
                                 }
                             }
                         }
