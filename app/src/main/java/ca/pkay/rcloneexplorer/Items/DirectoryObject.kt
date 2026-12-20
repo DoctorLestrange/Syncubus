@@ -6,6 +6,7 @@ class DirectoryObject {
     private val directoryCache: MutableMap<String, List<FileItem>> = HashMap()
     private val directoryValidity: MutableMap<String, Long> = HashMap()
 
+    @Synchronized
     fun set(path: String, content: List<FileItem>) {
         currentDir = path
         directoryContent = ArrayList(content)
@@ -13,22 +14,26 @@ class DirectoryObject {
         directoryValidity[path] = System.currentTimeMillis()
     }
 
+    @Synchronized
     fun setPath(path: String) {
         currentDir = path
         directoryContent.clear()
     }
 
+    @Synchronized
     fun setContent(content: List<FileItem>) {
         directoryContent = ArrayList(content)
         directoryCache[currentDir] = ArrayList(content)
         directoryValidity[currentDir] = System.currentTimeMillis()
     }
 
+    @Synchronized
     fun restoreFromCache(path: String) {
         currentDir = path
         directoryContent = ArrayList(directoryCache[path].orEmpty())
     }
 
+    @Synchronized
     fun clear() {
         currentDir = ""
         directoryContent.clear()
@@ -37,24 +42,27 @@ class DirectoryObject {
     }
 
     val isDirectoryContentEmpty: Boolean
-        get() = directoryContent.isEmpty()
+        @Synchronized get() = directoryContent.isEmpty()
 
     val currentPath: String
-        get() = currentDir
+        @Synchronized get() = currentDir
 
     @Synchronized
     fun getDirectoryContent(): List<FileItem> = ArrayList(directoryContent)
 
     val isContentValid: Boolean
-        get() = isContentValid(currentDir)
+        @Synchronized get() = isContentValid(currentDir)
 
+    @Synchronized
     fun isContentValid(path: String): Boolean {
-        val dirTime = directoryValidity[path] ?: return true
+        val dirTime = directoryValidity[path] ?: return false
         return (System.currentTimeMillis() - dirTime) < DIR_VALID_TIME
     }
 
+    @Synchronized
     fun isPathInCache(path: String): Boolean = directoryCache.containsKey(path)
 
+    @Synchronized
     fun removePathFromCache(path: String) {
         directoryCache.remove(path)
         directoryValidity.remove(path)

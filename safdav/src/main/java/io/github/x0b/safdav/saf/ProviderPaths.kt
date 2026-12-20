@@ -38,20 +38,25 @@ class ProviderPaths(private val context: Context) {
         var path = requestUri.substring(1)
         val idx = requestUri.indexOf('/', 1)
         var pathExtra = ""
-        if (idx != 1 && idx == path.length) {
+        if (idx != -1) {
             path = requestUri.substring(1, idx)
-        }
-        if (idx != -1 && idx < path.length - 1) {
-            path = requestUri.substring(1, idx)
-            pathExtra = requestUri.substring(idx)
+            if (idx < requestUri.length - 1) {
+                pathExtra = requestUri.substring(idx)
+            }
         }
 
         val storedUri = permissionsByPath[path]
         if (storedUri != null) {
+            val basePath = storedUri.path ?: ""
+            val joinedExtra = if (basePath.endsWith(":") && pathExtra.startsWith("/")) {
+                pathExtra.substring(1)
+            } else {
+                pathExtra
+            }
             return Uri.Builder()
                 .scheme("content")
                 .authority(storedUri.authority)
-                .path((storedUri.path ?: "") + pathExtra)
+                .path(basePath + joinedExtra)
                 .build()
         }
 
@@ -103,6 +108,7 @@ class ProviderPaths(private val context: Context) {
         private var idsByUri: ConcurrentHashMap<Uri, String>? = null
 
         private val permissionsByPath = ConcurrentHashMap<String, Uri>()
+        private val pathsByPermission = ConcurrentHashMap<Uri, String>()
 
         /**
          * Create a mapping between a DAV path and a corresponding permission item.
@@ -112,19 +118,21 @@ class ProviderPaths(private val context: Context) {
             if (uri.authority != ANDROID_PROVIDER_AUTHORITY) {
                 return mapUriThirdParty(uri)
             }
-            var path = getNormalizedPath(uri)
-            path = path.substring(0, path.length - 1)
-            if (path == "primary" && uri.authority == ANDROID_PROVIDER_AUTHORITY) {
-                path = if (Environment.isExternalStorageRemovable()) {
-                    "SD Card"
-                } else {
-                    "Internal Storage"
-                }
-            }
             synchronized(permissionsByPath) {
+                pathsByPermission[uri]?.let { return "$it/" }
+                var path = getNormalizedPath(uri)
+                path = path.substring(0, path.length - 1).replace("/", "_")
+                if (path == "primary" && uri.authority == ANDROID_PROVIDER_AUTHORITY) {
+                    path = if (Environment.isExternalStorageRemovable()) {
+                        "SD Card"
+                    } else {
+                        "Internal Storage"
+                    }
+                }
                 var storedUri = permissionsByPath[path]
                 if (storedUri == null || storedUri == uri) {
                     permissionsByPath[path] = uri
+                    pathsByPermission[uri] = path
                 } else {
                     var counter = 2
                     val nameInternal = path
@@ -133,9 +141,10 @@ class ProviderPaths(private val context: Context) {
                         storedUri = permissionsByPath[path]
                     }
                     permissionsByPath[path] = uri
+                    pathsByPermission[uri] = path
                 }
+                return "$path/"
             }
-            return "$path/"
         }
 
         /**
@@ -143,11 +152,15 @@ class ProviderPaths(private val context: Context) {
          */
         @JvmStatic
         fun getNormalizedPath(uri: Uri): String {
-            var path = (uri.path ?: "").replace(":", "/")
-            val begin = if (!path.contains("/tree/")) 0 else "/tree/".length
-            val end = if (path.lastIndexOf(':') == path.length - 1) path.length - 1 else path.length
-            path = path.substring(begin, end)
-            if (path.length - 1 != path.lastIndexOf('/')) {
+            var path = uri.path ?: ""
+            if (path.endsWith(":")) {
+                path = path.substring(0, path.length - 1)
+            }
+            if (path.startsWith("/tree/")) {
+                path = path.substring("/tree/".length)
+            }
+            path = path.replace(":", "/")
+            if (path.isEmpty() || path[path.length - 1] != '/') {
                 path = "$path/"
             }
             return path
@@ -190,7 +203,7 @@ class ProviderPaths(private val context: Context) {
             synchronized(ids) {
                 if (uris.containsKey(permissionId)) {
                     val uri = uris[permissionId] ?: return null
-                    return if (requestUri.length >= segmentEnd + 1) {
+                    return if (segmentEnd + 1 < requestUri.length) {
                         uri.buildUpon().appendEncodedPath(requestUri.substring(segmentEnd + 1)).build()
                     } else {
                         uri

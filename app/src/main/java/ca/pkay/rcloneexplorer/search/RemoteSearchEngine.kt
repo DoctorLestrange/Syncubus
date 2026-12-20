@@ -88,12 +88,13 @@ class RemoteSearchEngine(private val context: Context) {
     }
 
     private val activeProcesses = mutableSetOf<Process>()
-    private val cancelled = AtomicBoolean(false)
+    @Volatile
+    private var activeCancelToken = AtomicBoolean(false)
     private var executor = Executors.newFixedThreadPool(1)
 
     @Synchronized
     fun cancel() {
-        cancelled.set(true)
+        activeCancelToken.set(true)
         activeProcesses.forEach { proc ->
             try {
                 proc.destroy()
@@ -104,7 +105,7 @@ class RemoteSearchEngine(private val context: Context) {
         executor.shutdownNow()
     }
 
-    fun isCancelled(): Boolean = cancelled.get()
+    fun isCancelled(): Boolean = activeCancelToken.get()
 
     /**
      * Searches a single directory recursively (used by FileExplorerFragment).
@@ -139,10 +140,12 @@ class RemoteSearchEngine(private val context: Context) {
         }
 
         val normalizedQuery = trimmedQuery.lowercase(Locale.ROOT)
-        cancelled.set(false)
+        // Fresh token per search so stale workers from a previous cancelled search can never un-cancel.
+        val runCancelled = AtomicBoolean(false)
         val poolSize = targets.size.coerceIn(1, 3)
         val pool = Executors.newFixedThreadPool(poolSize)
         synchronized(this) {
+            activeCancelToken = runCancelled
             executor = pool
         }
 
@@ -151,19 +154,26 @@ class RemoteSearchEngine(private val context: Context) {
 
         targets.forEach { (remote, basePath, startAtRoot) ->
             pool.execute {
-                val outcome = searchSingleTarget(
-                    remote = remote,
-                    basePath = basePath,
-                    startAtRoot = startAtRoot,
-                    normalizedQuery = normalizedQuery,
-                    options = options,
-                    totalMatches = totalMatches,
-                    callback = callback
-                )
-                callback.onRemoteComplete(outcome)
-                if (remaining.decrementAndGet() == 0) {
-                    callback.onAllComplete(totalMatches.get(), cancelled.get())
-                    pool.shutdown()
+                try {
+                    val outcome = searchSingleTarget(
+                        remote = remote,
+                        basePath = basePath,
+                        startAtRoot = startAtRoot,
+                        normalizedQuery = normalizedQuery,
+                        options = options,
+                        totalMatches = totalMatches,
+                        runCancelled = runCancelled,
+                        callback = callback
+                    )
+                    callback.onRemoteComplete(outcome)
+                } finally {
+                    if (remaining.decrementAndGet() == 0) {
+                        try {
+                            callback.onAllComplete(totalMatches.get(), runCancelled.get())
+                        } finally {
+                            pool.shutdown()
+                        }
+                    }
                 }
             }
         }
@@ -176,9 +186,10 @@ class RemoteSearchEngine(private val context: Context) {
         normalizedQuery: String,
         options: SearchOptions,
         totalMatches: AtomicInteger,
+        runCancelled: AtomicBoolean,
         callback: SearchCallback
     ): RemoteSearchOutcome {
-        if (cancelled.get() || totalMatches.get() >= options.maxTotalResults) {
+        if (runCancelled.get() || totalMatches.get() >= options.maxTotalResults) {
             return RemoteSearchOutcome(remote, 0, truncated = false, timedOut = false)
         }
 
@@ -192,7 +203,7 @@ class RemoteSearchEngine(private val context: Context) {
         }
 
         synchronized(this) {
-            if (cancelled.get()) {
+            if (runCancelled.get()) {
                 process.destroy()
                 return RemoteSearchOutcome(remote, 0, false, false)
             }
@@ -242,7 +253,7 @@ class RemoteSearchEngine(private val context: Context) {
             BufferedInputStream(process.inputStream, 32 * 1024).use { stream ->
                 jsonFactory.createParser(stream).use { parser ->
                     if (parser.nextToken() == JsonToken.START_ARRAY) {
-                        while (!cancelled.get() && parser.nextToken() == JsonToken.START_OBJECT) {
+                        while (!runCancelled.get() && parser.nextToken() == JsonToken.START_OBJECT) {
                             var entryPath = ""
                             var entryName = ""
                             var entrySize = 0L
@@ -302,17 +313,18 @@ class RemoteSearchEngine(private val context: Context) {
                     }
                 }
             }
-            if (!truncated && !cancelled.get()) {
+            if (!truncated && !runCancelled.get()) {
                 process.waitFor()
                 val exit = process.exitValue()
                 // Exit code 6 on local/alias remotes represents unreadable system folders (.android_secure)
+                @Suppress("DEPRECATION")
                 if (exit != 0 && !(exit == 6 && remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.ALIAS)) && !timedOut.get()) {
                     val errText = stderrBuilder.toString().trim()
                     errorMsg = if (errText.isNotEmpty()) errText.lineSequence().last() else "Exit code $exit"
                 }
             }
         } catch (e: IOException) {
-            if (!cancelled.get() && !truncated && !timedOut.get()) {
+            if (!runCancelled.get() && !truncated && !timedOut.get()) {
                 FLog.e(TAG, "Stream error searching ${remote.name}", e)
                 errorMsg = e.message ?: "Read error"
             }
@@ -321,12 +333,13 @@ class RemoteSearchEngine(private val context: Context) {
         } finally {
             watchdog.interrupt()
             try {
-                stderrDrainer.join(500)
-            } catch (_: InterruptedException) {
-            }
-            try {
                 process.destroy()
             } catch (_: Exception) {
+            }
+            try {
+                stderrDrainer.join(500)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
             synchronized(this) {
                 activeProcesses.remove(process)

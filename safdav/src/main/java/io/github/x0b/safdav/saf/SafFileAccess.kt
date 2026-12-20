@@ -51,7 +51,7 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
 
     override fun writeFile(documentUri: Uri, stream: InputStream, len: Long) {
         try {
-            val os = context.contentResolver.openOutputStream(documentUri) ?: throw FileAccessError()
+            val os = context.contentResolver.openOutputStream(documentUri, "wt") ?: throw FileAccessError()
             os.use { out ->
                 if (len <= 0L) {
                     return
@@ -126,20 +126,31 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
         if (srcFile == null || dstDir == null) {
             throw ItemNotFoundException()
         }
+        if (srcFile.isDirectory) {
+            throw FileAccessError()
+        }
         copyItem(item, target)
-        srcFile.delete()
+        if (!srcFile.delete()) {
+            throw FileAccessError()
+        }
     }
 
     override fun renameItem(item: Uri, target: Uri) {
-        // Not implemented
+        val srcFile = treeWalk(item, false) ?: throw ItemNotFoundException()
+        val newName = target.lastPathSegment ?: throw FileAccessError()
+        if (!srcFile.renameTo(newName)) {
+            throw FileAccessError()
+        }
     }
 
     private fun buildRoot(uri: Uri): DocumentFile? {
         val path = uri.path ?: return null
+        val colon = path.indexOf(':')
+        if (colon < 0) return DocumentFile.fromTreeUri(context, uri)
         val root = Uri.Builder()
             .scheme(uri.scheme)
             .authority(uri.authority)
-            .path(path.substring(0, path.indexOf(':') + 1))
+            .path(path.substring(0, colon + 1))
             .build()
         return DocumentFile.fromTreeUri(context, root)
     }
@@ -147,9 +158,11 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
     internal fun treeWalk(uri: Uri, parentDirIfNotExist: Boolean): DocumentFile? {
         var subFolder = buildRoot(uri) ?: return null
         val path = uri.path ?: return null
-        val mediaPath = path.substring(path.indexOf(':') + 1)
+        val colon = path.indexOf(':')
+        val mediaPath = if (colon >= 0) path.substring(colon + 1) else return null
         val directories = mediaPath.split("/")
         for (directory in directories) {
+            if (directory.isEmpty()) continue
             val file = subFolder.findFile(directory)
             if (file == null && parentDirIfNotExist) {
                 return subFolder
@@ -162,12 +175,14 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
     private fun treeCreate(uri: Uri): DocumentFile? {
         var subFolder = buildRoot(uri) ?: return null
         val path = uri.path ?: return null
-        val mediaPath = path.substring(path.indexOf(':') + 1)
+        val colon = path.indexOf(':')
+        val mediaPath = if (colon >= 0) path.substring(colon + 1).trim('/') else return null
         if (mediaPath.isEmpty()) {
             throw ItemExistsException()
         }
         val directories = mediaPath.split("/")
         for (directory in directories) {
+            if (directory.isEmpty()) continue
             var file = subFolder.findFile(directory)
             if (file == null) {
                 file = subFolder.createDirectory(directory)

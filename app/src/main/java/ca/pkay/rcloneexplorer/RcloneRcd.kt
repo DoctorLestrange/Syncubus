@@ -12,10 +12,12 @@ import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.Rfc3339Deserializer
 import com.fasterxml.jackson.annotation.JsonAutoDetect
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.PropertyAccessor
 import com.fasterxml.jackson.core.JsonProcessingException
 import com.fasterxml.jackson.core.type.TypeReference
+import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.SerializationFeature
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
@@ -33,6 +35,7 @@ import java.net.ServerSocket
 import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.concurrent.BlockingQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ScheduledExecutorService
@@ -52,31 +55,36 @@ class RcloneRcd(
 
     private val mapper: ObjectMapper = ObjectMapper().apply {
         configure(SerializationFeature.FAIL_ON_EMPTY_BEANS, false)
+        configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
         setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.NON_PRIVATE)
     }
 
     private val configPath: String = "${context.filesDir.path}/rclone.conf"
     private val rclone: String = "${context.applicationInfo.nativeLibraryDir}/librclone.so"
     private var rcd: Process? = null
+    @Volatile
     private var stopped: Boolean = false
     private val mainThreadLock = Object()
 
     internal val pendingJobs: BlockingQueue<Int> = LinkedBlockingQueue()
-    internal val jobsHandlers: SparseArray<JobStatusHandler> = SparseArray()
-    internal val lastStatus: SparseArray<JobStatusResponse> = SparseArray()
+    internal val jobsHandlers: ConcurrentHashMap<Int, JobStatusHandler> = ConcurrentHashMap()
+    internal val lastStatus: ConcurrentHashMap<Int, JobStatusResponse> = ConcurrentHashMap()
     private val jobMonitorService: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
 
     private var jobsUpdateFuture: ScheduledFuture<*>? = null
+    @Volatile
     private var port: Int = 0
+    @Volatile
     private var mainHandler: Handler? = null
+    @Volatile
     private var okHttpClient: OkHttpClient? = null
 
     fun startRcd() {
         try {
             FLog.d(TAG, "startRcd: starting rclone process")
             port = nextAvailablePort()
-            val addr = "localhost:$port"
-            val logsDir = context.getExternalFilesDir("logs") ?: File(context.filesDir, "logs").apply { mkdirs() }
+            val addr = "127.0.0.1:$port"
+            val logsDir = File(context.filesDir, "logs").apply { mkdirs() }
             val logFile = "${logsDir.absolutePath}/rcd.log"
             val pref = PreferenceManager.getDefaultSharedPreferences(context)
             val parameters = mutableListOf(
@@ -89,7 +97,8 @@ class RcloneRcd(
             )
             val loggingEnabled = pref.getBoolean(context.getString(R.string.pref_key_logs), false)
             if (loggingEnabled) {
-                parameters.addAll(listOf("--log-file", logFile, "--dump", "headers", "-vvv"))
+                // Never use --dump headers so rcPass and upstream OAuth bearer tokens aren't written to disk.
+                parameters.addAll(listOf("--log-file", logFile, "-v"))
             }
             parameters.add("rcd")
             val proc = Runtime.getRuntime().exec(parameters.toTypedArray(), getEnv())
@@ -128,7 +137,8 @@ class RcloneRcd(
             } else {
                 ""
             }
-            val url = "$protocol://$auth$host:$proxyPort"
+            val hostFormatted = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+            val url = "$protocol://$auth$hostFormatted:$proxyPort"
             environmentValues.add("http_proxy=$url")
             environmentValues.add("https_proxy=$url")
             environmentValues.add("no_proxy=$noProxy")
@@ -190,9 +200,11 @@ class RcloneRcd(
             val previous = StrictMode.getThreadPolicy()
             synchronized(mainThreadLock) {
                 StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().permitNetwork().build())
-                val result = performRcCallInternal(method, params, null, responseType)
-                StrictMode.setThreadPolicy(previous)
-                result
+                try {
+                    performRcCallInternal(method, params, null, responseType)
+                } finally {
+                    StrictMode.setThreadPolicy(previous)
+                }
             }
         } else {
             performRcCallInternal(method, params, null, responseType)
@@ -207,15 +219,18 @@ class RcloneRcd(
                     FLog.w(TAG, "Main thread used for rcd call, method=%s", RuntimeException(), method)
                 }
                 StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().permitNetwork().build())
-                val result = performRcCallInternal(method, params, typeReference, null)
-                StrictMode.setThreadPolicy(previous)
-                result
+                try {
+                    performRcCallInternal(method, params, typeReference, null)
+                } finally {
+                    StrictMode.setThreadPolicy(previous)
+                }
             }
         } else {
             performRcCallInternal(method, params, typeReference, null)
         }
     }
 
+    @Synchronized
     private fun prepareClient(): OkHttpClient {
         return okHttpClient ?: OkHttpClient.Builder()
             .authenticator { _, response ->
@@ -235,7 +250,7 @@ class RcloneRcd(
         val client = prepareClient()
         val url = HttpUrl.Builder()
             .scheme("http")
-            .host("localhost")
+            .host("127.0.0.1")
             .port(port)
             .addPathSegments(method)
             .build()
@@ -301,10 +316,30 @@ class RcloneRcd(
                 var response: JobStatusResponse? = null
                 try {
                     response = getJobStatus(jobId)
-                    lastStatus.put(jobId, response)
+                    lastStatus[jobId] = response
+                } catch (e: RcdIOException) {
+                    FLog.e(TAG, "job I/O error: ", e)
+                    if (!isAlive || stopped) {
+                        val failed = JobStatusResponse().apply {
+                            id = jobId
+                            finished = true
+                            success = false
+                            error = e.error
+                        }
+                        lastStatus[jobId] = failed
+                        jobsHandlers.remove(jobId)?.let { mainThread(it, failed) }
+                        continue
+                    }
                 } catch (e: RcdOpException) {
                     FLog.e(TAG, "job error: ", e)
                     if (e.error == "job not found") {
+                        val failed = JobStatusResponse().apply {
+                            id = jobId
+                            finished = true
+                            success = false
+                            error = e.error
+                        }
+                        jobsHandlers.remove(jobId)?.let { mainThread(it, failed) }
                         continue
                     }
                 }
@@ -313,7 +348,7 @@ class RcloneRcd(
                     continue
                 }
                 if (response.finished) {
-                    val handler = jobsHandlers.get(jobId)
+                    val handler = jobsHandlers.remove(jobId)
                     if (handler != null) {
                         FLog.v(TAG, "job finished: $jobId")
                         mainThread(handler, response)
@@ -324,8 +359,22 @@ class RcloneRcd(
                 }
             }
             pendingJobs.addAll(pending)
+            // Keep status map bounded for long-lived sessions
+            if (lastStatus.size > 200) {
+                val toRemove = lastStatus.entries
+                    .filter { it.value.finished }
+                    .sortedBy { it.value.endTime }
+                    .take(lastStatus.size - 100)
+                for ((id, _) in toRemove) {
+                    lastStatus.remove(id)
+                }
+            }
             jobsUpdateHandler?.let { handler ->
-                mainThread { handler.onRcdJobsUpdate(lastStatus) }
+                val snapshot = SparseArray<JobStatusResponse>(lastStatus.size)
+                for ((id, st) in lastStatus.entries) {
+                    snapshot.put(id, st)
+                }
+                mainThread { handler.onRcdJobsUpdate(snapshot) }
             }
         }
     }
@@ -350,7 +399,11 @@ class RcloneRcd(
     //
 
     fun cacheExpire(directoryPath: String, deleteData: Boolean) {
-        performRcCall("cache/expire", CacheExpireRcOpParam(directoryPath, deleteData), EmptyOkResponse::class.java)
+        performRcCall(
+            "cache/expire",
+            CacheExpireRcOpParam(directoryPath, if (deleteData) true else null),
+            EmptyOkResponse::class.java
+        )
     }
 
     fun cacheFetch(file: String, chunks: String) {
@@ -374,13 +427,13 @@ class RcloneRcd(
 
     fun sync(srcFs: String, dstFs: String, handler: JobStatusHandler) {
         val response = performRcCall("sync/sync", SyncRcOpParam(srcFs, dstFs), JobIdResponse::class.java)
-        jobsHandlers.append(response.jobid, handler)
+        jobsHandlers[response.jobid] = handler
         pendingJobs.add(response.jobid)
     }
 
     fun copy(srcFs: String, dstFs: String, handler: JobStatusHandler) {
         val response = performRcCall("sync/copy", CopyRcOpParam(srcFs, dstFs), JobIdResponse::class.java)
-        jobsHandlers.append(response.jobid, handler)
+        jobsHandlers[response.jobid] = handler
         pendingJobs.add(response.jobid)
     }
 
@@ -401,13 +454,13 @@ class RcloneRcd(
             ),
             JobIdResponse::class.java
         )
-        jobsHandlers.append(response.jobid, handler)
+        jobsHandlers[response.jobid] = handler
         pendingJobs.add(response.jobid)
     }
 
     fun move(srcFs: String, dstFs: String, handler: JobStatusHandler) {
         val response = performRcCall("sync/move", MoveRcOpParam(srcFs, dstFs, false), JobIdResponse::class.java)
-        jobsHandlers.append(response.jobid, handler)
+        jobsHandlers[response.jobid] = handler
         pendingJobs.add(response.jobid)
     }
 
@@ -439,7 +492,7 @@ class RcloneRcd(
             DeleteFileRcOpParam(remoteNameAsFs(remoteName), pathAsPath(remoteName, path)),
             JobIdResponse::class.java
         )
-        jobsHandlers.append(response.jobid, handler)
+        jobsHandlers[response.jobid] = handler
         pendingJobs.add(response.jobid)
     }
 
@@ -449,7 +502,7 @@ class RcloneRcd(
             PurgeRcOpParam(remoteNameAsFs(remoteName), pathAsPath(remoteName, path)),
             JobIdResponse::class.java
         )
-        jobsHandlers.append(response.jobid, handler)
+        jobsHandlers[response.jobid] = handler
         pendingJobs.add(response.jobid)
     }
 
@@ -481,8 +534,8 @@ class RcloneRcd(
             ),
             JobIdResponse::class.java
         )
+        jobsHandlers[response.jobid] = handler
         pendingJobs.add(response.jobid)
-        jobsHandlers.append(response.jobid, handler)
     }
 
     fun getPublicLink(remoteName: String, path: String): String? {
@@ -516,7 +569,10 @@ class RcloneRcd(
 
     private class NoParamRcOpParam : RcOpParam
 
-    private class CacheExpireRcOpParam(@JvmField var remote: String, @JvmField var withData: Boolean) : RcOpParam
+    private class CacheExpireRcOpParam(
+        @JvmField var remote: String,
+        @JvmField @field:JsonInclude(JsonInclude.Include.NON_NULL) var withData: Boolean? = null
+    ) : RcOpParam
     private class CacheFetchRcOpParam(@JvmField var chunks: String, @JvmField var file: String) : RcOpParam
     private class ConfigCreateRcOpParam(
         @JvmField var name: String,
@@ -630,6 +686,7 @@ class RcloneRcd(
         var status: Int = 0
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     class ListRemotesResponse : RcOpResponse {
         @JvmField var remotes: Array<String>? = null
     }
@@ -639,6 +696,7 @@ class RcloneRcd(
         @JvmField var type: String? = null
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     class AboutResponse : RcOpResponse {
         @JvmField var free: Long = 0L
         @JvmField var total: Long = 0L
@@ -665,14 +723,17 @@ class RcloneRcd(
         @JvmField var progress: String? = null
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     class JobListResponse : RcOpResponse {
         @JvmField var jobids: IntArray? = null
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     private class JobIdResponse : RcOpResponse {
         @JvmField var jobid: Int = 0
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     private class ListRcOpResponse : RcOpResponse {
         @JvmField var list: Array<ListItem>? = null
     }
@@ -705,6 +766,7 @@ class RcloneRcd(
         var isDir: Boolean = false
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     class FsInfoRcOpResponse : RcOpResponse {
         @JsonIgnoreProperties(ignoreUnknown = true)
         class FsInfoFeatures {
@@ -720,10 +782,11 @@ class RcloneRcd(
         @JvmField @field:JsonProperty("Features") var features: FsInfoFeatures? = null
         @JvmField @field:JsonProperty("Hashes") var hashes: Array<String>? = null
         @JvmField @field:JsonProperty("Name") var name: String? = null
-        @JvmField @field:JsonProperty("Precision") var precision: Int = 0
+        @JvmField @field:JsonProperty("Precision") var precision: Long = 0L
         @JvmField @field:JsonProperty("String") var inLogsAs: String? = null
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     private class PublicLinkRcOpResponse : RcOpResponse {
         @JvmField var url: String? = null
     }

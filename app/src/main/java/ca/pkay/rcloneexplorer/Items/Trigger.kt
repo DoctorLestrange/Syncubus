@@ -94,8 +94,10 @@ data class Trigger(var id: Long) {
         const val TRIGGER_DAY_SAT = 5
         const val TRIGGER_DAY_SUN = 6
 
+        private val jsonFormat = Json { ignoreUnknownKeys = true }
+
         fun fromString(json: String): Trigger {
-            return Json.decodeFromString(json)
+            return jsonFormat.decodeFromString(json)
         }
 
     }

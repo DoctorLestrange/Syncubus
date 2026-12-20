@@ -51,7 +51,7 @@ class FileItem : Parcelable {
             -1L
         }
         this.humanReadableModTime = modTimeToHumanReadable(this.modTime)
-        this.formattedModTime = DateFormat.getDateTimeInstance().format(this.modTime)
+        this.formattedModTime = if (this.modTime < 1L) "" else DateFormat.getDateTimeInstance().format(this.modTime)
         this.mimeType = getMimeType(mimeType, path)
         this.isDir = isDir
         this.startAtRoot = startAtRoot
@@ -142,7 +142,8 @@ class FileItem : Parcelable {
                     extension = path.substring(dot + 1)
                 }
                 if (!extension.isNullOrEmpty()) {
-                    val mimeQueryResult = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                    val mimeQueryResult = MimeTypeMap.getSingleton()
+                        .getMimeTypeFromExtension(extension.lowercase(Locale.ROOT))
                     if (mimeQueryResult != null) {
                         resolved = mimeQueryResult
                     }

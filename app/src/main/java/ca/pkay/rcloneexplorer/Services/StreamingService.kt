@@ -17,6 +17,7 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.NotificationUtils
+import ca.pkay.rcloneexplorer.util.SyncLog
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStream
@@ -45,8 +46,12 @@ class StreamingService : Service() {
         val servePath = intent.getStringExtra(SERVE_PATH_ARG)
         @Suppress("DEPRECATION")
         val remote = intent.getParcelableExtra<RemoteItem>(REMOTE_ARG)
+        val clientSessionId = intent.getLongExtra(EXTRA_SESSION_ID, 0L)
         if (remote == null || VaultManager.isLocked(this)) {
             FLog.e(TAG, "onStartCommand: missing remote argument or vault locked")
+            if (clientSessionId != 0L) {
+                lastFailureRef.set(FailureInfo(clientSessionId, "Vault is locked or remote is missing"))
+            }
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -59,7 +64,8 @@ class StreamingService : Service() {
         val authenticationUsername = intent.getStringExtra(AUTHENTICATION_USERNAME)
         val authenticationPassword = intent.getStringExtra(AUTHENTICATION_PASSWORD)
 
-        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val piFlags = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0) or
+            PendingIntent.FLAG_UPDATE_CURRENT
         val foregroundIntent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(this, 0, foregroundIntent, piFlags)
 
@@ -74,12 +80,14 @@ class StreamingService : Service() {
             .addAction(R.drawable.ic_cancel_download, getString(R.string.cancel), cancelPendingIntent)
 
         if (showNotificationText) {
-            val uri = Uri.parse("http://127.0.0.1:$port")
-            val webPageIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-                this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            if (protocol == SERVE_HTTP) {
+                val uri = Uri.parse("http://127.0.0.1:$port")
+                val webPageIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                }
+                val webPagePendingIntent = PendingIntent.getActivity(this, 1, webPageIntent, piFlags)
+                builder.setContentIntent(webPagePendingIntent)
             }
-            val webPagePendingIntent = PendingIntent.getActivity(this, 0, webPageIntent, piFlags)
-            builder.setContentIntent(webPagePendingIntent)
             builder.setContentText(getString(R.string.streaming_service_notification_content, port))
         }
 
@@ -90,8 +98,10 @@ class StreamingService : Service() {
         }
 
         // Immediately terminate any previous serve process instead of queuing behind it.
+        lastFailureRef.set(null)
         stopActiveProcess()
         val mySession = sessionSeq.incrementAndGet()
+        globalSessionSeq.set(mySession)
 
         Thread({
             val rcloneProtocol = when (protocol) {
@@ -112,11 +122,24 @@ class StreamingService : Service() {
                 optimizeForStreaming = optimizeForStreaming
             )
             if (proc == null) {
-                FLog.e(TAG, "Failed to start rclone serve process")
+                val msg = "Failed to start rclone serve process"
+                FLog.e(TAG, msg)
+                SyncLog.error(applicationContext, "Streaming error", msg)
+                if (clientSessionId != 0L && sessionSeq.get() == mySession) {
+                    lastFailureRef.set(FailureInfo(clientSessionId, msg))
+                }
                 if (sessionSeq.get() == mySession) {
                     @Suppress("DEPRECATION")
                     stopForeground(true)
                     stopSelf(startId)
+                }
+                return@Thread
+            }
+            // Guard against a newer session or onDestroy() racing while rclone.serve() was spawning.
+            if (sessionSeq.get() != mySession || isDestroyed) {
+                try {
+                    proc.destroy()
+                } catch (_: Exception) {
                 }
                 return@Thread
             }
@@ -127,10 +150,18 @@ class StreamingService : Service() {
             try {
                 val exit = proc.waitFor()
                 errThread.join(500)
-                if (exit != 0 && sessionSeq.get() == mySession && errTail.isNotEmpty()) {
-                    FLog.e(TAG, "rclone serve exited (%d): %s", exit, errTail.toString().trim())
+                if (exit != 0 && sessionSeq.get() == mySession) {
+                    val trimmed = errTail.toString().trim()
+                    val reason = trimmed.lineSequence().lastOrNull { it.isNotBlank() }
+                        ?: "rclone serve exited with code $exit"
+                    FLog.e(TAG, "rclone serve exited (%d): %s", exit, trimmed)
+                    SyncLog.error(applicationContext, "Streaming failed (exit $exit)", if (trimmed.isNotEmpty()) trimmed else reason)
+                    if (clientSessionId != 0L) {
+                        lastFailureRef.set(FailureInfo(clientSessionId, reason))
+                    }
                 }
-            } catch (e: InterruptedException) {
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
                 FLog.d(TAG, "Streaming process wait interrupted")
                 proc.destroy()
             } finally {
@@ -150,6 +181,7 @@ class StreamingService : Service() {
     }
 
     override fun onDestroy() {
+        isDestroyed = true
         sessionSeq.incrementAndGet()
         stopActiveProcess()
         super.onDestroy()
@@ -165,6 +197,8 @@ class StreamingService : Service() {
         )
     }
 
+    data class FailureInfo(val sessionId: Long, val reason: String)
+
     companion object {
         private const val TAG = "StreamingService"
         const val SERVE_PATH_ARG = "ca.pkay.rcexplorer.streaming_service.arg1"
@@ -172,6 +206,7 @@ class StreamingService : Service() {
         const val SHOW_NOTIFICATION_TEXT = "ca.pkay.rcexplorer.streaming_service.arg3"
         const val SERVE_PORT = "ca.pkay.rcexplorer.streaming_service.arg4"
         const val EXTRA_OPTIMIZE_STREAMING = "ca.pkay.rcexplorer.streaming_service.optimize"
+        const val EXTRA_SESSION_ID = "ca.pkay.rcexplorer.streaming_service.session_id"
         const val SERVE_PROTOCOL = "ca.pkay.rcexplorer.serve_protocol"
         const val ALLOW_REMOTE_ACCESS = "ca.pkay.rcexplorer.allow_remote_access"
         const val AUTHENTICATION_USERNAME = "ca.pkay.rcexplorer.username"
@@ -185,6 +220,16 @@ class StreamingService : Service() {
         private const val PERSISTENT_NOTIFICATION_ID = 179
 
         private val activeProcessRef = AtomicReference<Process?>(null)
+        private val lastFailureRef = AtomicReference<FailureInfo?>(null)
+        private val globalSessionSeq = AtomicInteger(0)
+
+        @Volatile
+        private var isDestroyed = false
+
+        fun getFailureForSession(sessionId: Long): String? {
+            val info = lastFailureRef.get() ?: return null
+            return if (info.sessionId == sessionId) info.reason else null
+        }
 
         fun stopActiveProcess() {
             val existing = activeProcessRef.getAndSet(null) ?: return
@@ -198,7 +243,9 @@ class StreamingService : Service() {
             Thread({
                 val buf = ByteArray(4096)
                 try {
-                    while (stream.read(buf) != -1) {
+                    stream.use { s ->
+                        while (s.read(buf) != -1) {
+                        }
                     }
                 } catch (_: IOException) {
                 }

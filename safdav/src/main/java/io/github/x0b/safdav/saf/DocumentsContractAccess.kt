@@ -36,9 +36,17 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
                 context.contentResolver,
                 parentUri,
                 mimeType,
-                getDisplayName(uri)
+                name.ifEmpty { getDisplayName(uri) }
             ) ?: throw FileAccessError()
-            sfa.writeFile(fileUri, content, len)
+            try {
+                sfa.writeFile(fileUri, content, len)
+            } catch (writeErr: Exception) {
+                try {
+                    DocumentsContract.deleteDocument(context.contentResolver, fileUri)
+                } catch (_: Exception) {
+                }
+                throw writeErr
+            }
             readMeta(fileUri)
         } catch (e: FileNotFoundException) {
             throw ItemNotFoundException(e)
@@ -55,7 +63,7 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
                     getParent(uri),
                     DocumentsContract.Document.MIME_TYPE_DIR,
                     getDisplayName(uri)
-                )
+                ) ?: throw FileAccessError()
             } catch (en: FileNotFoundException) {
                 throw ItemNotFoundException(en)
             }
@@ -66,7 +74,9 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
 
     override fun deleteItem(uri: Uri) {
         try {
-            DocumentsContract.deleteDocument(context.contentResolver, buildHierarchicalDocumentsUri(uri))
+            if (!DocumentsContract.deleteDocument(context.contentResolver, buildHierarchicalDocumentsUri(uri))) {
+                throw FileAccessError()
+            }
         } catch (e: FileNotFoundException) {
             throw ItemNotFoundException(e)
         }
@@ -87,9 +97,16 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             try {
-                DocumentsContract.moveDocument(context.contentResolver, srcUri, srcParentUri, dstParentUri)
+                val movedUri = DocumentsContract.moveDocument(context.contentResolver, srcUri, srcParentUri, dstParentUri)
+                    ?: throw FileAccessError()
+                val srcName = getDisplayName(item)
+                val dstName = getDisplayName(target)
+                if (srcName != dstName) {
+                    DocumentsContract.renameDocument(context.contentResolver, movedUri, dstName)
+                        ?: throw FileAccessError()
+                }
             } catch (e: FileNotFoundException) {
-                throw ItemNotFoundException()
+                throw ItemNotFoundException(e)
             }
         } else {
             sfa.moveItem(item, target)
@@ -100,16 +117,18 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
         val documentUri = buildHierarchicalDocumentsUri(item)
         try {
             DocumentsContract.renameDocument(context.contentResolver, documentUri, getDisplayName(target))
+                ?: throw FileAccessError()
         } catch (e: FileNotFoundException) {
-            throw ItemNotFoundException()
+            throw ItemNotFoundException(e)
         }
     }
 
     override fun list(uri: Uri): List<SafFastItem> {
         val contentResolver = context.contentResolver
+        val docUri = if (DocumentsContract.isDocumentUri(context, uri)) uri else buildHierarchicalDocumentsUri(uri)
         val childDocsUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-            uri,
-            DocumentsContract.getDocumentId(uri)
+            docUri,
+            DocumentsContract.getDocumentId(docUri)
         )
         val results = ArrayList<SafFastItem>()
 
@@ -222,7 +241,7 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
     }
 
     override fun writeFile(documentUri: Uri, stream: InputStream, len: Long) {
-        sfa.writeFile(documentUri, stream, len)
+        sfa.writeFile(buildHierarchicalDocumentsUri(documentUri), stream, len)
     }
 
     private fun getParent(uri: Uri): Uri = buildHierarchicalDocumentsUri(uri, true)
@@ -250,17 +269,17 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
         }
         if (sep != -1) {
             try {
-                val volume = URLEncoder.encode(path.substring(6, sep + 1), "UTF-8")
-                val pathRaw = path.substring(sep + 1)
-                var mediaPath = pathRaw.replace("/", "%2F")
+                val volume = URLEncoder.encode(path.substring(6, sep + 1), "UTF-8").replace("+", "%20")
+                val pathRaw = path.substring(sep + 1).trimStart('/')
+                var mediaPath = if (pathRaw.isEmpty()) "" else encodeMediaPath(pathRaw)
 
                 if (buildParent) {
                     var parentSep = pathRaw.lastIndexOf('/')
-                    if (parentSep == pathRaw.length - 1) {
+                    if (parentSep == pathRaw.length - 1 && parentSep >= 0) {
                         parentSep = pathRaw.lastIndexOf('/', parentSep - 1)
                     }
-                    mediaPath = if (parentSep != -1) {
-                        pathRaw.substring(0, parentSep).replace("/", "%2F")
+                    mediaPath = if (parentSep > 0) {
+                        encodeMediaPath(pathRaw.substring(0, parentSep))
                     } else {
                         ""
                     }
@@ -283,8 +302,10 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
             path.indexOf('/', 6).also { rootSep = it } != -1
         ) {
             path.substring(rootSep + 1)
-        } else {
+        } else if (segments.isNotEmpty()) {
             segments[segments.size - 1]
+        } else {
+            ""
         }
 
         if (displayName.lastIndexOf('/') == displayName.length - 1 && displayName.isNotEmpty()) {
@@ -302,6 +323,9 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
         var subFolder = DocumentFile.fromTreeUri(context, baseUri)?.uri ?: baseUri
         val path = uri.path ?: return subFolder
         val basePath = baseUri.path ?: ""
+        if (!path.startsWith(basePath)) {
+            throw ItemNotFoundException()
+        }
         val mediaPath = path.substring(basePath.length)
         val directories = mediaPath.split("/")
         for (directory in directories) {
@@ -309,15 +333,22 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
                 continue
             }
             val items = list(subFolder)
+            var matched: Uri? = null
             for (item in items) {
                 if (directory == item.name) {
-                    subFolder = item.uri
+                    matched = item.uri
                     break
                 }
             }
+            subFolder = matched ?: throw ItemNotFoundException()
         }
         return subFolder
     }
+
+    private fun encodeMediaPath(raw: String): String =
+        raw.split("/").joinToString("%2F") { seg ->
+            URLEncoder.encode(seg, "UTF-8").replace("+", "%20")
+        }
 
     companion object {
         private const val TAG = "DocumentsContractAccess"

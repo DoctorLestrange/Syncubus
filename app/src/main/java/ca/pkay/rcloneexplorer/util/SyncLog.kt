@@ -3,11 +3,14 @@ package ca.pkay.rcloneexplorer.util
 import android.content.Context
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.BufferedWriter
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileWriter
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStreamReader
+import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
 
 object SyncLog {
@@ -23,44 +26,52 @@ object SyncLog {
     const val TYPE_ERROR = 0
     const val TYPE_INFO = 1
 
+    private const val MAX_LOG_BYTES = 1024L * 1024L // 1 MiB cap
+    private val fileLock = Any()
+
     @JvmStatic
-    fun getLog(c: Context): ArrayList<JSONObject> {
+    fun getLog(c: Context): ArrayList<JSONObject> = synchronized(fileLock) {
         val log = File(c.filesDir.path, "sync.log")
-        val content = StringBuilder()
+        if (!log.exists()) return@synchronized ArrayList()
+        val jsons = ArrayList<JSONObject>()
         try {
-            InputStreamReader(FileInputStream(log), StandardCharsets.UTF_8).use { reader ->
-                val buffer = CharArray(4096)
-                var numRead: Int
-                while (reader.read(buffer, 0, buffer.size).also { numRead = it } > 0) {
-                    content.append(buffer, 0, numRead)
+            BufferedReader(InputStreamReader(FileInputStream(log), StandardCharsets.UTF_8)).use { reader ->
+                var line: String?
+                while (reader.readLine().also { line = it } != null) {
+                    val text = line ?: continue
+                    if (text.isBlank()) continue
+                    try {
+                        jsons.add(JSONObject(text))
+                    } catch (_: JSONException) {
+                    }
                 }
             }
-        } catch (e: IOException) {
-            e.printStackTrace()
-        }
-
-        val lines = content.toString().split(Regex("\\r?\\n"))
-        val jsons = ArrayList<JSONObject>()
-        for (line in lines) {
-            try {
-                jsons.add(JSONObject(line))
-            } catch (ignored: JSONException) {
-            }
+        } catch (_: IOException) {
         }
         jsons.reverse()
-        return jsons
+        jsons
     }
 
-    private fun appendLog(c: Context, entry: String) {
+    private fun appendLog(c: Context, entry: String) = synchronized(fileLock) {
         val log = File(c.filesDir.path, "sync.log")
         try {
-            FileWriter(log, true).use { writer ->
-                writer.append(System.lineSeparator())
-                writer.append(entry)
+            if (log.exists() && log.length() > MAX_LOG_BYTES) {
+                val tailLines = log.readLines(StandardCharsets.UTF_8)
+                    .filter { it.isNotBlank() }
+                    .takeLast(200)
+                BufferedWriter(OutputStreamWriter(FileOutputStream(log, false), StandardCharsets.UTF_8)).use { writer ->
+                    for (line in tailLines) {
+                        writer.write(line)
+                        writer.newLine()
+                    }
+                }
+            }
+            BufferedWriter(OutputStreamWriter(FileOutputStream(log, true), StandardCharsets.UTF_8)).use { writer ->
+                writer.write(entry)
+                writer.newLine()
                 writer.flush()
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (_: Exception) {
         }
     }
 
@@ -73,8 +84,7 @@ object SyncLog {
             json.put(CONTENT, content)
             json.put(TITLE, title)
             json.put(TYPE, type)
-        } catch (e: JSONException) {
-            e.printStackTrace()
+        } catch (_: JSONException) {
         }
         appendLog(c, json.toString())
         return now
@@ -89,7 +99,7 @@ object SyncLog {
         log(c, title, content, TYPE_INFO)
 
     @JvmStatic
-    fun delete(c: Context) {
+    fun delete(c: Context) = synchronized(fileLock) {
         val log = File(c.filesDir.path, "sync.log")
         if (log.exists()) {
             log.delete()

@@ -135,17 +135,24 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         FLog.d(TAG, "onStartCommand: service onStart()")
+        if (intent == null || VaultManager.isLocked(applicationContext)) {
+            shutdown()
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         isShutdown = false
-        if (intent != null && intent.action == ACTION_STOP_FOREGROUND) {
+        if (intent.action == ACTION_STOP_FOREGROUND) {
             FLog.d(TAG, "Removing foreground service")
             shutdown()
             @Suppress("DEPRECATION")
             stopForeground(true)
-            stopSelf()
+            stopSelf(startId)
         } else {
             showNotification()
         }
-        return super.onStartCommand(intent, flags, startId)
+        return START_NOT_STICKY
     }
 
     private fun showNotification() {
@@ -254,33 +261,46 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
     fun waitOnline(timeout: Long): Boolean {
         var retries = timeout / 150
         while (retries > 0) {
-            synchronized(availableLock) {
-                try {
-                    val rcd = rcloneRcd ?: throw NullPointerException("rcloneRcd is null")
-                    rcd.isOnline()
-                } catch (e: NullPointerException) {
-                    FLog.v(TAG, "rcd not yet online")
+            val rcd = synchronized(availableLock) {
+                if (isShutdown) return false
+                rcloneRcd
+            }
+            if (rcd == null) {
+                FLog.v(TAG, "rcd not yet online")
+                synchronized(availableLock) {
+                    if (isShutdown) return false
                     try {
                         availableLock.wait(150)
-                    } catch (ignored: InterruptedException) {
+                    } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
                         return available
                     }
-                    retries--
-                    continue
-                } catch (e: RcloneRcd.RcdIOException) {
-                    FLog.v(TAG, "rcd not yet online")
-                    try {
-                        availableLock.wait(150)
-                    } catch (ignored: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        return available
-                    }
-                    retries--
-                    continue
                 }
-                available = true
-                return true
+                retries--
+                continue
+            }
+            try {
+                // Never hold availableLock across a blocking HTTP call so shutdown() won't ANR.
+                rcd.isOnline()
+                synchronized(availableLock) {
+                    if (rcloneRcd === rcd && !isShutdown) {
+                        available = true
+                        return true
+                    }
+                    return false
+                }
+            } catch (_: RcloneRcd.RcdIOException) {
+                FLog.v(TAG, "rcd not yet online")
+                synchronized(availableLock) {
+                    if (isShutdown) return false
+                    try {
+                        availableLock.wait(150)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return available
+                    }
+                }
+                retries--
             }
         }
         return available
@@ -293,12 +313,14 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
         }
         var current = rcloneRcd
         if (current == null || !current.isAlive) {
+            synchronized(availableLock) { available = false }
             current?.stopRcd()
             FLog.d(TAG, "Creating rcd process")
             current = RcloneRcd(applicationContext, this)
             current.startRcd()
             rcloneRcd = current
         } else if (current.hasCrashed()) {
+            synchronized(availableLock) { available = false }
             current.stopRcd()
             FLog.d(TAG, "Reviving rclone")
             current = RcloneRcd(applicationContext, this)

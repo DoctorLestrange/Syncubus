@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer
 
 import androidx.annotation.IntDef
 import ca.pkay.rcloneexplorer.util.FLog
+import java.io.EOFException
 import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -135,7 +136,7 @@ class InteractiveRunner(
                                     val action = matchedStep.action
                                     action.onTrigger(content)
                                     val inputStr = action.getInput()
-                                    FLog.d(TAG, "run: entering '%s'", inputStr)
+                                    FLog.d(TAG, "run: entering <redacted>")
                                     stdin.println(inputStr)
                                     stdin.flush()
 
@@ -213,15 +214,45 @@ class InteractiveRunner(
             when (streamType) {
                 Step.STDOUT -> buffer[pos] = readWithTimeout(stdout, timeout)
                 Step.STDERR -> buffer[pos] = readWithTimeout(stderr, timeout)
-                Step.INTERLEAVED -> buffer[pos] =
-                    if (stderr.ready()) readWithTimeout(stderr, timeout) else readWithTimeout(stdout, timeout)
+                Step.INTERLEAVED -> buffer[pos] = readInterleavedWithTimeout(stdout, stderr, timeout)
             }
+        }
+
+        @Throws(IOException::class, TimeoutException::class)
+        private fun readInterleavedWithTimeout(
+            stdout: InputStreamReader,
+            stderr: InputStreamReader,
+            initialTimeout: Long
+        ): Char {
+            if (stderr.ready()) return readNonEofChar(stderr)
+            if (stdout.ready()) return readNonEofChar(stdout)
+            var timeout = initialTimeout
+            while (timeout > 0L) {
+                val startedAt = System.currentTimeMillis()
+                try {
+                    sleep(50L)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IOException("Interactive runner interrupted", e)
+                }
+                if (stderr.ready()) return readNonEofChar(stderr)
+                if (stdout.ready()) return readNonEofChar(stdout)
+                timeout -= System.currentTimeMillis() - startedAt
+            }
+            throw TimeoutException("Could not read char from CLI")
+        }
+
+        @Throws(IOException::class)
+        private fun readNonEofChar(reader: InputStreamReader): Char {
+            val ch = reader.read()
+            if (ch == -1) throw EOFException("Unexpected EOF from CLI process")
+            return ch.toChar()
         }
 
         @Throws(IOException::class, TimeoutException::class)
         private fun readWithTimeout(reader: InputStreamReader, initialTimeout: Long): Char {
             if (reader.ready()) {
-                return reader.read().toChar()
+                return readNonEofChar(reader)
             }
             var timeout = initialTimeout
             while (timeout > 0L) {
@@ -229,10 +260,11 @@ class InteractiveRunner(
                 try {
                     sleep(100L)
                     if (reader.ready()) {
-                        return reader.read().toChar()
+                        return readNonEofChar(reader)
                     }
                 } catch (e: InterruptedException) {
-                    throw IOException()
+                    Thread.currentThread().interrupt()
+                    throw IOException("Interactive runner interrupted", e)
                 }
                 timeout -= System.currentTimeMillis() - startedAt
             }

@@ -1,9 +1,8 @@
-@file:Suppress("DEPRECATION")
-
 package ca.pkay.rcloneexplorer.Services
 
-import android.app.IntentService
+import android.app.Service
 import android.content.Intent
+import android.os.IBinder
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
@@ -11,86 +10,125 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.util.FLog
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
-class ThumbnailsLoadingService : IntentService("ca.pkay.rcexplorer.ThumbnailLoadingService") {
+class ThumbnailsLoadingService : Service() {
     private lateinit var rclone: Rclone
+    private val sessionSeq = AtomicInteger(0)
 
     @Volatile
-    private var process: Process? = null
+    private var destroyed = false
 
     override fun onCreate() {
         super.onCreate()
+        destroyed = false
         rclone = Rclone(this)
     }
 
-    override fun onHandleIntent(intent: Intent?) {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null || VaultManager.isLocked(this)) {
-            return
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
+        @Suppress("DEPRECATION")
         val remote = intent.getParcelableExtra<RemoteItem>(REMOTE_ARG)
         val rawHiddenPath = intent.getStringExtra(HIDDEN_PATH)
         if (remote == null || rawHiddenPath.isNullOrEmpty()) {
-            FLog.e(TAG, "onHandleIntent: missing remote or hidden path argument")
-            return
+            FLog.e(TAG, "onStartCommand: missing remote or hidden path argument")
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
         val hiddenPath = "/$rawHiddenPath/${remote.name}"
         val serverPort = intent.getIntExtra(SERVER_PORT, 29179)
-        FLog.d(TAG, "onHandleIntent: hiddenPath=%s", hiddenPath)
-        val started = rclone.serve(
-            Rclone.SERVE_PROTOCOL_HTTP,
-            serverPort,
-            false,
-            null,
-            null,
-            remote,
-            "",
-            hiddenPath
-        )
-        process = started
-        if (started != null) {
-            Thread {
+        FLog.d(TAG, "onStartCommand: hiddenPath=%s", hiddenPath)
+
+        // Immediately stop any previous thumbnail server instead of stalling behind IntentService queue.
+        stopActiveProcess()
+        val mySession = sessionSeq.incrementAndGet()
+        val loggingEnabled = PreferenceManager.getDefaultSharedPreferences(this)
+            .getBoolean(getString(R.string.pref_key_logs), false)
+
+        Thread({
+            val started = rclone.serve(
+                Rclone.SERVE_PROTOCOL_HTTP,
+                serverPort,
+                false,
+                null,
+                null,
+                remote,
+                "",
+                hiddenPath
+            )
+            if (started == null) {
+                if (sessionSeq.get() == mySession) stopSelf(startId)
+                return@Thread
+            }
+            if (destroyed || sessionSeq.get() != mySession || VaultManager.isLocked(applicationContext)) {
+                try {
+                    started.destroy()
+                } catch (_: Exception) {
+                }
+                return@Thread
+            }
+            activeProcessRef.set(started)
+            Thread({
                 val buf = ByteArray(4096)
                 try {
-                    while (started.inputStream.read(buf) != -1) {
+                    started.inputStream.use { s ->
+                        while (s.read(buf) != -1) {
+                        }
                     }
-                } catch (ignored: IOException) {
+                } catch (_: IOException) {
                 }
-            }.apply {
+            }, "rclone-thumb-out").apply {
                 isDaemon = true
                 start()
             }
-            try {
-                if (PreferenceManager.getDefaultSharedPreferences(this)
-                        .getBoolean(getString(R.string.pref_key_logs), false)
-                ) {
-                    Thread { rclone.logErrorOutput(started) }.apply {
-                        isDaemon = true
-                        start()
-                    }
-                } else {
-                    Thread {
-                        val buf = ByteArray(4096)
-                        try {
-                            while (started.errorStream.read(buf) != -1) {
-                            }
-                        } catch (ignored: IOException) {
-                        }
-                    }.apply {
-                        isDaemon = true
-                        start()
-                    }
+            if (loggingEnabled) {
+                Thread({ rclone.logErrorOutput(started) }, "rclone-thumb-err").apply {
+                    isDaemon = true
+                    start()
                 }
-                started.waitFor()
-            } catch (e: InterruptedException) {
-                FLog.e(TAG, "onHandleIntent: error waiting for process", e)
-                started.destroy()
+            } else {
+                Thread({
+                    val buf = ByteArray(4096)
+                    try {
+                        started.errorStream.use { s ->
+                            while (s.read(buf) != -1) {
+                            }
+                        }
+                    } catch (_: IOException) {
+                    }
+                }, "rclone-thumb-err").apply {
+                    isDaemon = true
+                    start()
+                }
             }
+            try {
+                started.waitFor()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                started.destroy()
+            } finally {
+                activeProcessRef.compareAndSet(started, null)
+                if (sessionSeq.get() == mySession) stopSelf(startId)
+            }
+        }, "rclone-thumbnails").apply {
+            isDaemon = true
+            start()
         }
+
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        destroyed = true
+        sessionSeq.incrementAndGet()
+        stopActiveProcess()
         super.onDestroy()
-        process?.destroy()
     }
 
     companion object {
@@ -98,5 +136,15 @@ class ThumbnailsLoadingService : IntentService("ca.pkay.rcexplorer.ThumbnailLoad
         const val REMOTE_ARG = "ca.pkay.rcexplorer.ThumbnailsLoadingService.REMOTE_ARG"
         const val HIDDEN_PATH = "ca.pkay.rcexplorer.ThumbnailsLoadingService.HIDDEN_PATH"
         const val SERVER_PORT = "ca.pkay.rcexplorer.ThumbnailsLoadingService.PORT"
+
+        private val activeProcessRef = AtomicReference<Process?>(null)
+
+        fun stopActiveProcess() {
+            val existing = activeProcessRef.getAndSet(null) ?: return
+            try {
+                existing.destroy()
+            } catch (_: Exception) {
+            }
+        }
     }
 }

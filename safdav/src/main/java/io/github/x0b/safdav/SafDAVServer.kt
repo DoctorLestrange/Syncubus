@@ -48,7 +48,7 @@ class SafDAVServer : NanoHTTPD {
         }
         return when (session.method) {
             // reading methods
-            Method.GET -> onGet(session)
+            Method.GET, Method.HEAD -> onGet(session)
             Method.PROPFIND -> onPropFind(session)
             // writing methods
             Method.PROPPATCH -> onPropPatch(session)
@@ -117,22 +117,35 @@ class SafDAVServer : NanoHTTPD {
         return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "Internal Error")
     }
 
-    private fun notImplementedResponse(session: IHTTPSession, signature: String): Response? {
+    private fun notImplementedResponse(session: IHTTPSession, signature: String): Response {
         Log.e(
             TAG,
             "$signature: Request { method ${session.method}, uri: ${session.uri}, headers: ${session.headers}"
         )
         Log.e(TAG, "$signature: not implemented", Exception("Stack Trace"))
-        return null
+        return newFixedLengthResponse(Response.Status.NOT_IMPLEMENTED, "text/plain", "Not Implemented")
     }
 
     protected fun onGet(session: IHTTPSession): Response {
         val requestUri = session.uri
-        val uri = paths.getUriByMappedPath(requestUri)
+        val uri = try {
+            paths.getUriByMappedPath(requestUri)
+        } catch (e: ItemNotFoundException) {
+            return notFound("onGet")
+        } catch (e: IllegalArgumentException) {
+            return badRequest("onGet")
+        }
         val file = try {
             itemAccess.readMeta(uri)
         } catch (e: ItemNotFoundException) {
             return notFound("onGet")
+        } catch (e: SafException) {
+            return internalError("onGet")
+        }
+        if (session.method == Method.HEAD) {
+            return newFixedLengthResponse(Response.Status.OK, file.contentType, "").apply {
+                addHeader("Content-Length", file.length.toString())
+            }
         }
         val stream = itemAccess.readFile(file)
         return if (stream != null) {
@@ -171,10 +184,10 @@ class SafDAVServer : NanoHTTPD {
         }
         var requestUri = session.uri
         if (!requestUri.contains(SafConstants.SAF_REMOTE_URL)) {
-            requestUri = SafConstants.SAF_REMOTE_URL + requestUri.substring(1)
+            requestUri = SafConstants.SAF_REMOTE_URL + requestUri.removePrefix("/")
         }
 
-        val responseXml = respSerializer.propFindSerialize(directory, requestUri)
+        val responseXml = respSerializer.propFindSerialize(directory, requestUri, depth)
         return okXml(responseXml, "onPropFind")
     }
 
@@ -248,6 +261,9 @@ class SafDAVServer : NanoHTTPD {
             try {
                 item = itemAccess.readMeta(uri)
                 itemAccess.writeFile(uri, inputStream, length)
+                val updated = itemAccess.readMeta(uri)
+                val etag = "\"${updated.eTag}\""
+                return noContent("onPut").apply { addHeader("etag", etag) }
             } catch (e: ItemNotFoundException) {
                 item = itemAccess.createFile(uri, name, mime, inputStream, length)
                 val etag = "\"${item.eTag}\""
@@ -256,8 +272,6 @@ class SafDAVServer : NanoHTTPD {
         } catch (e: SafException) {
             return internalError("onPut")
         }
-        val etag = "\"${item.eTag}\""
-        return created("onPut").apply { addHeader("etag", etag) }
     }
 
     protected fun onCopy(session: IHTTPSession): Response? =
@@ -265,22 +279,46 @@ class SafDAVServer : NanoHTTPD {
 
     protected fun onMove(session: IHTTPSession): Response {
         val path = session.uri
-        val src = paths.getUriByMappedPath(path)
+        val src = try {
+            paths.getUriByMappedPath(path)
+        } catch (e: ItemNotFoundException) {
+            return notFound("onMove")
+        } catch (e: IllegalArgumentException) {
+            return badRequest("onMove")
+        }
         val noOverwrite = session.headers["overwrite"] == "F"
         val destination = session.headers["destination"] ?: return badRequest("onMove")
-        val dst = paths.getUriByMappedPath(destination.substring(SafConstants.SAF_REMOTE_URL.length - 1))
+        val dstPath = Uri.parse(destination).path ?: return badRequest("onMove")
+        val dst = try {
+            paths.getUriByMappedPath(dstPath)
+        } catch (e: ItemNotFoundException) {
+            return forbidden("onMove")
+        } catch (e: IllegalArgumentException) {
+            return badRequest("onMove")
+        }
 
         val exists = try {
             itemAccess.readMeta(dst)
             true
         } catch (e: ItemNotFoundException) {
             false
+        } catch (e: SafException) {
+            return internalError("onMove")
         }
         if (noOverwrite && exists) {
             return preconditionFailed("onMove")
         }
 
-        itemAccess.moveItem(src, dst)
+        try {
+            if (exists) {
+                itemAccess.deleteItem(dst)
+            }
+            itemAccess.moveItem(src, dst)
+        } catch (e: ItemNotFoundException) {
+            return notFound("onMove")
+        } catch (e: SafException) {
+            return internalError("onMove")
+        }
 
         return if (exists) {
             noContent("onMove")

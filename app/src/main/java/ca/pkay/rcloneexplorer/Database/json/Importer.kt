@@ -15,12 +15,10 @@ object Importer {
         val tasks = createTasklist(json)
 
         val dbHandler = DatabaseHandler(context)
-        dbHandler.deleteEveryting()
-        for (task in tasks) {
-            dbHandler.createTaskWithId(task)
-        }
-        for (trigger in triggers) {
-            dbHandler.createTriggerWithId(trigger)
+        try {
+            dbHandler.replaceAllInTransaction(tasks, triggers)
+        } finally {
+            dbHandler.close()
         }
     }
 

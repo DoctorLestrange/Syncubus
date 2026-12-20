@@ -15,19 +15,24 @@ object SafAccessProvider {
     private const val PREF_KEY_SAF_USER = "io.github.x0b.safdav.safDavUser"
     private const val PREF_KEY_SAF_PASS = "io.github.x0b.safdav.safDavPass"
 
+    @Volatile
     private var davServer: SafDAVServer? = null
+    @Volatile
     private var directServer: SafDirectServer? = null
+    @Volatile
     private var user: String? = null
+    @Volatile
     private var password: String? = null
 
     @JvmStatic
     @Synchronized
     @Throws(IOException::class)
     fun getServer(context: Context): SafDAVServer {
+        val appCtx = context.applicationContext
         var server = davServer
         if (server == null) {
-            initAuth(context)
-            server = SafDAVServer(SafConstants.SAF_REMOTE_PORT, user ?: "dav", password ?: "", context)
+            initAuth(appCtx)
+            server = SafDAVServer(SafConstants.SAF_REMOTE_PORT, user ?: "dav", password ?: "", appCtx)
             server.start()
             davServer = server
         }
@@ -35,8 +40,9 @@ object SafAccessProvider {
     }
 
     @SuppressLint("ApplySharedPref")
+    @Synchronized
     private fun initAuth(context: Context) {
-        val preferences = PreferenceManager.getDefaultSharedPreferences(context)
+        val preferences = PreferenceManager.getDefaultSharedPreferences(context.applicationContext)
         if (preferences.contains(PREF_KEY_SAF_PASS) && preferences.contains(PREF_KEY_SAF_USER)) {
             password = preferences.getString(PREF_KEY_SAF_PASS, "")
             user = preferences.getString(PREF_KEY_SAF_USER, "dav")
@@ -55,22 +61,26 @@ object SafAccessProvider {
     }
 
     @JvmStatic
+    @Synchronized
     fun getDirectServer(context: Context): SafDirectServer {
+        val appCtx = context.applicationContext
         var server = directServer
         if (server == null) {
-            server = SafDirectServer(context)
+            server = SafDirectServer(appCtx)
             directServer = server
         }
         return server
     }
 
     @JvmStatic
+    @Synchronized
     fun getUser(context: Context): String? {
         initAuth(context)
         return user
     }
 
     @JvmStatic
+    @Synchronized
     fun getPassword(context: Context): String? {
         initAuth(context)
         return password

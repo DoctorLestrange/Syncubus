@@ -8,14 +8,13 @@ import io.github.x0b.safdav.file.SafItem
  * Serializes folder/file metadata into WebDAV XML files
  */
 class XmlResponseSerialization {
-    private var timings: TimingLogger? = null
 
     /**
-     * Serializes a directory-like document file. Currently only depth=1 is supported.
+     * Serializes a directory-like document file. Supports depth=0 and depth=1.
      */
-    fun propFindSerialize(item: SafItem, baseUrl: String): String {
+    @JvmOverloads
+    fun propFindSerialize(item: SafItem, baseUrl: String, depth: Int = 1): String {
         val logger = TimingLogger(TAG, "propSerializer")
-        timings = logger
         var resolvedBaseUrl = baseUrl
         val b = StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">")
         logger.addSplit("onBeforeWriteCollection")
@@ -23,7 +22,8 @@ class XmlResponseSerialization {
             Log.w(TAG, "Base Url was: $resolvedBaseUrl, appended '/'")
             resolvedBaseUrl += "/"
         }
-        writeResponseElement(b, item, 1, resolvedBaseUrl, item.isCollection)
+        val clampedDepth = depth.coerceIn(0, 1)
+        writeResponseElement(b, item, clampedDepth, resolvedBaseUrl, item.isCollection, logger)
         logger.addSplit("onAfterWriteCollection")
         b.append("</D:multistatus>")
         logger.dumpToLog()
@@ -35,12 +35,13 @@ class XmlResponseSerialization {
         child: SafItem,
         depth: Int,
         baseUrl: String,
-        flattenUrl: Boolean
+        flattenUrl: Boolean,
+        logger: TimingLogger
     ) {
         if (child.isCollection) {
-            writeCollection(sb, child, depth, baseUrl, flattenUrl)
+            writeCollection(sb, child, depth, baseUrl, flattenUrl, logger)
         } else {
-            writeElement(sb, child, baseUrl)
+            writeElement(sb, child, baseUrl, logger)
         }
     }
 
@@ -49,9 +50,10 @@ class XmlResponseSerialization {
         child: SafItem,
         depth: Int,
         baseUrl: String,
-        flattenUrl: Boolean
+        flattenUrl: Boolean,
+        logger: TimingLogger
     ) {
-        timings?.addSplit("writing collection")
+        logger.addSplit("writing collection")
         sb.append("<D:response><D:href>")
             .append(xmlEscape(baseUrl))
             .append(if (flattenUrl && depth == 1) "" else xmlEscape(child.link))
@@ -68,15 +70,15 @@ class XmlResponseSerialization {
             .append(child.creationDate)
             .append("</D:creationdate><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response>")
         if (depth >= 1 && child.isCollection) {
-            timings?.addSplit("writing child")
+            logger.addSplit("writing child")
             for (grandChild in child.children) {
-                writeResponseElement(sb, grandChild, depth - 1, baseUrl, flattenUrl)
+                writeResponseElement(sb, grandChild, depth - 1, baseUrl, flattenUrl, logger)
             }
         }
     }
 
-    private fun writeElement(sb: StringBuilder, child: SafItem, baseUrl: String) {
-        timings?.addSplit("start:child")
+    private fun writeElement(sb: StringBuilder, child: SafItem, baseUrl: String, logger: TimingLogger) {
+        logger.addSplit("start:child")
         sb.append("<D:response><D:href>")
             .append(xmlEscape(baseUrl))
             .append(xmlEscape(child.link))
@@ -95,7 +97,7 @@ class XmlResponseSerialization {
             .append("</D:getcontentlength><D:iscollection>0</D:iscollection><D:creationdate>")
             .append(child.creationDate)
             .append("</D:creationdate><D:resourcetype/></D:prop></D:propstat></D:response>")
-        timings?.addSplit("end:child")
+        logger.addSplit("end:child")
     }
 
     private fun xmlEscape(input: String?): String {
