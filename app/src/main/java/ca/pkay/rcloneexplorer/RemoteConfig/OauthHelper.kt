@@ -181,7 +181,7 @@ object OauthHelper {
         VaultManager.isExternalFlowActive = true
 
         val process = try {
-            rclone.reconnectRemote(remoteItem)
+            rclone.reconnectRemoteOauth(remoteItem, useBrowser, manualToken)
         } catch (e: Exception) {
             FLog.e(TAG, "reconnectWithOauth: failed to spawn rclone", e)
             null
@@ -220,13 +220,14 @@ object OauthHelper {
             }
         }
 
-        fun handlePrompt(promptBuffer: StringBuilder) {
+        fun handlePrompt(promptBuffer: StringBuilder, lineText: String) {
             synchronized(promptLock) {
                 val lower = promptBuffer.toString().lowercase()
+                val lowerLine = lineText.lowercase().trim()
+                // On non-TTY pipes, rclone v1.76.1 omits "y/n>" and reads straight after "n) No\n"
+                val atConfirmPrompt = lowerLine == "n) no" || lowerLine.endsWith("y/n>") || lower.contains("y/n>")
                 when {
-                    // rclone v1.76+: "Token already configured - replace it?"
-                    // older rclone:  "Already have a token - refresh?"
-                    lower.contains("y/n>") &&
+                    atConfirmPrompt &&
                         (lower.contains("token already configured") ||
                             lower.contains("already have a token") ||
                             lower.contains("replace it?") ||
@@ -235,20 +236,18 @@ object OauthHelper {
                         sendLine("y", "refresh_token=y", promptBuffer)
                     }
 
-                    // "Use web browser to automatically authenticate rclone with remote?"
-                    lower.contains("y/n>") &&
+                    atConfirmPrompt &&
                         (lower.contains("use web browser") || lower.contains("use auto config")) &&
                         answeredAutoConfig.compareAndSet(false, true) -> {
                         val answer = if (useBrowser) "y" else "n"
                         sendLine(answer, "auto_config=$answer", promptBuffer)
                     }
 
-                    // Manual headless token/code prompt
                     !useBrowser &&
-                        (lower.contains("config_token>") ||
-                            lower.contains("config_verification_code>") ||
-                            lower.contains("verification code") ||
-                            lower.contains("paste the result")) &&
+                        (lowerLine.contains("config_token>") ||
+                            lowerLine.contains("config_verification_code>") ||
+                            lowerLine.contains("then paste the result") ||
+                            lowerLine.contains("paste the code here")) &&
                         answeredToken.compareAndSet(false, true) -> {
                         val token = manualToken?.trim().orEmpty()
                         if (token.isNotEmpty()) {
@@ -258,7 +257,8 @@ object OauthHelper {
                         }
                     }
 
-                    lower.contains("onedrive personal or business") &&
+                    (lowerLine.contains("onedrive personal or business") || lower.contains("onedrive personal or business")) &&
+                        lowerLine.startsWith("your choice") &&
                         answeredOneDriveType.compareAndSet(false, true) -> {
                         sendLine("onedrive", "onedrive_type=onedrive", promptBuffer)
                     }
@@ -268,13 +268,13 @@ object OauthHelper {
                         sendLine("0", "onedrive_drive=0", promptBuffer)
                     }
 
-                    lower.contains("y/n>") &&
+                    atConfirmPrompt &&
                         (lower.contains("shared drive") || lower.contains("team drive")) &&
                         answeredTeamDrive.compareAndSet(false, true) -> {
                         sendLine("n", "team_drive=n", promptBuffer)
                     }
 
-                    lower.contains("y/n>") &&
+                    atConfirmPrompt &&
                         (lower.contains("keep this") || lower.contains("found drive") || lower.contains("is that okay")) &&
                         answeredKeep.compareAndSet(false, true) -> {
                         sendLine("y", "keep=y", promptBuffer)
@@ -326,11 +326,12 @@ object OauthHelper {
                                             }
                                         }
                                     }
+                                    handlePrompt(recent, line)
                                 }
                             } else if (ch != '\r') {
                                 lineBuf.append(ch)
                                 if (ch == '>') {
-                                    handlePrompt(recent)
+                                    handlePrompt(recent, lineBuf.toString())
                                 }
                             }
                         }

@@ -1033,6 +1033,34 @@ class Rclone(private val context: Context) {
         }
     }
 
+    /**
+     * Re-authenticates [remoteItem] using `rclone config update` with pre-answered ephemeral
+     * `config_*` choices so non-TTY Android pipes never hang waiting for interactive `y/n>` prompts.
+     */
+    fun reconnectRemoteOauth(
+        remoteItem: RemoteItem,
+        useBrowser: Boolean,
+        manualToken: String? = null
+    ): Process? {
+        val command = if (useBrowser) {
+            createCommand(
+                "config", "update", remoteItem.name,
+                "config_refresh_token=true",
+                "config_is_local=true"
+            )
+        } else if (!manualToken.isNullOrBlank()) {
+            createCommand("config", "update", remoteItem.name, "token=${manualToken.trim()}")
+        } else {
+            createCommand("config", "reconnect", "${remoteItem.name}:")
+        }
+        return try {
+            getRuntimeProcess(command, getRcloneEnv())
+        } catch (e: IOException) {
+            FLog.e(TAG, "reconnectRemoteOauth: error starting rclone", e)
+            null
+        }
+    }
+
     fun aboutRemote(remoteItem: RemoteItem): AboutResult {
         val command = createCommand("about", "--json", "${remoteItem.name}:")
         val output = StringBuilder()
