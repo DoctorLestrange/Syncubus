@@ -15,7 +15,7 @@ class DeleteWorkerNotification(var context: Context) : WorkerNotification(contex
     override val initialTitle = string(R.string.worker_deleting_initialtitle)
     override val serviceOngoingTitle = initialTitle
     override val serviceFailed = string(R.string.worker_deleting_failed)
-    override val serviceCancelled = "unused"
+    override val serviceCancelled = string(R.string.operation_failed_cancelled)
     override val serviceSuccess = string(R.string.worker_deleting_success)
 
     // use only a single channel

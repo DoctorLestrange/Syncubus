@@ -9,9 +9,13 @@ import androidx.work.WorkRequest
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
 import java.util.Random
+import kotlin.math.abs
 
 class SyncManager(private var mContext: Context) {
 
+    companion object {
+        const val TAG_SYNC = "syncubus_sync_work"
+    }
 
     fun queue(trigger: Trigger) {
         queue(trigger.triggerTarget)
@@ -28,19 +32,22 @@ class SyncManager(private var mContext: Context) {
         data.putLong(SyncWorker.TASK_ID, taskID)
 
         uploadWorkRequest.setInputData(data.build())
+        uploadWorkRequest.addTag(TAG_SYNC)
         uploadWorkRequest.addTag(taskID.toString())
         work(uploadWorkRequest.build())
     }
 
     fun queueEphemeral(task: Task) {
-
-        task.id = Random().nextLong()
+        // Keep ephemeral task IDs strictly negative so they never collide with DB task IDs or show Retry.
+        val raw = Random().nextLong()
+        task.id = if (raw == Long.MIN_VALUE) -1L else -abs(raw).coerceAtLeast(1L)
         val uploadWorkRequest = OneTimeWorkRequestBuilder<SyncWorker>()
 
         val data = Data.Builder()
         data.putString(SyncWorker.TASK_EPHEMERAL, task.asJSON().toString())
 
         uploadWorkRequest.setInputData(data.build())
+        uploadWorkRequest.addTag(TAG_SYNC)
         uploadWorkRequest.addTag(task.id.toString())
         work(uploadWorkRequest.build())
     }
@@ -52,15 +59,11 @@ class SyncManager(private var mContext: Context) {
 
     fun cancel() {
         WorkManager.getInstance(mContext)
-            .cancelAllWork()
+            .cancelAllWorkByTag(TAG_SYNC)
     }
-    fun cancel(tag: String) {
 
-        //Intent syncIntent = new Intent(context, SyncService.class);
-        //syncIntent.setAction(TASK_CANCEL_ACTION);
-        //syncIntent.putExtra(EXTRA_TASK_ID, intent.getLongExtra(EXTRA_TASK_ID, -1));
-        //context.startService(syncIntent);
-        Log.e("TAG", "CANCEL"+tag)
+    fun cancel(tag: String) {
+        Log.d("SyncManager", "CANCEL $tag")
         WorkManager
             .getInstance(mContext)
             .cancelAllWorkByTag(tag)

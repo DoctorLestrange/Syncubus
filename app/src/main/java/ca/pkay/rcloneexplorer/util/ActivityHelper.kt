@@ -77,11 +77,12 @@ object ActivityHelper {
         } else {
             context.getString(R.string.no_app_found_for_this_link)
         }
-        val errorToast = Toasty.error(context, errorMessage, Toast.LENGTH_LONG, true)
         if (main == Looper.myLooper()) {
-            errorToast.show()
+            Toasty.error(context, errorMessage, Toast.LENGTH_LONG, true).show()
         } else {
-            Handler(main).post { errorToast.show() }
+            Handler(main).post {
+                Toasty.error(context.applicationContext, errorMessage, Toast.LENGTH_LONG, true).show()
+            }
         }
     }
 

@@ -113,21 +113,22 @@ class TriggerService() : Service() {
         am.cancel(getIntent(triggerID))
     }
 
-    private fun startTask(trigger: Trigger) {
-        val day = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 2
-        val skipBecauseOfWeekday = if (day == -1) {
-            !trigger.isEnabledAtDay(6)
-        } else {
-            !trigger.isEnabledAtDay(day)
+    internal fun startTask(trigger: Trigger) {
+        if (trigger.type == Trigger.TRIGGER_TYPE_SCHEDULE) {
+            val day = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 2
+            val skipBecauseOfWeekday = if (day == -1) {
+                !trigger.isEnabledAtDay(6)
+            } else {
+                !trigger.isEnabledAtDay(day)
+            }
+            if (skipBecauseOfWeekday) return
         }
-        if (skipBecauseOfWeekday) return
         SyncManager(serviceContext).queue(trigger)
     }
 
     private fun getIntent(triggerId: Long): PendingIntent {
         val i = Intent(serviceContext, TriggerReciever::class.java).apply {
             action = TRIGGER_RECIEVE
-            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra(TRIGGER_ID, triggerId)
         }
         return PendingIntent.getBroadcast(
@@ -165,7 +166,11 @@ class TriggerService() : Service() {
             return START_NOT_STICKY
         }
 
-        val t = dbHandler.getTrigger(id)
+        val t = try {
+            dbHandler.getTrigger(id)
+        } finally {
+            dbHandler.close()
+        }
         if (t == null) {
             @Suppress("DEPRECATION")
             stopForeground(true)

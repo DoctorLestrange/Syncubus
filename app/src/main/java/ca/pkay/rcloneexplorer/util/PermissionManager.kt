@@ -29,9 +29,16 @@ class PermissionManager(private var mContext: Context) {
         private const val REQ_ALL_FILES_ACCESS = 3101
 
         fun getNotificationSettingsIntent(context: Context): Intent {
-            return Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            } else {
+                Intent("android.settings.APP_NOTIFICATION_SETTINGS")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra("app_package", context.packageName)
+                    .putExtra("app_uid", context.applicationInfo.uid)
+            }
         }
     }
 
@@ -131,7 +138,7 @@ class PermissionManager(private var mContext: Context) {
     fun registerInitialRequestNotificationPermission(activity: AppCompatActivity): ActivityResultLauncher<String> {
         return activity.registerForActivityResult(
             ActivityResultContracts.RequestPermission()) { granted ->
-            Log.e(tag(), "granted")
+            FLog.d(tag(), "POST_NOTIFICATIONS granted=$granted")
         }
     }
 }

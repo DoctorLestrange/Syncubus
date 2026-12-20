@@ -35,6 +35,9 @@ class ReportNotifications(var mContext: Context) {
         val NOTIFICATION_CACHE_FAIL_PREFERENCE = stringPreferencesKey("NOTIFICATION_CACHE_FAIL")
         val NOTIFICATION_LAST_SUCCESS_ID_PREFERENCE = intPreferencesKey("NOTIFICATION_LAST_SUCCESS_ID")
         val NOTIFICATION_LAST_FAIL_ID_PREFERENCE = intPreferencesKey("NOTIFICATION_LAST_FAIL_ID")
+        val NOTIFICATION_COUNT_SUCCESS_PREFERENCE = intPreferencesKey("NOTIFICATION_COUNT_SUCCESS")
+        val NOTIFICATION_COUNT_FAIL_PREFERENCE = intPreferencesKey("NOTIFICATION_COUNT_FAIL")
+        private val reportLock = Any()
     }
 
     fun lastSuccededNotification(id: Int) {
@@ -51,22 +54,24 @@ class ReportNotifications(var mContext: Context) {
         notificationManager.cancel(prefMap[NOTIFICATION_LAST_SUCCESS_ID_PREFERENCE] ?: 0)
     }
 
-    fun addToSuccessReport(title: String, line: String): String {
+    fun addToSuccessReport(title: String, line: String): Pair<String, Int> = synchronized(reportLock) {
         val content = "$title: $line\n"
         var updated = content
+        var count = 1
         runBlocking {
             mContext.dataStore.edit { settings ->
                 val current = settings[NOTIFICATION_CACHE_SUCCESS_PREFERENCE] ?: ""
                 updated = content + current
+                count = (settings[NOTIFICATION_COUNT_SUCCESS_PREFERENCE] ?: 0) + 1
                 settings[NOTIFICATION_CACHE_SUCCESS_PREFERENCE] = updated
+                settings[NOTIFICATION_COUNT_SUCCESS_PREFERENCE] = count
             }
         }
-        return updated
+        Pair(updated, count)
     }
 
     fun showSuccessReport(title: String, line: String) {
-        val notificationContent = addToSuccessReport(title, line)
-        val count = notificationContent.lines().count { it.isNotBlank() }
+        val (notificationContent, count) = addToSuccessReport(title, line)
 
         val builder = NotificationCompat.Builder(mContext, CHANNEL_REPORT_ID)
             .setSmallIcon(R.drawable.ic_twotone_cloud_done_24)
@@ -95,22 +100,24 @@ class ReportNotifications(var mContext: Context) {
         notificationManager.cancel(prefMap[NOTIFICATION_LAST_FAIL_ID_PREFERENCE] ?: 0)
     }
 
-    fun addToFailureReport(title: String, line: String): String {
+    fun addToFailureReport(title: String, line: String): Pair<String, Int> = synchronized(reportLock) {
         val content = "$title: $line\n"
         var updated = content
+        var count = 1
         runBlocking {
             mContext.dataStore.edit { settings ->
                 val current = settings[NOTIFICATION_CACHE_FAIL_PREFERENCE] ?: ""
                 updated = content + current
+                count = (settings[NOTIFICATION_COUNT_FAIL_PREFERENCE] ?: 0) + 1
                 settings[NOTIFICATION_CACHE_FAIL_PREFERENCE] = updated
+                settings[NOTIFICATION_COUNT_FAIL_PREFERENCE] = count
             }
         }
-        return updated
+        Pair(updated, count)
     }
 
     fun showFailReport(title: String, line: String) {
-        val notificationContent = addToFailureReport(title, line)
-        val count = notificationContent.lines().count { it.isNotBlank() }
+        val (notificationContent, count) = addToFailureReport(title, line)
 
         val builder = NotificationCompat.Builder(mContext, CHANNEL_REPORT_ID)
             .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
@@ -136,15 +143,15 @@ class ReportNotifications(var mContext: Context) {
         )
     }
 
-    fun getFailures(): Int {
+    fun getFailures(): Int = synchronized(reportLock) {
         val prefMap = runBlocking { mContext.dataStore.data.first() }
-        val notificationContent = prefMap[NOTIFICATION_CACHE_FAIL_PREFERENCE] ?: ""
-        return notificationContent.lines().count { it.isNotBlank() }
+        prefMap[NOTIFICATION_COUNT_FAIL_PREFERENCE]
+            ?: (prefMap[NOTIFICATION_CACHE_FAIL_PREFERENCE] ?: "").lines().count { it.isNotBlank() }
     }
 
-    fun getSucesses(): Int {
+    fun getSucesses(): Int = synchronized(reportLock) {
         val prefMap = runBlocking { mContext.dataStore.data.first() }
-        val notificationContent = prefMap[NOTIFICATION_CACHE_SUCCESS_PREFERENCE] ?: ""
-        return notificationContent.lines().count { it.isNotBlank() }
+        prefMap[NOTIFICATION_COUNT_SUCCESS_PREFERENCE]
+            ?: (prefMap[NOTIFICATION_CACHE_SUCCESS_PREFERENCE] ?: "").lines().count { it.isNotBlank() }
     }
 }
