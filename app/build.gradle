@@ -209,9 +209,6 @@ dependencies {
     // Splash screen
     implementation("androidx.core:core-splashscreen:1.0.1")
 
-    // Updates
-    implementation 'com.github.Sharkaboi:AppUpdateChecker:v1.0.5'
-
     // Password Vault (Argon2id KDF - pure Java, API 23+)
     implementation 'org.bouncycastle:bcprov-jdk18on:1.78.1'
     implementation 'androidx.lifecycle:lifecycle-process:2.7.0'

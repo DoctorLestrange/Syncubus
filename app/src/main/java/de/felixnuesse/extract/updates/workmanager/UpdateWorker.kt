@@ -7,18 +7,80 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.R
-import com.sharkaboi.appupdatechecker.AppUpdateChecker
-import com.sharkaboi.appupdatechecker.models.AppUpdateCheckerException
-import com.sharkaboi.appupdatechecker.models.UpdateResult
-import com.sharkaboi.appupdatechecker.sources.github.GithubTagSource
-import com.sharkaboi.appupdatechecker.versions.DefaultStringVersionComparator
-import com.sharkaboi.appupdatechecker.versions.VersionComparator
 import de.felixnuesse.extract.extensions.tag
 import de.felixnuesse.extract.notifications.AppUpdateNotification
-import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 class UpdateWorker(private var mContext: Context, workerParams: WorkerParameters) :
     Worker(mContext, workerParams) {
+
+    data class ReleaseInfo(val version: String, val releaseNotes: String)
+
+    companion object {
+        private const val LATEST_RELEASE_URL =
+            "https://api.github.com/repos/DoctorLestrange/Syncubus/releases/latest"
+
+        private val httpClient: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .build()
+
+        internal fun parseLatestRelease(json: String): ReleaseInfo? {
+            val obj = JSONObject(json)
+            if (obj.optBoolean("draft", false) || obj.optBoolean("prerelease", false)) {
+                return null
+            }
+            val rawTag = obj.optString("tag_name", "").trim()
+            if (rawTag.isEmpty()) {
+                return null
+            }
+            val cleanVersion = rawTag.removePrefix("v").removePrefix("V").trim()
+            if (cleanVersion.isEmpty()) {
+                return null
+            }
+            val notes = if (obj.isNull("body")) "" else obj.optString("body", "")
+            return ReleaseInfo(version = cleanVersion, releaseNotes = notes)
+        }
+
+        internal fun isNewerVersion(currentVersion: String, candidateVersion: String): Boolean {
+            val currentParts = parseVersionParts(currentVersion) ?: return false
+            val candidateParts = parseVersionParts(candidateVersion) ?: return false
+            val maxLen = maxOf(currentParts.size, candidateParts.size)
+            for (i in 0 until maxLen) {
+                val cur = currentParts.getOrElse(i) { 0 }
+                val cand = candidateParts.getOrElse(i) { 0 }
+                if (cand != cur) {
+                    return cand > cur
+                }
+            }
+            return false
+        }
+
+        private fun parseVersionParts(version: String): List<Int>? {
+            val normalized = version.trim()
+                .removePrefix("v")
+                .removePrefix("V")
+                .substringBefore('-')
+                .substringBefore('+')
+                .trim()
+            if (normalized.isEmpty()) {
+                return null
+            }
+            val parts = normalized.split('.')
+            val parsed = ArrayList<Int>(parts.size)
+            for (part in parts) {
+                val num = part.toIntOrNull() ?: return null
+                if (num < 0) return null
+                parsed.add(num)
+            }
+            return parsed
+        }
+    }
 
     private val preferenceManager = PreferenceManager.getDefaultSharedPreferences(mContext)
 
@@ -26,20 +88,6 @@ class UpdateWorker(private var mContext: Context, workerParams: WorkerParameters
         preferenceManager.getBoolean(mContext.getString(R.string.pref_key_app_updates), false)
     private val ignoredVersion =
         preferenceManager.getString(mContext.getString(R.string.pref_key_app_update_dismiss_current_update), "") ?: ""
-    private val lastFoundVersion =
-        preferenceManager.getString(
-            mContext.getString(R.string.pref_key_app_updates_found_update_for_version),
-            BuildConfig.VERSION_NAME
-        ) ?: BuildConfig.VERSION_NAME
-
-    private val versionComparator = object : VersionComparator<String> {
-        override fun isNewerVersion(currentVersion: String, newVersion: String): Boolean {
-            return DefaultStringVersionComparator.isNewerVersion(
-                currentVersion.removePrefix("v").substringBefore('-'),
-                newVersion.removePrefix("v").substringBefore('-')
-            )
-        }
-    }
 
     override fun doWork(): Result {
         Log.d(tag(), "Checking for updates...")
@@ -48,43 +96,52 @@ class UpdateWorker(private var mContext: Context, workerParams: WorkerParameters
             return Result.success()
         }
 
-        // Always query GitHub so newer releases published after a cached version are discovered.
-        val source = GithubTagSource(
-            ownerUsername = "DoctorLestrange",
-            repoName = "Syncubus",
-            currentVersion = BuildConfig.VERSION_NAME
-        )
-        source.setCustomVersionComparator(versionComparator)
+        val request = Request.Builder()
+            .url(LATEST_RELEASE_URL)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "Syncubus/${BuildConfig.VERSION_NAME}")
+            .build()
 
         return try {
-            val result = runBlocking {
-                AppUpdateChecker(source).checkUpdate()
+            httpClient.newCall(request).execute().use { response ->
+                when {
+                    response.code == 404 -> {
+                        Log.d(tag(), "No published release found yet.")
+                        setFoundVersion(BuildConfig.VERSION_NAME)
+                        Result.success()
+                    }
+                    response.code == 429 || response.code >= 500 -> {
+                        Log.w(tag(), "Temporary HTTP ${response.code} checking updates; will retry.")
+                        Result.retry()
+                    }
+                    !response.isSuccessful -> {
+                        Log.e(tag(), "Update check failed with HTTP ${response.code}")
+                        Result.failure()
+                    }
+                    else -> {
+                        val body = response.body?.string().orEmpty()
+                        val release = if (body.isBlank()) null else parseLatestRelease(body)
+                        if (release == null || !isNewerVersion(BuildConfig.VERSION_NAME, release.version)) {
+                            setFoundVersion(BuildConfig.VERSION_NAME)
+                        } else {
+                            Log.d(tag(), "Update found: ${release.version}")
+                            setFoundVersion(release.version)
+                            setChangelog(release.releaseNotes)
+                            notifyIfRequired(release.version)
+                        }
+                        Result.success()
+                    }
+                }
             }
-            when (result) {
-                UpdateResult.NoUpdate -> {
-                    setFoundVersion(BuildConfig.VERSION_NAME)
-                }
-                is UpdateResult.UpdateAvailable<*> -> {
-                    val latestVersion = result.versionDetails.latestVersion.toString()
-                    Log.d(tag(), "Update found: $latestVersion")
-                    setFoundVersion(latestVersion)
-                    setChangelog(result.versionDetails.releaseNotes.toString())
-                    notifyIfRequired(latestVersion)
-                }
-            }
-            Result.success()
-        } catch (t: Throwable) {
-            when {
-                t is AppUpdateCheckerException -> {
-                    Log.e(tag(), "Update check error: ${t.message}")
-                    Result.retry()
-                }
-                t is Exception -> {
-                    Log.e(tag(), "Unexpected error during update check", t)
-                    Result.failure()
-                }
-                else -> throw t
-            }
+        } catch (e: IOException) {
+            Log.e(tag(), "Network error checking for updates: ${e.message}")
+            Result.retry()
+        } catch (e: JSONException) {
+            Log.e(tag(), "Invalid JSON returned by update endpoint", e)
+            Result.failure()
+        } catch (e: Exception) {
+            Log.e(tag(), "Unexpected error during update check", e)
+            Result.failure()
         }
     }
 
