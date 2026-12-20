@@ -138,16 +138,19 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
         builder.setMultiChoiceItems(
             options,
             checkedItems
-        ) { _: DialogInterface?, which: Int, isChecked: Boolean ->
+        ) { dialog: DialogInterface?, which: Int, isChecked: Boolean ->
             val remoteName = remotes[which].name
             if (isChecked) {
                 if (userSelected.size >= 4) {
+                    (dialog as? androidx.appcompat.app.AlertDialog)?.listView?.setItemChecked(which, false)
+                    checkedItems[which] = false
                     Toasty.info(
                         requireContext(),
                         getString(R.string.app_shortcuts_max_toast),
                         Toast.LENGTH_SHORT,
                         true
                     ).show()
+                    return@setMultiChoiceItems
                 }
                 if (!userSelected.contains(remoteName)) {
                     userSelected.add(remoteName)

@@ -229,8 +229,10 @@ class FileAccessSettingsFragment : Fragment() {
             }
             val takeFlags = data.flags
             val contentResolver = ctx.contentResolver
+            val uriStr = uri.toString()
             for (uriPermission in contentResolver.persistedUriPermissions) {
-                if (uri.toString().startsWith(uriPermission.uri.toString())) {
+                val existing = uriPermission.uri.toString()
+                if (uriStr == existing || uriStr.startsWith("$existing/") || uriStr.startsWith("$existing%2F")) {
                     Toasty.error(ctx, getString(R.string.saf_uri_permission_already_added), Toast.LENGTH_LONG, true).show()
                     return
                 }
@@ -238,10 +240,15 @@ class FileAccessSettingsFragment : Fragment() {
             if (ANDROID_AUTHORITY != uri.authority) {
                 Toasty.warning(ctx, "Third party providers are not tested well, proceed with caution.", Toast.LENGTH_LONG, true).show()
             }
-            contentResolver.takePersistableUriPermission(
-                uri,
-                (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) and takeFlags
-            )
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) and takeFlags
+                )
+            } catch (e: SecurityException) {
+                Toasty.error(ctx, getString(R.string.saf_uri_permission_error), Toast.LENGTH_LONG, true).show()
+                return
+            }
             permissionList.updatePermissions(contentResolver.persistedUriPermissions.toMutableList())
             Toasty.normal(ctx, getString(R.string.saf_uri_permission_added), Toast.LENGTH_SHORT).show()
         } else if (Activity.RESULT_CANCELED == resultCode) {
@@ -296,10 +303,13 @@ class FileAccessSettingsFragment : Fragment() {
         fun remove(index: Int) {
             if (index !in permissions.indices) return
             val permission = permissions[index]
-            hostContext?.contentResolver?.releasePersistableUriPermission(
-                permission.uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            )
+            try {
+                hostContext?.contentResolver?.releasePersistableUriPermission(
+                    permission.uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+            }
             permissions.removeAt(index)
             notifyDataSetChanged()
         }

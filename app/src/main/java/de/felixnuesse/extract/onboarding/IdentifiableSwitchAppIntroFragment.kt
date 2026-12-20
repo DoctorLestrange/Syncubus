@@ -1,5 +1,6 @@
 package de.felixnuesse.extract.onboarding
 
+import android.content.Context
 import android.os.Bundle
 import android.view.View
 import android.widget.CompoundButton
@@ -29,7 +30,28 @@ open class IdentifiableSwitchAppIntroFragment : AppIntroBaseFragment(), SlidePol
 
     override val layoutId: Int get() = R.layout.appintro_fragment_intro_switch
 
-    var slideId: String = ""
+    var slideId: String
+        get() = arguments?.getString(ARG_SLIDE_ID).orEmpty()
+        set(value) {
+            val args = arguments ?: Bundle().also { arguments = it }
+            args.putString(ARG_SLIDE_ID, value)
+        }
+
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+        if (slideLeaveCallback == null && context is SlideLeaveInterface) {
+            slideLeaveCallback = context
+        }
+        if (switchCallback == null && context is SlideSwitchCallback) {
+            switchCallback = context
+        }
+    }
+
+    override fun onDetach() {
+        slideLeaveCallback = null
+        switchCallback = null
+        super.onDetach()
+    }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -38,6 +60,7 @@ open class IdentifiableSwitchAppIntroFragment : AppIntroBaseFragment(), SlidePol
 
 
     companion object {
+        private const val ARG_SLIDE_ID = "arg_slide_id"
 
 
         /**

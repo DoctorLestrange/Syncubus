@@ -182,10 +182,16 @@ class RemoteDestinationDialog :
     private fun buildStackFromPath(remoteName: String, path: String) {
         val root = "//$remoteName"
         if (root == path) return
+        pathStack.clear()
         pathStack.push(root)
-        var index = 0
-        while (path.indexOf("/", index).also { index = it } > 0) {
-            pathStack.push(path.substring(0, index))
+        var index = if (path.startsWith("/")) 1 else 0
+        while (index < path.length) {
+            index = path.indexOf("/", index)
+            if (index < 0) break
+            if (index > 0) {
+                val seg = path.substring(0, index)
+                if (seg != "/") pathStack.push(seg)
+            }
             index++
         }
     }
@@ -260,8 +266,11 @@ class RemoteDestinationDialog :
     override fun onRootClicked(isSetAsDefault: Boolean) {
         val currentRemote = remote ?: return
         startAtRoot = true
+        pathStack.clear()
+        previousDirView.visibility = View.GONE
         directoryObject.clear()
         directoryObject.setPath("//${currentRemote.name}")
+        recyclerViewAdapter?.clear()
         swipeRefreshLayout?.isRefreshing = true
         fetchDirectoryContent()
         saveDefaultLocation(isSetAsDefault, true)
@@ -270,8 +279,11 @@ class RemoteDestinationDialog :
     override fun onHomeClicked(isSetAsDefault: Boolean) {
         val currentRemote = remote ?: return
         startAtRoot = false
+        pathStack.clear()
+        previousDirView.visibility = View.GONE
         directoryObject.clear()
         directoryObject.setPath("//${currentRemote.name}")
+        recyclerViewAdapter?.clear()
         swipeRefreshLayout?.isRefreshing = true
         fetchDirectoryContent()
         saveDefaultLocation(isSetAsDefault, false)

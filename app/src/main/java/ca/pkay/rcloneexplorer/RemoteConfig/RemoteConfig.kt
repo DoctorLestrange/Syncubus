@@ -60,21 +60,19 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
         val fragmentTransaction = supportFragmentManager.beginTransaction()
         if (savedInstanceState != null) {
             mFragment = supportFragmentManager.findFragmentByTag("new config")
-            fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "new config")
-            fragmentTransaction.commit()
+                ?: supportFragmentManager.findFragmentByTag("config list")
+                ?: newProviderListConfig().also {
+                    fragmentTransaction.replace(R.id.flFragment, it, "config list")
+                    fragmentTransaction.commit()
+                }
             val title = savedInstanceState.getString(OUTSTATE_TITLE)
             if (title != null) {
-                supportActionBar!!.title = title
+                supportActionBar?.title = title
             }
-            return
-        }
-
-        mFragment = newProviderListConfig()
-        fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "config list")
-        fragmentTransaction.commit()
-        val shouldEdit = intent.getStringExtra(CONFIG_EDIT_TARGET)
-        if (shouldEdit != null) {
-            if (shouldEdit.isNotEmpty()) {
+        } else {
+            val shouldEdit = intent.getStringExtra(CONFIG_EDIT_TARGET)
+            var startedEdit = false
+            if (!shouldEdit.isNullOrEmpty()) {
                 val rclone = Rclone(this)
                 val config = rclone.getConfig(shouldEdit)
                 if (config != null) {
@@ -82,8 +80,11 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
                         val type = config["type"]
                         val provider = if (type != null) rclone.getProvider(type) else null
                         if (provider != null) {
-                            mFragment = DynamicRemoteConfigFragment(provider.name, config)
-                            startConfig(provider)
+                            mFragment = DynamicRemoteConfigFragment.newInstance(provider.name, config)
+                            fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "new config")
+                            fragmentTransaction.commit()
+                            supportActionBar?.title = provider.getNameCapitalized()
+                            startedEdit = true
                         } else {
                             Toasty.error(this, getString(R.string.dynamic_config_unknown_error), Toast.LENGTH_LONG, true).show()
                         }
@@ -91,6 +92,11 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
                         throw RuntimeException(e)
                     }
                 }
+            }
+            if (!startedEdit) {
+                mFragment = newProviderListConfig()
+                fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "config list")
+                fragmentTransaction.commit()
             }
         }
 
@@ -101,10 +107,10 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
 
         mSearchBar.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextChange(newText: String): Boolean {
-                if(isProviderlist()) {
+                if (isProviderlist()) {
                     (getCurrentFragment() as ProviderListFragment).setSearchterm(newText)
                 }
-                if(isDynamicRemoteConfigFragment()) {
+                if (isDynamicRemoteConfigFragment()) {
                     (getCurrentFragment() as DynamicRemoteConfigFragment).setSearchterm(newText)
                 }
                 return true
@@ -186,13 +192,8 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
     }
 
     override fun onProviderSelected(provider: Provider) {
-        if (provider == null) {
-            Toasty.error(this, getString(R.string.nothing_selected), Toast.LENGTH_SHORT, true)
-                .show()
-            return
-        }
         toggleSearch(false)
-        mFragment = DynamicRemoteConfigFragment(provider.name)
+        mFragment = DynamicRemoteConfigFragment.newInstance(provider.name)
         startConfig(provider)
     }
 

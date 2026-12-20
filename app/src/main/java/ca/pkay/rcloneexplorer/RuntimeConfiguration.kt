@@ -39,9 +39,12 @@ object RuntimeConfiguration {
     @JvmStatic
     @RequiresApi(api = Build.VERSION_CODES.N)
     fun applyLocale(context: Context, locale: Locale, host: Activity?): Context {
-        val conf = context.resources.configuration
+        val conf = Configuration(context.resources.configuration)
+        val localeList = LocaleList(locale)
         Locale.setDefault(locale)
+        LocaleList.setDefault(localeList)
         conf.setLocale(locale)
+        conf.setLocales(localeList)
         if (host != null && shouldOverride()) {
             host.applyOverrideConfiguration(conf)
         }

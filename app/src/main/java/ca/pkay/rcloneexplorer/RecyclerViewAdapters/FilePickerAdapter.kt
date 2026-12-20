@@ -117,21 +117,20 @@ class FilePickerAdapter(
 
     fun setNewData(data: ArrayList<File>) {
         emptyView.visibility = if (data.isEmpty()) View.VISIBLE else View.GONE
-        fileList.clear()
         fileList = ArrayList(data)
         selectedFiles.clear()
+        listener.onSelectionChanged(false)
         notifyDataSetChanged()
     }
 
     fun updateData(data: ArrayList<File>) {
-        fileList.clear()
         fileList = ArrayList(data)
         notifyDataSetChanged()
     }
 
     fun toggleSelectAll() {
         if (selectedFiles.isEmpty()) {
-            selectedFiles.addAll(fileList)
+            selectedFiles.addAll(fileList.filter { it.isFile })
         } else {
             selectedFiles.clear()
         }

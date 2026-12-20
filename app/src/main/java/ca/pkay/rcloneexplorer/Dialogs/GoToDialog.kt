@@ -22,7 +22,7 @@ class GoToDialog : DialogFragment() {
     private var isDefaultSet: Boolean = false
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        parentFragment?.let { listener = it as Callbacks }
+        (parentFragment as? Callbacks)?.let { listener = it }
 
         val builder = MaterialAlertDialogBuilder(hostContext, R.style.RoundedCornersDialog)
         val inflater = (hostContext as FragmentActivity).layoutInflater

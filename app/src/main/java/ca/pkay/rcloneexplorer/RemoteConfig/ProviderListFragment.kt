@@ -16,8 +16,16 @@ import ca.pkay.rcloneexplorer.rclone.Provider
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 
 
-class ProviderListFragment(private val mPreselection: String?) : Fragment() {
-    constructor() : this(null)
+class ProviderListFragment() : Fragment() {
+    private var mPreselection: String? = null
+
+    constructor(preselection: String?) : this() {
+        arguments = Bundle().apply {
+            if (preselection != null) {
+                putString(ARG_PRESELECTION, preselection)
+            }
+        }
+    }
     interface ProviderSelectedListener {
         fun onProviderSelected(provider: Provider)
     }
@@ -43,20 +51,19 @@ class ProviderListFragment(private val mPreselection: String?) : Fragment() {
 
 
     companion object {
-        @JvmStatic
-        fun newProviderListConfig(): ProviderListFragment {
-            return ProviderListFragment(null)
-        }
+        private const val ARG_PRESELECTION = "arg_preselection"
 
         @JvmStatic
-        fun newProviderListConfig(preselection: String?): ProviderListFragment {
-            return ProviderListFragment(preselection)
-        }
+        fun newProviderListConfig(): ProviderListFragment = ProviderListFragment(null)
+
+        @JvmStatic
+        fun newProviderListConfig(preselection: String?): ProviderListFragment = ProviderListFragment(preselection)
     }
 
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        mPreselection = arguments?.getString(ARG_PRESELECTION)
         mRclone = Rclone(requireContext())
         mProviders = mRclone?.getProviders() ?: listOf()
     }

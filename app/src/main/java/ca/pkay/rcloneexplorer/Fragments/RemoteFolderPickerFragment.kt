@@ -239,9 +239,12 @@ class RemoteFolderPickerFragment :
 
         mSelectedFolderCallback?.let { cb ->
             fab.setOnClickListener {
-                var target = "/${directoryObject.currentPath}"
-                if (target.startsWith("///")) {
-                    target = target.replace("//", "")
+                val rootPrefix = "//$remoteName"
+                val cur = directoryObject.currentPath
+                val target = when {
+                    cur.isEmpty() || cur == rootPrefix -> "/"
+                    cur.startsWith("$rootPrefix/") -> "/${cur.removePrefix("$rootPrefix/")}"
+                    else -> "/${cur.trimStart('/')}"
                 }
                 cb.selectFolder(target)
                 exitFragment()
@@ -494,27 +497,22 @@ class RemoteFolderPickerFragment :
         when (sortOrder) {
             SortDialog.MOD_TIME_DESCENDING -> {
                 Collections.sort(directoryContent, FileComparators.SortModTimeDescending())
-                sortOrder = SortDialog.MOD_TIME_ASCENDING
             }
             SortDialog.MOD_TIME_ASCENDING -> {
                 Collections.sort(directoryContent, FileComparators.SortModTimeAscending())
-                sortOrder = SortDialog.MOD_TIME_DESCENDING
             }
             SortDialog.SIZE_DESCENDING -> {
                 Collections.sort(directoryContent, FileComparators.SortSizeDescending())
-                sortOrder = SortDialog.SIZE_ASCENDING
             }
             SortDialog.SIZE_ASCENDING -> {
                 Collections.sort(directoryContent, FileComparators.SortSizeAscending())
-                sortOrder = SortDialog.SIZE_DESCENDING
             }
-            SortDialog.ALPHA_ASCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortAlphaAscending())
-                sortOrder = SortDialog.ALPHA_ASCENDING
+            SortDialog.ALPHA_DESCENDING -> {
+                Collections.sort(directoryContent, FileComparators.SortAlphaDescending())
             }
             else -> {
-                Collections.sort(directoryContent, FileComparators.SortAlphaDescending())
-                sortOrder = SortDialog.ALPHA_DESCENDING
+                Collections.sort(directoryContent, FileComparators.SortAlphaAscending())
+                sortOrder = SortDialog.ALPHA_ASCENDING
             }
         }
         directoryObject.setContent(directoryContent)

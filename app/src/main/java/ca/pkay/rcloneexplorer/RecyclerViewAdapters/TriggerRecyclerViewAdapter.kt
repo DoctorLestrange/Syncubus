@@ -31,7 +31,8 @@ import java.util.Date
 
 class TriggerRecyclerViewAdapter(
     private var triggers: MutableList<Trigger>,
-    private val context: Context
+    private val context: Context,
+    private val taskTitles: Map<Long, String> = emptyMap()
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     override fun getItemCount(): Int = triggers.size
@@ -52,8 +53,7 @@ class TriggerRecyclerViewAdapter(
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val selectedTrigger = triggers[position]
-        val task = DatabaseHandler(context).getTask(selectedTrigger.triggerTarget)
-        val targetTaskTitle = task?.title ?: "ERR: NOTFOUND"
+        val targetTaskTitle = taskTitles[selectedTrigger.triggerTarget] ?: "ERR: NOTFOUND"
 
         when (holder.itemViewType) {
             VIEW_TYPE_SCHEDULE -> {
@@ -117,8 +117,20 @@ class TriggerRecyclerViewAdapter(
     }
 
     private fun copyTrigger(trigger: Trigger) {
-        trigger.title = trigger.title + context.getString(R.string.trigger_copy_suffix)
-        val newTrigger = DatabaseHandler(context).createTrigger(trigger)
+        val copy = trigger.copy(id = 0L).apply {
+            title = trigger.title + context.getString(R.string.trigger_copy_suffix)
+            isEnabled = trigger.isEnabled
+            setWeekdays(trigger.getWeekdays().toByte())
+            time = trigger.time
+            triggerTarget = trigger.triggerTarget
+            type = trigger.type
+        }
+        val db = DatabaseHandler(context)
+        val newTrigger = try {
+            db.createTrigger(copy)
+        } finally {
+            db.close()
+        }
         VaultManager.syncTasksToVault(context)
         triggers.add(newTrigger)
         notifyItemInserted(triggers.size - 1)

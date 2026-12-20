@@ -8,10 +8,8 @@ import java.lang.NumberFormatException
 
 class EditIntPreference(context: Context, attrs: AttributeSet): EditTextPreference(context, attrs) {
     override fun persistString(value: String?): Boolean {
-        if(value == null) {
-            return false
-        }
-        return persistInt(Integer.valueOf(value))
+        val parsed = value?.trim()?.toIntOrNull() ?: return false
+        return persistInt(parsed)
     }
 
     override fun onSetInitialValue(defaultValue: Any?) {

@@ -18,8 +18,6 @@ import jp.wasabeef.recyclerview.animators.LandingAnimator
 
 class TriggerFragment : Fragment() {
     private var fragmentView: View? = null
-    private var dbHandler: DatabaseHandler? = null
-    private var childAttachListener: RecyclerView.OnChildAttachStateChangeListener? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,7 +35,6 @@ class TriggerFragment : Fragment() {
         fragmentView = view
 
         populateTriggerList(view)
-        updateVisibilities(view)
 
         val newTriggerIntent = Intent(view.context, TriggerActivity::class.java)
         view.findViewById<View>(R.id.newTrigger).setOnClickListener { startActivity(newTriggerIntent) }
@@ -53,49 +50,56 @@ class TriggerFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        updateVisibilities(fragmentView)
         populateTriggerList(fragmentView)
     }
 
-    private fun updateVisibilities(view: View?) {
-        if (view == null) return
-        val db = dbHandler ?: DatabaseHandler(view.context).also { dbHandler = it }
+    override fun onDestroyView() {
+        fragmentView = null
+        super.onDestroyView()
+    }
 
+    private fun updateVisibilities(view: View?, hasTasks: Boolean, hasTriggers: Boolean) {
+        if (view == null) return
         view.findViewById<View>(R.id.layout_empty).visibility = View.GONE
         view.findViewById<View>(R.id.layout_error).visibility = View.GONE
         view.findViewById<View>(R.id.layout_triggerlist).visibility = View.GONE
 
-        val doTasksExist = db.allTasks.isNotEmpty()
-        if (!doTasksExist) {
-            view.findViewById<View>(R.id.layout_error).visibility = View.VISIBLE
-            val triggerService = TriggerService(view.context)
-            for (trigger in db.allTrigger) {
-                triggerService.cancelTrigger(trigger.id)
-            }
-        } else {
-            if (db.allTrigger.isEmpty()) {
-                view.findViewById<View>(R.id.layout_empty).visibility = View.VISIBLE
-            } else {
-                view.findViewById<View>(R.id.layout_triggerlist).visibility = View.VISIBLE
-            }
+        when {
+            !hasTasks -> view.findViewById<View>(R.id.layout_error).visibility = View.VISIBLE
+            !hasTriggers -> view.findViewById<View>(R.id.layout_empty).visibility = View.VISIBLE
+            else -> view.findViewById<View>(R.id.layout_triggerlist).visibility = View.VISIBLE
         }
     }
 
     private fun populateTriggerList(v: View?) {
         if (v == null) return
         val c = v.context
-        val db = dbHandler ?: DatabaseHandler(c).also { dbHandler = it }
+        val db = DatabaseHandler(c)
+        val (tasks, triggers) = try {
+            db.allTasks to db.allTrigger.toMutableList()
+        } finally {
+            db.close()
+        }
+        val taskTitles = tasks.associate { it.id to it.title }
+        if (tasks.isEmpty() && triggers.isNotEmpty()) {
+            val triggerService = TriggerService(c)
+            for (trigger in triggers) {
+                triggerService.cancelTrigger(trigger.id)
+            }
+        }
         val recyclerView = v.findViewById<RecyclerView>(R.id.trigger_list)
         recyclerView.layoutManager = LinearLayoutManager(c)
         recyclerView.itemAnimator = LandingAnimator()
-        recyclerView.adapter = TriggerRecyclerViewAdapter(db.allTrigger.toMutableList(), c)
-        childAttachListener?.let { recyclerView.removeOnChildAttachStateChangeListener(it) }
-        val listener = object : RecyclerView.OnChildAttachStateChangeListener {
-            override fun onChildViewAttachedToWindow(view: View) = updateVisibilities(fragmentView)
-            override fun onChildViewDetachedFromWindow(view: View) = updateVisibilities(fragmentView)
-        }
-        childAttachListener = listener
-        recyclerView.addOnChildAttachStateChangeListener(listener)
+        val adapter = TriggerRecyclerViewAdapter(triggers, c, taskTitles)
+        adapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+            override fun onChanged() = updateVisibilities(fragmentView, tasks.isNotEmpty(), adapter.itemCount > 0)
+            override fun onItemRangeInserted(positionStart: Int, itemCount: Int) =
+                updateVisibilities(fragmentView, tasks.isNotEmpty(), adapter.itemCount > 0)
+            override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) =
+                updateVisibilities(fragmentView, tasks.isNotEmpty(), adapter.itemCount > 0)
+        })
+        recyclerView.adapter = adapter
+        updateVisibilities(v, tasks.isNotEmpty(), triggers.isNotEmpty())
     }
 
     companion object {

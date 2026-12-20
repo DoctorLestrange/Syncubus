@@ -69,8 +69,11 @@ class RemotesRecyclerViewAdapter(
 
     fun moveDataItem(data: List<RemoteItem>, from: Int, to: Int) {
         remotes = ArrayList(data)
-        notifyItemRemoved(from)
-        notifyItemInserted(to)
+        if (from !in remotes.indices || to !in remotes.indices) {
+            notifyDataSetChanged()
+            return
+        }
+        notifyItemMoved(from, to)
     }
 
     override fun getItemCount(): Int = remotes.size

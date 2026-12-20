@@ -76,22 +76,17 @@ object RemoteConfigHelper {
             }
         } catch (ignored: IOException) {
         }
-        var exitCode: Int
-        while (true) {
-            try {
-                exitCode = process.waitFor()
-                break
-            } catch (e: InterruptedException) {
-                try {
-                    exitCode = process.exitValue()
-                    break
-                } catch (ignored: IllegalThreadStateException) {
-                }
-            }
+        var exitCode = -1
+        try {
+            exitCode = process.waitFor()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            process.destroy()
         }
         try {
             errDrainer.join(500)
-        } catch (ignored: InterruptedException) {
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
         }
         if (exitCode != 0) {
             if (Looper.myLooper() == Looper.getMainLooper()) {

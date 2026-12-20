@@ -98,7 +98,10 @@ class FileExplorerRecyclerViewAdapter(
                     if (serverParams.size >= 2) {
                         val hiddenPath = serverParams[0]
                         val serverPort = serverParams[1].toIntOrNull() ?: 29179
-                        val url = "http://127.0.0.1:$serverPort/$hiddenPath/${item.path}"
+                        val encodedPath = item.path.split("/").joinToString("/") { seg ->
+                            android.net.Uri.encode(seg)
+                        }
+                        val url = "http://127.0.0.1:$serverPort/$hiddenPath/$encodedPath"
                         Glide.with(glideAppCtx)
                             .load(PersistentGlideUrl(url))
                             .apply(glideOption)
@@ -107,8 +110,11 @@ class FileExplorerRecyclerViewAdapter(
                     }
                 }
             } else {
+                Glide.with(context.applicationContext).clear(holder.fileIcon)
                 holder.fileIcon.setImageResource(R.drawable.ic_file)
             }
+        } else {
+            Glide.with(context.applicationContext).clear(holder.fileIcon)
         }
 
         val itemRemote = item.remote
@@ -314,8 +320,10 @@ class FileExplorerRecyclerViewAdapter(
 
     private fun showEmptyState(show: Boolean) {
         if (isInSearchMode) {
+            emptyView.visibility = View.INVISIBLE
             noSearchResultsView.visibility = if (show) View.VISIBLE else View.INVISIBLE
         } else {
+            noSearchResultsView.visibility = View.INVISIBLE
             emptyView.visibility = if (show) View.VISIBLE else View.INVISIBLE
         }
     }

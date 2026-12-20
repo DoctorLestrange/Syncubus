@@ -33,7 +33,7 @@ class LogRecyclerViewAdapter(
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val selectedTrigger = entries?.get(position) ?: return
         try {
-            val timestamp = selectedTrigger.get(SyncLog.TIMESTAMP).toString().toLong()
+            val timestamp = selectedTrigger.optString(SyncLog.TIMESTAMP).toLongOrNull() ?: return
             val df = Date(timestamp)
             val timeFormattedFull = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(df)
@@ -42,22 +42,21 @@ class LogRecyclerViewAdapter(
             }
             val timeFormattedHuman = DateUtils.getRelativeTimeSpanString(timestamp).toString()
 
-            val text = selectedTrigger.getString(SyncLog.TITLE)
+            val text = selectedTrigger.optString(SyncLog.TITLE, "")
             holder.logtitle.text = text
             holder.logtitle.setOnClickListener { v -> Toasty.info(v.context, text).show() }
-            holder.logdetails.text = selectedTrigger.getString(SyncLog.CONTENT)
+            holder.logdetails.text = selectedTrigger.optString(SyncLog.CONTENT, "")
             holder.logdate.text = timeFormattedHuman
             holder.logItemFrame.setOnClickListener { v -> Toasty.info(v.context, timeFormattedFull).show() }
 
             val c = holder.view.context
-            when (selectedTrigger.getInt(SyncLog.TYPE)) {
+            when (selectedTrigger.optInt(SyncLog.TYPE, SyncLog.TYPE_INFO)) {
                 SyncLog.TYPE_ERROR ->
                     holder.logIcon.setImageDrawable(AppCompatResources.getDrawable(c, R.drawable.ic_twotone_error_24))
                 SyncLog.TYPE_INFO ->
                     holder.logIcon.setImageDrawable(AppCompatResources.getDrawable(c, R.drawable.ic_twotone_info_24))
             }
-        } catch (e: JSONException) {
-            e.printStackTrace()
+        } catch (_: Exception) {
         }
     }
 

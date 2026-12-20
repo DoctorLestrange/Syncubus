@@ -132,6 +132,13 @@ class FileExplorerFragment : Fragment(),
             return fragment
         }
 
+        private val streamHttpClient: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        private val streamSessionCounter = java.util.concurrent.atomic.AtomicLong(1L)
+
         private fun allocatePort(port: Int, allocateFallback: Boolean): Int {
             try {
                 ServerSocket(port).use { serverSocket ->
@@ -184,6 +191,7 @@ class FileExplorerFragment : Fragment(),
     private var searchStatusText: TextView? = null
     private var searchDebounceHandler: Handler? = null
     private var pendingSearchRunnable: Runnable? = null
+    private var searchTextWatcher: TextWatcher? = null
     private var remoteSearchEngine: RemoteSearchEngine? = null
     private var searchRecursive = true
     private var searchGeneration = 0L
@@ -613,11 +621,16 @@ class FileExplorerFragment : Fragment(),
         pathStack.clear()
         pathStack.push(root)
 
-        var index = 0
-        while (true) {
+        var index = if (path.startsWith("/")) 1 else 0
+        while (index < path.length) {
             index = path.indexOf("/", index)
-            if (index <= 0) break
-            pathStack.push(path.substring(0, index))
+            if (index < 0) break
+            if (index > 0) {
+                val segment = path.substring(0, index)
+                if (segment != "/") {
+                    pathStack.push(segment)
+                }
+            }
             index++
         }
     }
@@ -964,13 +977,16 @@ class FileExplorerFragment : Fragment(),
                 false
             }
         }
-        searchField.addTextChangedListener(object : TextWatcher {
+        searchTextWatcher?.let { searchField.removeTextChangedListener(it) }
+        val watcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 searchDirContent(s?.toString() ?: "")
             }
             override fun afterTextChanged(s: Editable?) {}
-        })
+        }
+        searchTextWatcher = watcher
+        searchField.addTextChangedListener(watcher)
     }
 
     private fun cancelRecursiveSearch() {
@@ -1317,13 +1333,13 @@ class FileExplorerFragment : Fragment(),
                 Collections.sort(directoryContent, FileComparators.SortSizeAscending())
                 sortOrder = SortDialog.SIZE_ASCENDING
             }
-            SortDialog.ALPHA_ASCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortAlphaAscending())
-                sortOrder = SortDialog.ALPHA_ASCENDING
-            }
-            else -> {
+            SortDialog.ALPHA_DESCENDING -> {
                 Collections.sort(directoryContent, FileComparators.SortAlphaDescending())
                 sortOrder = SortDialog.ALPHA_DESCENDING
+            }
+            else -> {
+                Collections.sort(directoryContent, FileComparators.SortAlphaAscending())
+                sortOrder = SortDialog.ALPHA_ASCENDING
             }
         }
         dir.setContent(directoryContent)
@@ -1360,6 +1376,24 @@ class FileExplorerFragment : Fragment(),
                 isReceiverRegistered = false
             }
         }
+    }
+
+    override fun onDestroyView() {
+        searchTextWatcher?.let { watcher ->
+            searchBar?.findViewById<EditText>(R.id.search_field)?.removeTextChangedListener(watcher)
+        }
+        searchTextWatcher = null
+        cancelRecursiveSearch()
+        recyclerViewAdapter = null
+        recyclerViewLinearLayoutManager = null
+        swipeRefreshLayout = null
+        fab = null
+        searchOptionsBar = null
+        chipRecursiveSearch = null
+        searchProgress = null
+        searchStatusText = null
+        searchClear = null
+        super.onDestroyView()
     }
 
     override fun onDetach() {
@@ -2020,19 +2054,45 @@ class FileExplorerFragment : Fragment(),
 
             val p = rc.downloadFile(currentRemote, fileItem, saveLocation)
             processRef.set(p)
+            if (cancelled.get()) {
+                p?.destroy()
+                mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
+                return@execute
+            }
             val success = if (p != null) {
+                // Drain stdout & stderr concurrently so rclone --stats JSON output never deadlocks waitFor().
+                val outDrainer = Thread({
+                    try {
+                        p.inputStream.use { s ->
+                            val buf = ByteArray(4096)
+                            while (s.read(buf) != -1) {
+                            }
+                        }
+                    } catch (_: IOException) {
+                    }
+                }, "rclone-dl-out").apply { isDaemon = true; start() }
+                val errDrainer = Thread({
+                    try {
+                        rc.logErrorOutput(p)
+                        p.errorStream.use { s ->
+                            val buf = ByteArray(4096)
+                            while (s.read(buf) != -1) {
+                            }
+                        }
+                    } catch (_: IOException) {
+                    }
+                }, "rclone-dl-err").apply { isDaemon = true; start() }
                 try {
                     p.waitFor()
+                    outDrainer.join(500)
+                    errDrainer.join(500)
                     val exit = p.exitValue()
-                    if (exit == 0) {
-                        File(fileLocation).setReadOnly()
-                    } else {
-                        rc.logErrorOutput(p)
-                    }
-                    exit == 0
+                    exit == 0 && !cancelled.get()
                 } catch (e: InterruptedException) {
+                    p.destroy()
+                    Thread.currentThread().interrupt()
                     if (!cancelled.get()) {
-                        FLog.e(TAG, "DownloadAndOpen/doInBackground: error waiting for process", e)
+                        FLog.e(TAG, "DownloadAndOpen: error waiting for process", e)
                     }
                     false
                 }
@@ -2042,17 +2102,30 @@ class FileExplorerFragment : Fragment(),
 
             mainHandler.post {
                 Dialogs.dismissSilently(loadingDialog)
-                if (cancelled.get() || !success) return@post
+                if (cancelled.get()) return@post
                 val activeCtx = hostContext
+                if (!success) {
+                    File(fileLocation).delete()
+                    if (activeCtx != null && isAdded) {
+                        Toasty.error(activeCtx, getString(R.string.worker_download_failed), Toast.LENGTH_LONG, true).show()
+                    }
+                    return@post
+                }
                 if (activeCtx == null) {
                     FLog.e(TAG, "Cannot provide file %s using dead context", fileLocation)
                     return@post
                 }
-                val sharedFileUri = FileProvider.getUriForFile(
-                    activeCtx,
-                    "${BuildConfig.APPLICATION_ID}.fileprovider",
-                    File(fileLocation)
-                )
+                val sharedFileUri = try {
+                    FileProvider.getUriForFile(
+                        activeCtx,
+                        "${BuildConfig.APPLICATION_ID}.fileprovider",
+                        File(fileLocation)
+                    )
+                } catch (e: IllegalArgumentException) {
+                    FLog.e(TAG, "FileProvider failed for %s", e, fileLocation)
+                    Toasty.error(activeCtx, getString(R.string.worker_download_failed), Toast.LENGTH_SHORT, true).show()
+                    return@post
+                }
                 val intent = Intent(Intent.ACTION_VIEW, sharedFileUri)
                 when (openAs) {
                     OPEN_AS_TEXT -> intent.setDataAndType(sharedFileUri, "text/*")
@@ -2095,22 +2168,31 @@ class FileExplorerFragment : Fragment(),
                 mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
                 return@execute
             }
+            val appCtx = ctx.applicationContext
+            val sessionId = streamSessionCounter.getAndIncrement()
             val port = allocatePort(8080, true)
-            val serveIntent = Intent(ctx, StreamingService::class.java).apply {
+            val serveIntent = Intent(appCtx, StreamingService::class.java).apply {
                 putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
                 putExtra(StreamingService.REMOTE_ARG, currentRemote)
                 putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, false)
                 putExtra(StreamingService.EXTRA_OPTIMIZE_STREAMING, true)
+                putExtra(StreamingService.EXTRA_SESSION_ID, sessionId)
                 putExtra(StreamingService.SERVE_PORT, port)
             }
             // GH-87: Release old stream immediately
             StreamingService.stopActiveProcess()
-            ctx.stopService(Intent(ctx, StreamingService::class.java))
+            appCtx.stopService(Intent(appCtx, StreamingService::class.java))
             if (cancelled.get()) {
                 mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
                 return@execute
             }
-            tryStartService(ctx, serveIntent)
+            tryStartService(appCtx, serveIntent)
+            if (cancelled.get()) {
+                StreamingService.stopActiveProcess()
+                appCtx.stopService(serveIntent)
+                mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
+                return@execute
+            }
 
             val uri = Uri.parse("http://127.0.0.1:$port")
                 .buildUpon()
@@ -2131,20 +2213,20 @@ class FileExplorerFragment : Fragment(),
                 }
             }
 
-            val client = OkHttpClient.Builder()
-                .connectTimeout(2, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
-                .writeTimeout(2, java.util.concurrent.TimeUnit.SECONDS)
-                .build()
             val request = Request.Builder().url(uri.toString()).head().build()
             var waitTime = 30L * 1000L
             var available = false
+            var serveError: String? = null
 
-            while (waitTime > 0 && !cancelled.get()) {
+            while (waitTime > 0 && !cancelled.get() && isRunning && !Thread.currentThread().isInterrupted) {
+                StreamingService.getFailureForSession(sessionId)?.let { err ->
+                    serveError = err
+                    break
+                }
                 val waitStart = System.nanoTime()
                 try {
                     FLog.v(TAG, "StreamTask: HEAD %s", uri.toString())
-                    client.newCall(request).execute().use { response ->
+                    streamHttpClient.newCall(request).execute().use { response ->
                         if (BuildConfig.DEBUG) {
                             val headerFields = response.headers.toMultimap()
                             val headers = headerFields.entries.joinToString(",", "{", "}") { (k, v) -> "$k=$v" }
@@ -2154,16 +2236,21 @@ class FileExplorerFragment : Fragment(),
                             available = true
                         }
                     }
-                } catch (e: IOException) {
+                } catch (_: IOException) {
                     FLog.v(TAG, "StreamTask: Server not (yet) online")
                 }
 
-                if (available || cancelled.get()) {
+                if (available || cancelled.get() || !isRunning) {
                     break
                 }
+                StreamingService.getFailureForSession(sessionId)?.let { err ->
+                    serveError = err
+                }
+                if (serveError != null) break
                 try {
                     Thread.sleep(150)
-                } catch (ignored: InterruptedException) {
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
                     break
                 }
                 val waitEnd = System.nanoTime()
@@ -2174,23 +2261,25 @@ class FileExplorerFragment : Fragment(),
                 Dialogs.dismissSilently(loadingDialog)
                 if (cancelled.get()) {
                     StreamingService.stopActiveProcess()
-                    context?.applicationContext?.stopService(serveIntent)
+                    appCtx.stopService(serveIntent)
                     return@post
                 }
                 val activeCtx = hostContext
-                if (!isRunning || !isAdded || activeCtx == null) {
+                val act = activity
+                if (!isRunning || !isAdded || activeCtx == null || act == null) {
                     FLog.w(TAG, "Streaming failed: user navigated away before stream could load")
                     StreamingService.stopActiveProcess()
-                    context?.applicationContext?.stopService(serveIntent)
+                    appCtx.stopService(serveIntent)
                     return@post
                 }
                 if (available) {
-                    val act = activity ?: return@post
                     tryStartActivityForResult(act, intent, STREAMING_INTENT_RESULT)
                 } else {
-                    Toasty.error(activeCtx, getString(R.string.streaming_task_failed), Toast.LENGTH_LONG, true).show()
+                    val baseMsg = getString(R.string.streaming_task_failed)
+                    val msg = if (!serveError.isNullOrBlank()) "$baseMsg\n$serveError" else baseMsg
+                    Toasty.error(activeCtx, msg, Toast.LENGTH_LONG, true).show()
                     StreamingService.stopActiveProcess()
-                    activeCtx.stopService(serveIntent)
+                    appCtx.stopService(serveIntent)
                 }
             }
         }

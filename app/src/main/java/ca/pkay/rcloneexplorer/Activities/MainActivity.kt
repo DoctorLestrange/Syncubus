@@ -57,6 +57,7 @@ import com.google.android.material.navigation.NavigationView
 import de.felixnuesse.extract.updates.UpdateChecker
 import es.dmoral.toasty.Toasty
 import org.json.JSONException
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -174,6 +175,7 @@ class MainActivity : AppCompatActivity(),
 
                 if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
                     drawerLayout.closeDrawer(GravityCompat.START)
+                    shouldDelegateToSuper = false
                 } else {
                     val current = fragment
                     if (current != null) {
@@ -238,13 +240,9 @@ class MainActivity : AppCompatActivity(),
         } else if (rclone.isConfigEncrypted()) {
             askForConfigPassword()
         } else if (savedInstanceState != null) {
-            val restored = supportFragmentManager.findFragmentByTag(fileExplorerFragmentTag)
+            val restored = supportFragmentManager.findFragmentById(R.id.flFragment)
             fragment = restored
-            if (restored is FileExplorerFragment) {
-                supportFragmentManager.beginTransaction()
-                    .replace(R.id.flFragment, restored, fileExplorerFragmentTag)
-                    .commitAllowingStateLoss()
-            } else {
+            if (restored == null) {
                 startRemotesFragment()
             }
         } else if (bundle != null && bundle.containsKey(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)) {
@@ -262,22 +260,24 @@ class MainActivity : AppCompatActivity(),
             startRemotesFragment()
         }
 
-        if (intent != null && bundle != null && bundle.containsKey(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
-            handleOpenRemoteFromSearch(intent)
-        }
-
-        if (intent != null && MAIN_ACTIVITY_START_LOG == intent.action) {
-            startLogFragment()
-        }
-
-        //todo: Migrate import and export out of the main activity
-        if (intent != null && MAIN_ACTIVITY_START_IMPORT == intent.action) {
-            startConfigImportFlow()
-        }
-
-        //todo: Migrate import and export out of the main activity
-        if (intent != null && MAIN_ACTIVITY_START_EXPORT == intent.action) {
-            startConfigExportFlow()
+        if (savedInstanceState == null && intent != null) {
+            if (bundle != null && bundle.containsKey(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
+                handleOpenRemoteFromSearch(intent)
+                intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)
+                intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_PATH)
+            }
+            if (MAIN_ACTIVITY_START_LOG == intent.action) {
+                startLogFragment()
+                intent.action = null
+            }
+            if (MAIN_ACTIVITY_START_IMPORT == intent.action) {
+                startConfigImportFlow()
+                intent.action = null
+            }
+            if (MAIN_ACTIVITY_START_EXPORT == intent.action) {
+                startConfigExportFlow()
+                intent.action = null
+            }
         }
 
         pinRemotesToDrawer()
@@ -294,12 +294,15 @@ class MainActivity : AppCompatActivity(),
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.hasExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
+        if (!VaultManager.isLocked(this) && intent.hasExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
             handleOpenRemoteFromSearch(intent)
+            intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)
+            intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_PATH)
         }
     }
 
     private fun handleOpenRemoteFromSearch(intent: Intent) {
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return
         val targetRemote = intent.getStringExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME) ?: return
         val targetPath = intent.getStringExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_PATH)
         val remoteItem = rclone.getRemoteItemFromName(targetRemote)
@@ -447,11 +450,15 @@ class MainActivity : AppCompatActivity(),
     override fun onDestroy() {
         super.onDestroy()
         backgroundExecutor.shutdown()
-        // TODO: document deletion on exit
-        val dir = externalCacheDir
-        if (dir != null && dir.isDirectory) {
-            dir.list()?.forEach { child ->
-                File(dir, child).delete()
+        if (!isChangingConfigurations && isFinishing) {
+            val dir = externalCacheDir
+            if (dir != null && dir.isDirectory) {
+                dir.list()?.forEach { child ->
+                    File(dir, child).delete()
+                }
+            }
+            if (VaultManager.isLocked(this)) {
+                File(cacheDir, "rclone_vfs").deleteRecursively()
             }
         }
     }
@@ -729,7 +736,7 @@ class MainActivity : AppCompatActivity(),
         val menu = navigationView.menu
         menu.removeItem(1)
         drawerPinnedRemoteIds.clear()
-        availableDrawerPinnedRemoteId = 1
+        availableDrawerPinnedRemoteId = 2
         pinRemotesToDrawer()
     }
 
@@ -747,7 +754,9 @@ class MainActivity : AppCompatActivity(),
         val loadingDialog = LoadingDialog()
             .setTitle(R.string.copying_rclone_config)
             .setCanCancel(false)
-        loadingDialog.show(supportFragmentManager, "loading dialog")
+        if (!isFinishing && !isDestroyed && !supportFragmentManager.isStateSaved) {
+            loadingDialog.show(supportFragmentManager, "loading dialog")
+        }
 
         backgroundExecutor.execute {
             var statusCode = failureUnspecified
@@ -766,6 +775,9 @@ class MainActivity : AppCompatActivity(),
                 try {
                     dbJson = rclone.readDatabaseJson(uri)
                     prefsJson = rclone.readSharedPrefs(uri)
+                    // Parse/validate JSON entries BEFORE overwriting rclone.conf.
+                    JSONObject(dbJson)
+                    JSONObject(prefsJson)
                     val validRclone = try {
                         rclone.copyConfigFileFromZip(uri)
                     } catch (e: Exception) {
@@ -787,7 +799,7 @@ class MainActivity : AppCompatActivity(),
                         true
                     }
                 } catch (e: JSONException) {
-                    statusCode = if (statusCode == successImport) failureZipInvalidJson else failureZipNoJson
+                    statusCode = failureZipInvalidJson
                     false
                 } catch (e: Exception) {
                     statusCode = failureZipNoJson
@@ -810,6 +822,9 @@ class MainActivity : AppCompatActivity(),
 
             mainHandler.post {
                 Dialogs.dismissSilently(loadingDialog)
+                if (isFinishing || isDestroyed) {
+                    return@post
+                }
                 if (!success) {
                     val errorMessage = when (statusCode) {
                         failureRcloneConfNotValid, failureZipInvalidConf -> getString(R.string.import_configuration_fail_rclone)
@@ -818,10 +833,6 @@ class MainActivity : AppCompatActivity(),
                         else -> getString(R.string.copying_rclone_config_fail)
                     }
                     Toasty.error(context, errorMessage, Toast.LENGTH_LONG, true).show()
-                    return@post
-                }
-
-                if (isFinishing || isDestroyed) {
                     return@post
                 }
                 val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)

@@ -295,7 +295,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
         syncDirection.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(
                 parentView: AdapterView<*>?,
-                selectedItemView: View,
+                selectedItemView: View?,
                 position: Int,
                 id: Long
             ) {
@@ -304,7 +304,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
 
             override fun onNothingSelected(adapterView: AdapterView<*>?) {}
         }
-        syncDirection.setSelection((((existingTask?.direction?.minus(1)) ?: 0)) )
+        syncDirection.setSelection(((existingTask?.direction?.minus(1)) ?: 0).coerceAtLeast(0))
     }
 
     private fun updateSpinnerDescription(value: Int) {

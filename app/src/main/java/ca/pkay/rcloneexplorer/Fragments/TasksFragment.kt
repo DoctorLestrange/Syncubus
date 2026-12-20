@@ -16,7 +16,6 @@ import jp.wasabeef.recyclerview.animators.LandingAnimator
 
 class TasksFragment : Fragment() {
     private var fragmentView: View? = null
-    private var childAttachListener: RecyclerView.OnChildAttachStateChangeListener? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,7 +32,6 @@ class TasksFragment : Fragment() {
         val view = inflater.inflate(R.layout.fragment_tasks, container, false)
         fragmentView = view
         populateTaskList(view)
-        updateVisibilities(view)
 
         val intent = Intent(view.context, TaskActivity::class.java)
         view.findViewById<View>(R.id.newTask).setOnClickListener { startActivity(intent) }
@@ -44,13 +42,16 @@ class TasksFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         populateTaskList(fragmentView)
-        updateVisibilities(fragmentView)
     }
 
-    private fun updateVisibilities(view: View?) {
+    override fun onDestroyView() {
+        fragmentView = null
+        super.onDestroyView()
+    }
+
+    private fun updateVisibilities(view: View?, hasTasks: Boolean) {
         if (view == null) return
-        val dbHandler = DatabaseHandler(view.context)
-        if (dbHandler.allTasks.isNotEmpty()) {
+        if (hasTasks) {
             view.findViewById<View>(R.id.layout_error).visibility = View.GONE
             view.findViewById<View>(R.id.layout_tasklist).visibility = View.VISIBLE
         } else {
@@ -63,17 +64,24 @@ class TasksFragment : Fragment() {
         if (v == null) return
         val c = v.context
         val dbHandler = DatabaseHandler(c)
+        val tasks = try {
+            dbHandler.allTasks.toMutableList()
+        } finally {
+            dbHandler.close()
+        }
         val recyclerView = v.findViewById<RecyclerView>(R.id.task_list)
         recyclerView.layoutManager = LinearLayoutManager(c)
         recyclerView.itemAnimator = LandingAnimator()
-        recyclerView.adapter = TasksRecyclerViewAdapter(dbHandler.allTasks.toMutableList(), c)
-        childAttachListener?.let { recyclerView.removeOnChildAttachStateChangeListener(it) }
-        val listener = object : RecyclerView.OnChildAttachStateChangeListener {
-            override fun onChildViewAttachedToWindow(view: View) = updateVisibilities(fragmentView)
-            override fun onChildViewDetachedFromWindow(view: View) = updateVisibilities(fragmentView)
-        }
-        childAttachListener = listener
-        recyclerView.addOnChildAttachStateChangeListener(listener)
+        val adapter = TasksRecyclerViewAdapter(tasks, c)
+        adapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+            override fun onChanged() = updateVisibilities(fragmentView, adapter.itemCount > 0)
+            override fun onItemRangeInserted(positionStart: Int, itemCount: Int) =
+                updateVisibilities(fragmentView, adapter.itemCount > 0)
+            override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) =
+                updateVisibilities(fragmentView, adapter.itemCount > 0)
+        })
+        recyclerView.adapter = adapter
+        updateVisibilities(v, tasks.isNotEmpty())
     }
 
     companion object {

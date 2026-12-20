@@ -36,37 +36,48 @@ class LogPreferencesFragment : PreferenceFragmentCompat() {
 
 
     private fun sigquitAll() {
-        Toast.makeText(context, "Syncubus: Stopping everything", Toast.LENGTH_LONG).show()
-        try {
-            val runtime = Runtime.getRuntime()
-            val process = runtime.exec("ps")
-            val reader = BufferedReader(InputStreamReader(process.inputStream))
-            var line: String?
-            val output = StringBuilder()
-            while ((reader.readLine().also { line = it }) != null) {
-                output.append('\n')
-                output.append(line)
-            }
+        val ctx = context ?: return
+        Toast.makeText(ctx, "Syncubus: Stopping everything", Toast.LENGTH_LONG).show()
+        Thread({
+            try {
+                val process = Runtime.getRuntime().exec("ps")
+                val errDrainer = Thread {
+                    try {
+                        process.errorStream.use { s ->
+                            val buf = ByteArray(1024)
+                            while (s.read(buf) != -1) {
+                            }
+                        }
+                    } catch (_: IOException) {
+                    }
+                }.apply { isDaemon = true; start() }
+                val output = StringBuilder()
+                BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
+                    var line: String?
+                    while (reader.readLine().also { line = it } != null) {
+                        output.append('\n').append(line)
+                    }
+                }
+                process.waitFor()
+                errDrainer.join(500)
 
-            process.waitFor()
+                val regex = "^\\S+\\s+(\\d+)\\s+.*librclone.*$"
+                val pattern = Pattern.compile(regex, Pattern.MULTILINE)
+                val matcher = pattern.matcher(output.toString())
 
-            val regex = "\\s+(\\d+)\\s+\\d+\\s+\\d+\\s+.+librclone.+$"
-            val pattern = Pattern.compile(regex, Pattern.MULTILINE)
-            val matcher = pattern.matcher(output.toString())
-
-            while (matcher.find()) {
-                for (i in 1..matcher.groupCount()) {
-                    val pidMatch = matcher.group(i) ?: continue
-                    val pid = pidMatch.toInt()
+                while (matcher.find()) {
+                    val pid = matcher.group(1)?.toIntOrNull() ?: continue
                     FLog.i(tag(), "SIGQUIT to process pid=%s", pid)
                     Process.sendSignal(pid, Process.SIGNAL_QUIT)
                 }
+                Thread.sleep(300)
+                Process.killProcess(Process.myPid())
+            } catch (e: IOException) {
+                FLog.e(tag(), "Error executing shell commands", e)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                FLog.e(tag(), "Error executing shell commands", e)
             }
-            Process.killProcess(Process.myPid())
-        } catch (e: IOException) {
-            FLog.e(tag(), "Error executing shell commands", e)
-        } catch (e: InterruptedException) {
-            FLog.e(tag(), "Error executing shell commands", e)
-        }
+        }, "syncubus-sigquit").start()
     }
 }

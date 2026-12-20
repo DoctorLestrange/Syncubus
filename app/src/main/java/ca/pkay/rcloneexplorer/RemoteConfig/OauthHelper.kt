@@ -204,6 +204,7 @@ object OauthHelper {
         val answeredOneDriveType = AtomicBoolean(false)
         val answeredOneDriveDrive = AtomicBoolean(false)
         val promptLock = Any()
+        val errorLock = Any()
         val lastErrorLine = StringBuilder()
 
         fun sendLine(value: String, logLabel: String, promptBuffer: StringBuilder) {
@@ -315,8 +316,10 @@ object OauthHelper {
                                                 line.contains("Failed", ignoreCase = true)
                                             )
                                     ) {
-                                        lastErrorLine.setLength(0)
-                                        lastErrorLine.append(line)
+                                        synchronized(errorLock) {
+                                            lastErrorLine.setLength(0)
+                                            lastErrorLine.append(line)
+                                        }
                                     }
                                     if (useBrowser) {
                                         extractAuthUrl(line)?.let { url ->
@@ -361,11 +364,14 @@ object OauthHelper {
                 VaultManager.syncRcloneConfToVault(appCtx)
             }
         } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
             FLog.d(TAG, "reconnectWithOauth interrupted")
             try {
                 process.destroy()
             } catch (_: Exception) {
             }
+            stdoutThread.join(500)
+            stderrThread.join(500)
         } finally {
             try {
                 stdin.close()
@@ -374,7 +380,9 @@ object OauthHelper {
             VaultManager.isExternalFlowActive = false
         }
 
-        val errMsg = if (!success && lastErrorLine.isNotEmpty()) lastErrorLine.toString() else null
+        val errMsg = synchronized(errorLock) {
+            if (!success && lastErrorLine.isNotEmpty()) lastErrorLine.toString() else null
+        }
         callback.onComplete(success, errMsg)
     }
 

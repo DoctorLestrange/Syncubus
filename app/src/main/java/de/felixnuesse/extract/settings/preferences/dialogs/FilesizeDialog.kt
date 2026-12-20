@@ -39,15 +39,23 @@ class FilesizeDialog(context: Context, private var filesizeBytes: Long, private 
         )
 
         ok.setOnClickListener {
-            var size = textview.text.toString().toLong()
-            val selector = dropdown.text.toString()
-
-            when(selector) {
-                "KB" -> size *= 1024
-                "MB" -> size *= (1024 * 1024)
+            val raw = textview.text?.toString()?.trim().orEmpty()
+            val parsed = raw.toDoubleOrNull()
+            if (parsed == null || !parsed.isFinite() || parsed < 0.0) {
+                textview.error = context.getString(R.string.error_invalid_number)
+                return@setOnClickListener
             }
-
-            resultCallback(size)
+            val multiplier = when (dropdown.text.toString()) {
+                "KB" -> 1024.0
+                "MB" -> 1024.0 * 1024.0
+                else -> 1.0
+            }
+            val computed = parsed * multiplier
+            if (computed > Long.MAX_VALUE.toDouble()) {
+                textview.error = context.getString(R.string.error_invalid_number)
+                return@setOnClickListener
+            }
+            resultCallback(computed.toLong())
             dismiss()
         }
 

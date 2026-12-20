@@ -131,8 +131,6 @@ class AboutLibsActivity : AppCompatActivity(), AboutLibrariesAdapter.OnClickList
 
     override fun onLibraryClick(url: String) {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        if (intent.resolveActivity(packageManager) != null) {
-            tryStartActivity(this, intent)
-        }
+        tryStartActivity(this, intent)
     }
 }

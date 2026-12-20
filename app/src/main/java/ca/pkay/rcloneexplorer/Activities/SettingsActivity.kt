@@ -51,6 +51,11 @@ class SettingsActivity : AppCompatActivity(), SettingsFragment.OnSettingCategory
         setResult(RESULT_OK, returnData)
     }
 
+    fun markThemeChanged() {
+        themeHasChanged = true
+        setResult(RESULT_OK, Intent().apply { putExtra(THEME_CHANGED, true) })
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(SAVED_THEME_CHANGE, themeHasChanged)

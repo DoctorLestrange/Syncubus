@@ -150,18 +150,21 @@ class SharingActivity :
     }
 
     override fun onShareDestinationSelected(remote: RemoteItem, path: String) {
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
         val loadingDialog = LoadingDialog()
             .setTitle(R.string.loading)
             .setNegativeButton(R.string.cancel)
             .setOnNegativeListener(object : LoadingDialog.OnNegative {
                 override fun onNegative() {
+                    cancelled.set(true)
                     uploadFuture?.cancel(true)
                 }
             })
         loadingDialog.show(supportFragmentManager, "loading dialog")
 
         uploadFuture = executor.submit {
-            while (!isDataReady && !Thread.currentThread().isInterrupted) {
+            while (!isDataReady && !cancelled.get() && !Thread.currentThread().isInterrupted) {
                 try {
                     Thread.sleep(250)
                 } catch (e: InterruptedException) {
@@ -169,9 +172,15 @@ class SharingActivity :
                     break
                 }
             }
+            if (cancelled.get() || Thread.currentThread().isInterrupted) {
+                mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
+                return@submit
+            }
+            val filesSnapshot = synchronized(uploadList) { ArrayList(uploadList) }
             mainHandler.post {
                 Dialogs.dismissSilently(loadingDialog)
-                for (uploadFile in uploadList) {
+                if (cancelled.get() || isFinishing || isDestroyed) return@post
+                for (uploadFile in filesSnapshot) {
                     EphemeralTaskManager.queueUpload(this, remote, uploadFile, path)
                 }
                 finish()
@@ -217,8 +226,18 @@ class SharingActivity :
                 }
 
                 val cacheDir = externalCacheDir ?: cacheDir
-                val safeName = sanitizeFileName(fileName)
-                val outFile = File(cacheDir, safeName)
+                val baseSafeName = sanitizeFileName(fileName)
+                var outFile = File(cacheDir, baseSafeName)
+                var suffix = 1
+                while (outFile.exists() && synchronized(uploadList) { uploadList.contains(outFile.absolutePath) }) {
+                    val dot = baseSafeName.lastIndexOf('.')
+                    val uniqueName = if (dot > 0) {
+                        "${baseSafeName.substring(0, dot)} (${suffix++})${baseSafeName.substring(dot)}"
+                    } else {
+                        "$baseSafeName (${suffix++})"
+                    }
+                    outFile = File(cacheDir, uniqueName)
+                }
                 try {
                     val canonicalDir = cacheDir.canonicalPath + File.separator
                     if (!outFile.canonicalPath.startsWith(canonicalDir)) {
@@ -237,18 +256,25 @@ class SharingActivity :
                         success = false
                         continue
                     }
+                    var copied = false
                     input.use { ins ->
                         FileOutputStream(outFile).use { out ->
-                            uploadList.add(outFile.absolutePath)
                             val buf = ByteArray(4096)
                             var len: Int
                             while (ins.read(buf).also { len = it } > 0) {
                                 out.write(buf, 0, len)
                             }
                             out.flush()
+                            copied = true
+                        }
+                    }
+                    if (copied) {
+                        synchronized(uploadList) {
+                            uploadList.add(outFile.absolutePath)
                         }
                     }
                 } catch (e: IOException) {
+                    outFile.delete()
                     FLog.e(TAG, "Copy error: ", e)
                     success = false
                 }

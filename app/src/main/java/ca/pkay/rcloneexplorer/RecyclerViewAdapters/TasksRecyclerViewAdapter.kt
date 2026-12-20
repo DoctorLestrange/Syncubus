@@ -123,8 +123,22 @@ class TasksRecyclerViewAdapter(
     }
 
     private fun copyTask(task: Task) {
-        task.title = task.title + context.getString(R.string.task_copy_suffix)
-        val newTask = DatabaseHandler(context).createTask(task)
+        val copy = task.copy(id = 0L).apply {
+            title = task.title + context.getString(R.string.task_copy_suffix)
+            remoteId = task.remoteId
+            remoteType = task.remoteType
+            remotePath = task.remotePath
+            localPath = task.localPath
+            direction = task.direction
+            md5sum = task.md5sum
+            wifionly = task.wifionly
+        }
+        val db = DatabaseHandler(context)
+        val newTask = try {
+            db.createTask(copy)
+        } finally {
+            db.close()
+        }
         VaultManager.syncTasksToVault(context)
         tasks.add(newTask)
         notifyItemInserted(tasks.size - 1)

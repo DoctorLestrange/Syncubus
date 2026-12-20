@@ -46,7 +46,7 @@ class InputDialog : DialogFragment() {
             dialogTag = savedInstanceState.getString(SAVED_TAG)
         }
 
-        parentFragment?.let { onPositiveListener = it as OnPositive }
+        (parentFragment as? OnPositive)?.let { onPositiveListener = it }
 
         val builder = MaterialAlertDialogBuilder(hostContext, R.style.RoundedCornersDialog)
         val inflater = (hostContext as FragmentActivity).layoutInflater
