@@ -21,6 +21,12 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
         VaultManager.syncTasksToVault(context)
         VaultManager.syncPrefsToVault(context)
 
+        // Do not lock mid-OAuth browser flow or document picker import/export
+        if (VaultManager.isExternalFlowActive) {
+            backgroundedAtMs = System.currentTimeMillis()
+            return
+        }
+
         val timeout = VaultManager.getAutoLockTimeoutMs(context)
         if (timeout == 0L) {
             VaultManager.lock(context)

@@ -159,6 +159,8 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                             val ok = try {
                                 VaultManager.setupVault(appCtx, p1)
                                 true
+                            } catch (e: OutOfMemoryError) {
+                                false
                             } catch (e: Exception) {
                                 false
                             } finally {
@@ -240,6 +242,8 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                         executor.execute {
                             val ok = try {
                                 VaultManager.changePassword(appCtx, cur, p1)
+                            } catch (e: OutOfMemoryError) {
+                                false
                             } finally {
                                 VaultCrypto.zero(cur)
                                 VaultCrypto.zero(p1)
@@ -301,6 +305,8 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                 executor.execute {
                     val ok = try {
                         VaultManager.disableVault(appCtx, cur)
+                    } catch (e: OutOfMemoryError) {
+                        false
                     } finally {
                         VaultCrypto.zero(cur)
                         isOperationInProgress = false

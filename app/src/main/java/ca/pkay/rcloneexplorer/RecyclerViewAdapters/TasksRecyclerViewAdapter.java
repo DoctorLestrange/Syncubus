@@ -36,6 +36,7 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem;
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject;
 import ca.pkay.rcloneexplorer.Items.Task;
 import ca.pkay.rcloneexplorer.R;
+import ca.pkay.rcloneexplorer.security.VaultManager;
 import ca.pkay.rcloneexplorer.workmanager.SyncManager;
 import es.dmoral.toasty.Toasty;
 
@@ -72,6 +73,12 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
         holder.taskIcon.setImageDrawable(AppCompatResources.getDrawable(context, remote.getRemoteIcon(selectedTask.getRemoteType())));
 
         int direction = selectedTask.getDirection();
+
+        // Reset recycled ViewHolder state before configuring direction-specific labels/visibility
+        holder.fromID.setVisibility(View.VISIBLE);
+        holder.toID.setVisibility(View.VISIBLE);
+        holder.from.setText(this.context.getString(R.string.task_item_label_from));
+        holder.to.setText(this.context.getString(R.string.task_item_label_to));
 
         if(direction == SyncDirectionObject.SYNC_LOCAL_TO_REMOTE || direction == SyncDirectionObject.COPY_LOCAL_TO_REMOTE){
             holder.fromID.setVisibility(View.GONE);
@@ -122,7 +129,7 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
 
     public void addTask(Task data) {
         tasks.add(data);
-        notifyItemInserted(tasks.size());
+        notifyItemInserted(tasks.size() - 1);
     }
 
     public void setList(ArrayList<Task> data) {
@@ -144,6 +151,7 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
     private void copyTask(Task task) {
         task.setTitle(task.getTitle() + context.getString(R.string.task_copy_suffix));
         Task newTask = (new DatabaseHandler(context)).createTask(task);
+        VaultManager.syncTasksToVault(context);
         tasks.add(newTask);
         notifyItemInserted(tasks.size() - 1);
     }
@@ -180,15 +188,17 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
                     break;
                 case R.id.action_delete_task:
                     new DatabaseHandler(context).deleteTask(task.getId());
-                    notifyDataSetChanged();
+                    VaultManager.syncTasksToVault(context);
                     removeItem(task);
                     break;
                 case R.id.action_copy_id_task:
                     String id = String.valueOf(task.getId());
                     ClipboardManager clipboard = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-                    ClipData clip = ClipData.newPlainText(clipboardID, id);
-                    clipboard.setPrimaryClip(clip);
-                    Toasty.info(context, context.getResources().getString(R.string.task_copied_id_to_clipboard, id), Toast.LENGTH_SHORT, true).show();
+                    if (clipboard != null) {
+                        ClipData clip = ClipData.newPlainText(clipboardID, id);
+                        clipboard.setPrimaryClip(clip);
+                        Toasty.info(context, context.getResources().getString(R.string.task_copied_id_to_clipboard, id), Toast.LENGTH_SHORT, true).show();
+                    }
                     break;
                 case R.id.action_add_to_home_screen:
                     if (android.os.Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

@@ -18,6 +18,7 @@ import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import es.dmoral.toasty.Toasty
@@ -114,6 +115,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
                         this.resources.getString(R.string.taskactivity_task_not_found)
                     ).show()
                     finish()
+                    return
                 }
             }
         }
@@ -155,6 +157,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
         val updatedTask = getTaskValues(existingTask!!.id)
         if (updatedTask != null) {
             dbHandler.updateTask(updatedTask)
+            VaultManager.syncTasksToVault(this)
             finish()
         }
     }
@@ -163,15 +166,20 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
         val newTask = getTaskValues(0)
         if (newTask != null) {
             dbHandler.createTask(newTask)
+            VaultManager.syncTasksToVault(this)
             finish()
         }
     }
 
     private fun getTaskValues(id: Long): Task? {
+        val selectedRemote = remoteDropdown.selectedItem?.toString()
+        if (selectedRemote.isNullOrEmpty()) {
+            Toasty.error(this, getString(R.string.remote_not_found)).show()
+            return null
+        }
         val taskToPopulate = Task(id)
         taskToPopulate.title = findViewById<EditText>(R.id.task_title_textfield).text.toString()
-        val remotename = remoteDropdown.selectedItem.toString()
-        taskToPopulate.remoteId = remotename
+        taskToPopulate.remoteId = selectedRemote
         val direction = syncDirection.selectedItemPosition + 1
         for (ri in rcloneInstance.remotes) {
             if (ri.name == taskToPopulate.remoteId) {
@@ -237,7 +245,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
     }
     private fun prepareRemote() {
 
-        remotePathHolder = existingTask?.remotePath.toString()
+        remotePathHolder = existingTask?.remotePath ?: ""
         remoteDropdown.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, remoteItems)
 
         if (existingTask != null) {
@@ -249,9 +257,9 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
         }
 
         remoteDropdown.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parentView: AdapterView<*>?, selectedItemView: View, position: Int, id: Long) {
+            override fun onItemSelected(parentView: AdapterView<*>?, selectedItemView: View?, position: Int, id: Long) {
                 remotePath.setText("")
-                val remotename = remoteDropdown.selectedItem.toString()
+                val remotename = remoteDropdown.selectedItem?.toString() ?: return
                 if(existingTask?.remoteId.equals(remotename)) {
                     remotePath.setText(remotePathHolder)
                 }
@@ -263,13 +271,18 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
 
         // Todo: This will break if the remote changed, but the path did not.
         //       Catch this issue by forcing the path to be emtpy
-        remotePath.onFocusChangeListener = object : View.OnFocusChangeListener {
-            override fun onFocusChange(p0: View?, p1: Boolean) {
-                startRemotePicker(
-                    rcloneInstance.getRemoteItemFromName(remoteDropdown.selectedItem.toString()), "/"
-                )
-                remotePath.clearFocus()
+        remotePath.onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) {
+                return@OnFocusChangeListener
             }
+            val selectedName = remoteDropdown.selectedItem?.toString()
+            val remoteItem = selectedName?.let { rcloneInstance.getRemoteItemFromName(it) }
+            if (remoteItem != null) {
+                startRemotePicker(remoteItem, "/")
+            } else {
+                Toasty.error(this, getString(R.string.remote_not_found)).show()
+            }
+            remotePath.clearFocus()
         }
     }
 

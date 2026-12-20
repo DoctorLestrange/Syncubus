@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.lifecycle.ProcessLifecycleOwner
 import ca.pkay.rcloneexplorer.Activities.OnboardingActivity
+import ca.pkay.rcloneexplorer.Activities.ShortcutServiceActivity
 import ca.pkay.rcloneexplorer.Activities.VaultUnlockActivity
 import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.security.VaultSessionGuard
@@ -29,6 +30,7 @@ class SyncubusApplication : Application() {
                 // Enforce vault lock across every screen (e.g. Settings, GlobalSearch, TaskActivity)
                 if (activity !is VaultUnlockActivity
                     && activity !is OnboardingActivity
+                    && activity !is ShortcutServiceActivity
                     && VaultManager.isLocked(this@SyncubusApplication)
                 ) {
                     val intent = Intent(activity, VaultUnlockActivity::class.java).apply {

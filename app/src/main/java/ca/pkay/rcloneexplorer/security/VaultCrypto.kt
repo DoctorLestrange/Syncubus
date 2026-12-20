@@ -211,16 +211,29 @@ object VaultCrypto {
             }
             // On POSIX/Android, renameTo atomically replaces target without leaving a missing-file window
             if (!tempFile.renameTo(target)) {
-                if (target.exists() && !target.delete()) {
-                    // Fallback copy below
-                }
-                if (!tempFile.renameTo(target)) {
-                    FileOutputStream(target).use { fos ->
-                        fos.write(data)
-                        fos.flush()
-                        fos.fd.sync()
+                val backupFile = File(target.parentFile, "${target.name}.bak")
+                var backedUp = false
+                try {
+                    if (target.exists()) {
+                        backupFile.delete()
+                        backedUp = target.renameTo(backupFile)
                     }
-                    tempFile.delete()
+                    if (!tempFile.renameTo(target)) {
+                        FileOutputStream(target).use { fos ->
+                            fos.write(data)
+                            fos.flush()
+                            fos.fd.sync()
+                        }
+                        tempFile.delete()
+                    }
+                    if (backedUp) {
+                        backupFile.delete()
+                    }
+                } catch (copyErr: Exception) {
+                    if (backedUp && backupFile.exists() && !target.exists()) {
+                        backupFile.renameTo(target)
+                    }
+                    throw copyErr
                 }
             }
         } catch (e: Exception) {

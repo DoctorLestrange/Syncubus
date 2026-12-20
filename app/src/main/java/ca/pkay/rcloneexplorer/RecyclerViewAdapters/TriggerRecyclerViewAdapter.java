@@ -36,6 +36,7 @@ import ca.pkay.rcloneexplorer.Items.Task;
 import ca.pkay.rcloneexplorer.Items.Trigger;
 import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.Services.TriggerService;
+import ca.pkay.rcloneexplorer.security.VaultManager;
 import es.dmoral.toasty.Toasty;
 
 public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>{
@@ -123,6 +124,7 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
         DatabaseHandler db = new DatabaseHandler(context);
         trigger.setEnabled(!trigger.isEnabled());
         db.updateTrigger(trigger);
+        VaultManager.syncTasksToVault(context);
         updateStatusIcon(trigger, button);
 
         String message = context.getResources().getString(R.string.message_trigger_disabled);
@@ -149,12 +151,15 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
     private void copyTrigger(Trigger trigger){
         trigger.setTitle(trigger.getTitle() + context.getString(R.string.trigger_copy_suffix));
         Trigger newTrigger = (new DatabaseHandler(context)).createTrigger(trigger);
+        VaultManager.syncTasksToVault(context);
         triggers.add(newTrigger);
         notifyItemInserted(triggers.size() - 1);
     }
 
     public void deleteTrigger(Trigger trigger) {
+        new TriggerService(context).cancelTrigger(trigger.getId());
         new DatabaseHandler(context).deleteTrigger(trigger.getId());
+        VaultManager.syncTasksToVault(context);
         int index = triggers.indexOf(trigger);
         if (index >= 0) {
             triggers.remove(index);
@@ -221,9 +226,11 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
         }
 
 
-        private void setTextViewValue(TextView view, boolean disabled){
-            if(!disabled){
+        private void setTextViewValue(TextView view, boolean enabled){
+            if(!enabled){
                 view.setPaintFlags(view.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+            } else {
+                view.setPaintFlags(view.getPaintFlags() & ~Paint.STRIKE_THRU_TEXT_FLAG);
             }
         }
 

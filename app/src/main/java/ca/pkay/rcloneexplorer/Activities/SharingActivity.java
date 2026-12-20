@@ -48,7 +48,9 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
     private static final String TAG = "SharingActivity";
     private Fragment fragment;
     private ArrayList<String> uploadList;
-    private boolean isDataReady;
+    private volatile boolean isDataReady;
+    private Intent pendingShareIntent;
+    private boolean copyStarted = false;
 
     @Override
     protected void attachBaseContext(Context newBase) {
@@ -70,18 +72,21 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
         String action = intent.getAction();
         String type = intent.getType();
 
-        if (Intent.ACTION_SEND.equals(action) && type != null) {
-            copyFile(intent);
-        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action) && type != null) {
-            copyFiles(intent);
-        } else {
+        if ((!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) || type == null) {
             finish();
             return;
         }
 
+        // Never copy shared files into unencrypted cache before the vault is unlocked.
         if (VaultManager.isLocked(this)) {
+            pendingShareIntent = intent;
             startActivity(new Intent(this, VaultUnlockActivity.class));
-        } else if (rclone.isConfigEncrypted() || !rclone.isConfigFileCreated() || rclone.getRemotes().isEmpty()) {
+            return;
+        }
+
+        startCopyFromIntent(intent);
+
+        if (rclone.isConfigEncrypted() || !rclone.isConfigFileCreated() || rclone.getRemotes().isEmpty()) {
             AlertDialog.Builder builder = new AlertDialog.Builder(this);
             builder
                     .setTitle(R.string.app_not_configured)
@@ -93,12 +98,31 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
         }
     }
 
+    private void startCopyFromIntent(Intent intent) {
+        if (copyStarted || intent == null) {
+            return;
+        }
+        copyStarted = true;
+        String action = intent.getAction();
+        String type = intent.getType();
+        if (Intent.ACTION_SEND.equals(action) && type != null) {
+            copyFile(intent);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action) && type != null) {
+            copyFiles(intent);
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         if (VaultManager.isLocked(this)) {
             startActivity(new Intent(this, VaultUnlockActivity.class));
             return;
+        }
+        if (pendingShareIntent != null && !copyStarted) {
+            Intent toCopy = pendingShareIntent;
+            pendingShareIntent = null;
+            startCopyFromIntent(toCopy);
         }
         if (fragment == null && !isFinishing()) {
             Rclone rclone = new Rclone(this);
@@ -194,11 +218,12 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
 
         @Override
         protected Void doInBackground(Void... voids) {
-            while (!isDataReady) {
+            while (!isDataReady && !isCancelled()) {
                 try {
-                    Thread.sleep(3000);
+                    Thread.sleep(250);
                 } catch (InterruptedException e) {
-                    FLog.e(TAG, "UploadTask/doInBackground: error waiting for data", e);
+                    Thread.currentThread().interrupt();
+                    break;
                 }
             }
             return null;
@@ -253,7 +278,23 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
                 }
                 // todo: encrypt external cache
                 File cacheDir = getExternalCacheDir();
-                File outFile = new File(cacheDir, fileName);
+                if (cacheDir == null) {
+                    cacheDir = getCacheDir();
+                }
+                String safeName = sanitizeFileName(fileName);
+                File outFile = new File(cacheDir, safeName);
+                try {
+                    String canonicalDir = cacheDir.getCanonicalPath() + File.separator;
+                    String canonicalFile = outFile.getCanonicalPath();
+                    if (!canonicalFile.startsWith(canonicalDir)) {
+                        FLog.w(TAG, "Blocked unsafe shared filename: %s", fileName);
+                        success = false;
+                        continue;
+                    }
+                } catch (IOException e) {
+                    success = false;
+                    continue;
+                }
                 try (InputStream in = getContentResolver().openInputStream(uri);
                      FileOutputStream out = new FileOutputStream(outFile)) {
                     if (null == in) {
@@ -273,6 +314,20 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
                 }
             }
             return success;
+        }
+
+        @NonNull
+        private String sanitizeFileName(@NonNull String rawName) {
+            String cleaned = rawName.replace('\u0000', '_');
+            int slash = Math.max(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\'));
+            if (slash >= 0) {
+                cleaned = cleaned.substring(slash + 1);
+            }
+            cleaned = cleaned.trim();
+            if (cleaned.isEmpty() || ".".equals(cleaned) || "..".equals(cleaned)) {
+                return "unnamed";
+            }
+            return cleaned;
         }
 
         @NonNull

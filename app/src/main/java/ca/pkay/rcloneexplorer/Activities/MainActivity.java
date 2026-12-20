@@ -110,6 +110,7 @@ public class MainActivity extends AppCompatActivity
     private boolean pendingVaultInit = false;
     private Bundle savedInstanceStateForVault;
     private Uri pendingImportUri;
+    private static final String SAVED_PENDING_IMPORT_URI = "syncubus_pending_import_uri";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -150,9 +151,24 @@ public class MainActivity extends AppCompatActivity
         Intent intent = getIntent();
         Bundle bundle = intent.getExtras();
 
+        if (savedInstanceState != null && savedInstanceState.containsKey(SAVED_PENDING_IMPORT_URI)) {
+            String rawUri = savedInstanceState.getString(SAVED_PENDING_IMPORT_URI);
+            if (rawUri != null) {
+                pendingImportUri = Uri.parse(rawUri);
+            }
+        }
+
         if (VaultManager.isLocked(this)) {
             pendingVaultInit = true;
             savedInstanceStateForVault = savedInstanceState;
+            findViewById(R.id.navAbout).setOnClickListener(v -> {
+                Intent aboutIntent = new Intent(this, AboutActivity.class);
+                startActivity(aboutIntent);
+            });
+            findViewById(R.id.navSettings).setOnClickListener(v -> {
+                Intent settingsIntent = new Intent(this, SettingsActivity.class);
+                tryStartActivityForResult(this, settingsIntent, SETTINGS_CODE);
+            });
             startActivity(new Intent(this, VaultUnlockActivity.class));
             return;
         }
@@ -308,9 +324,19 @@ public class MainActivity extends AppCompatActivity
     }
 
     @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (pendingImportUri != null) {
+            outState.putString(SAVED_PENDING_IMPORT_URI, pendingImportUri.toString());
+        }
+    }
+
+    @Override
     protected void onPostCreate(@Nullable Bundle savedInstanceState) {
         super.onPostCreate(savedInstanceState);
-        requestPermissions();
+        if (!VaultManager.isLocked(this)) {
+            requestPermissions();
+        }
     }
 
     @Override
@@ -337,8 +363,9 @@ public class MainActivity extends AppCompatActivity
         super.onActivityResult(requestCode, resultCode, data);
 
         // result from file picker (for importing config file)
-        if (requestCode == READ_REQUEST_CODE && resultCode == Activity.RESULT_OK) {
-            if (data != null && data.getData() != null) {
+        if (requestCode == READ_REQUEST_CODE) {
+            VaultManager.isExternalFlowActive = false;
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
                 Uri uri = data.getData();
                 // If vault auto-locked while the file picker was open, wait until after unlock
                 // so unlock() cannot overwrite the freshly imported rclone.conf.
@@ -349,20 +376,27 @@ public class MainActivity extends AppCompatActivity
                 }
             }
         } else if (requestCode == SETTINGS_CODE && resultCode == RESULT_OK) {
-            boolean themeChanged = data.getBooleanExtra(SettingsActivity.THEME_CHANGED, false);
+            boolean themeChanged = data != null && data.getBooleanExtra(SettingsActivity.THEME_CHANGED, false);
             if (themeChanged) {
                 recreate();
             }
-        } else if (requestCode == WRITE_REQUEST_CODE && resultCode == RESULT_OK) {
-            Uri uri;
-            if (data != null) {
-                uri = data.getData();
-                try {
-                    rclone.exportConfigFile(uri);
-                } catch (IOException e) {
-                    FLog.e(TAG, "Could not export config file to %s", e, uri);
-                    Toasty.error(this, getString(R.string.error_exporting_config_file), Toast.LENGTH_SHORT, true).show();
-                }
+        } else if (requestCode == WRITE_REQUEST_CODE) {
+            VaultManager.isExternalFlowActive = false;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                final Uri uri = data.getData();
+                final Context appCtx = getApplicationContext();
+                new Thread(() -> {
+                    try {
+                        rclone.exportConfigFile(uri);
+                    } catch (IOException e) {
+                        FLog.e(TAG, "Could not export config file to %s", e, uri);
+                        runOnUiThread(() -> {
+                            if (!isFinishing()) {
+                                Toasty.error(appCtx, getString(R.string.error_exporting_config_file), Toast.LENGTH_SHORT, true).show();
+                            }
+                        });
+                    }
+                }).start();
             }
         } else if (requestCode == FileExplorerFragment.STREAMING_INTENT_RESULT) {
             Intent serveIntent = new Intent(this, StreamingService.class);
@@ -373,6 +407,9 @@ public class MainActivity extends AppCompatActivity
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (VaultManager.isLocked(this)) {
+            return;
+        }
         for (int i = 0; i < permissions.length; i++) {
             switch (permissions[i]) {
                 case Manifest.permission.WRITE_EXTERNAL_STORAGE:
@@ -633,6 +670,7 @@ public class MainActivity extends AppCompatActivity
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
 
+        VaultManager.isExternalFlowActive = true;
         tryStartActivityForResult(this, intent, READ_REQUEST_CODE);
     }
 
@@ -644,10 +682,14 @@ public class MainActivity extends AppCompatActivity
         String localTime = date.format(Calendar.getInstance().getTime());
 
         intent.putExtra(Intent.EXTRA_TITLE, getString(R.string.app_name)+"-backup-"+localTime+".zip");
+        VaultManager.isExternalFlowActive = true;
         tryStartActivityForResult(this, intent, WRITE_REQUEST_CODE);
     }
 
     public void requestPermissions() {
+        if (VaultManager.isLocked(this)) {
+            return;
+        }
         boolean refreshLocalAliases = PreferenceManager.getDefaultSharedPreferences(context)
                 .getBoolean(getString(R.string.pref_key_refresh_local_aliases), true);
         if (refreshLocalAliases) {
@@ -778,6 +820,18 @@ public class MainActivity extends AppCompatActivity
             String mime = resolver.getType(uris[0]);
 
             if (isZipUri(uris[0], mime)) {
+                // Validate database JSON & prefs BEFORE overwriting rclone.conf so corrupt ZIPs
+                // cannot leave half-imported state.
+                String dbJson;
+                String prefsJson;
+                try {
+                    dbJson = rclone.readDatabaseJson(uris[0]);
+                    prefsJson = rclone.readSharedPrefs(uris[0]);
+                } catch (Exception e) {
+                    statusCode = FAILURE_ZIP_NO_JSON;
+                    return false;
+                }
+
                 try {
                     boolean validRclone = rclone.copyConfigFileFromZip(uris[0]);
                     if(!validRclone) {
@@ -791,10 +845,8 @@ public class MainActivity extends AppCompatActivity
                 }
 
                 try {
-                    String json = rclone.readDatabaseJson(uris[0]);
-                    Importer.importJson(json, context);
-                    json = rclone.readSharedPrefs(uris[0]);
-                    SharedPreferencesBackup.importJson(json, context);
+                    Importer.importJson(dbJson, context);
+                    SharedPreferencesBackup.importJson(prefsJson, context);
                     VaultManager.syncRcloneConfToVault(context);
                     VaultManager.syncTasksToVault(context);
                     VaultManager.syncPrefsToVault(context);
@@ -1046,9 +1098,9 @@ public class MainActivity extends AppCompatActivity
                 FLog.e(TAG, "addLocalRemote: process error", e);
                 return;
             }
-            Set<String> renamedRemotes = pref.getStringSet(getString(R.string.pref_key_renamed_remotes), new HashSet<>());
-            Set<String> pinnedRemotes = pref.getStringSet(getString(R.string.shared_preferences_drawer_pinned_remotes), new HashSet<>());
-            Set<String> generatedRemotes = pref.getStringSet(getString(R.string.pref_key_local_alias_remotes), new HashSet<>());
+            Set<String> renamedRemotes = new HashSet<>(pref.getStringSet(getString(R.string.pref_key_renamed_remotes), new HashSet<>()));
+            Set<String> pinnedRemotes = new HashSet<>(pref.getStringSet(getString(R.string.shared_preferences_drawer_pinned_remotes), new HashSet<>()));
+            Set<String> generatedRemotes = new HashSet<>(pref.getStringSet(getString(R.string.pref_key_local_alias_remotes), new HashSet<>()));
             renamedRemotes.add(id);
             pinnedRemotes.add(id);
             generatedRemotes.add(id);
@@ -1058,6 +1110,7 @@ public class MainActivity extends AppCompatActivity
                     .putStringSet(getString(R.string.shared_preferences_drawer_pinned_remotes), pinnedRemotes)
                     .putStringSet(getString(R.string.pref_key_local_alias_remotes), generatedRemotes)
                     .apply();
+            VaultManager.syncRcloneConfToVault(context);
         }
 
         @Override

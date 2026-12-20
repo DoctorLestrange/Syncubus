@@ -24,6 +24,7 @@ import androidx.appcompat.widget.Toolbar
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.Services.TriggerService
+import ca.pkay.rcloneexplorer.security.VaultManager
 
 class TriggerActivity : AppCompatActivity() {
 
@@ -88,23 +89,22 @@ class TriggerActivity : AppCompatActivity() {
         mTaskList = dbHandler.allTasks
 
         val extras = intent.extras
-        val triggerId: Long
+        var loadedTrigger: Trigger? = null
         if (extras != null) {
-            triggerId = extras.getLong(ID_EXTRA)
+            val triggerId = extras.getLong(ID_EXTRA, 0L)
             if (triggerId != 0L) {
-                val notNullTrigger = dbHandler.getTrigger(triggerId)
-                if (notNullTrigger == null) {
+                loadedTrigger = dbHandler.getTrigger(triggerId)
+                if (loadedTrigger == null) {
                     Toasty.error(
                         this,
                         this.resources.getString(R.string.triggeractivity_trigger_not_found)
                     ).show()
                     finish()
+                    return
                 }
-                mTrigger = notNullTrigger!!
             }
-        } else {
-            mTrigger = Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)
         }
+        mTrigger = loadedTrigger ?: Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)
         
         val saveButton = findViewById<FloatingActionButton>(R.id.saveButton)
         saveButton.setOnClickListener { saveTrigger() }
@@ -281,7 +281,6 @@ class TriggerActivity : AppCompatActivity() {
 
         // check if target task is set
         if (!checkTaskExistence()) {
-            Toasty.error(this, this.resources.getString(R.string.trigger_save_notasks)).show()
             return
         }
         if (mTrigger.id == Trigger.TRIGGER_ID_DOESNTEXIST) {
@@ -289,6 +288,7 @@ class TriggerActivity : AppCompatActivity() {
         } else {
             dbHandler.updateTrigger(mTrigger)
         }
+        VaultManager.syncTasksToVault(this)
         TriggerService(this).queueSingleTrigger(mTrigger)
         finish()
     }
