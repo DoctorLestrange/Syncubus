@@ -30,8 +30,8 @@
                 android:animateLayoutChanges="false"
                 android:theme="@style/MainViewToolbar"
                 app:cardCornerRadius="@dimen/cardCornerRadius"
-                app:cardElevation="2dp"
-                app:strokeWidth="0dp">
+                app:cardElevation="0dp"
+                app:strokeWidth="1dp">
 
                 <androidx.appcompat.widget.Toolbar
                     android:id="@+id/toolbar"
@@ -67,8 +67,8 @@
                                 android:imeOptions="actionSearch"
                                 android:inputType="text"
                                 android:lines="1"
-                                android:textColor="?attr/colorOnPrimary"
-                                android:textColorHint="?attr/colorOnPrimary"
+                                android:textColor="?attr/colorOnSurface"
+                                android:textColorHint="?attr/colorOnSurfaceVariant"
                                 android:importantForAutofill="no" />
 
                             <ImageButton
@@ -78,7 +78,8 @@
                                 android:layout_marginEnd="0dp"
                                 android:background="@android:color/transparent"
                                 android:contentDescription="@string/search_clear_button"
-                                android:src="@drawable/ic_cancel" />
+                                android:src="@drawable/ic_cancel"
+                                app:tint="?attr/colorOnSurface" />
                         </LinearLayout>
 
                         <ImageButton
@@ -88,7 +89,8 @@
                             android:background="@android:color/transparent"
                             android:contentDescription="@string/search"
                             android:visibility="invisible"
-                            app:srcCompat="@drawable/ic_search" />
+                            app:srcCompat="@drawable/ic_search"
+                            app:tint="?attr/colorOnSurface" />
 
                     </LinearLayout>
                 </androidx.appcompat.widget.Toolbar>

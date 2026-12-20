@@ -21,8 +21,8 @@
             android:layout_marginBottom="4dp"
             app:cardCornerRadius="@dimen/cardCornerRadius"
             style="@style/MainViewToolbar"
-            app:cardElevation="2dp"
-            app:strokeWidth="0dp">
+            app:cardElevation="0dp"
+            app:strokeWidth="1dp">
 
             <androidx.appcompat.widget.Toolbar
                 android:id="@+id/toolbar"

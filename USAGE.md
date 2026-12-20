@@ -187,7 +187,7 @@ Customize how Syncubus looks under **Settings → Theme**:
   - **Follow System Theme** *(default)*
   - **Dark theme**
   - **Light Mode**
-- **Syncubus Violet & Cyan palette:** The default Material 3 theme uses deep violet and crisp cyan accents crafted for high readability in both light and dark modes.
+- **Clean Neutral Palette:** The default Material 3 theme uses neutral light/dark surfaces with restrained slate-teal accents crafted for readability without heavy tinted backgrounds.
 - **Dynamic Colors (Material You):** Optional toggle on **Android 12+** *(default: OFF)* to pull accent colors from your device wallpaper instead of the default Syncubus palette.
 - **Wrap filenames:** Toggle multi-line wrapping for long file and folder names in the explorer *(default: ON)*.
 

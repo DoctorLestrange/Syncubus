@@ -15,7 +15,7 @@
 
 ---
 
-Syncubus brings full-featured **rclone** cloud management to Android with a cohesive **Violet & Cyan Material 3** interface, a **non-recoverable password vault**, **recursive and cross-remote search**, automated background sync tasks, and built-in media/file serving.
+Syncubus brings full-featured **rclone** cloud management to Android with a clean, neutral **Material 3** interface, a **non-recoverable password vault**, **recursive and cross-remote search**, automated background sync tasks, and built-in media/file serving.
 
 > Maintained by [**DoctorLestrange**](https://github.com/DoctorLestrange) · Forked from [Round Sync](https://github.com/newhinton/Round-Sync) (v2.5.6)
 
@@ -31,7 +31,7 @@ Syncubus brings full-featured **rclone** cloud management to Android with a cohe
 | **📁 Full File Manager** | Browse, preview, download, upload, copy, move, rename, and delete files and folders — including local storage, SD cards, and USB drives via **Storage Access Framework (SAF)**. |
 | **🔄 Tasks & Triggers** | Run **Sync**, **Copy**, or **Bidirectional (bisync)** tasks on a schedule or interval, with Wi-Fi-only transfers, idle-trigger options, notifications, and third-party automation intents. |
 | **📡 Streaming & Serving** | Stream media directly or serve any remote locally over **HTTP**, **WebDAV**, **FTP**, or **DLNA**. |
-| **🎨 Material 3 Theme** | Custom **Syncubus Violet & Cyan** light/dark/system themes, crisp high-contrast toolbars, and an optional **Material You Dynamic Colors** toggle for Android 12+. |
+| **🎨 Material 3 Theme** | Clean neutral light/dark/system Material 3 themes with slate-teal accents, adaptive monochrome icons, and an optional **Material You Dynamic Colors** toggle for Android 12+. |
 | **⚡ Modern Native Build** | Ships with **rclone v1.76.0**, built on **Go 1.26** and **NDK r27** with **16 KB ELF page-size alignment** for modern Android devices. |
 
 ---

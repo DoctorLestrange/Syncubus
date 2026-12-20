@@ -25,24 +25,24 @@
 
 
 
-    <!-- Layout Styles _____ Begin -->
-    <!-- Card Styles need to be applied to the card directly.-->
+    <!-- Clean modern neutral toolbar surface -->
     <style name="MainViewToolbar">
-        <item name="cardBackgroundColor">?attr/colorPrimary</item>
-        <item name="android:textColor">?attr/colorOnPrimary</item>
-        <item name="android:tint">?attr/colorOnPrimary</item>
-        <item name="tint">?attr/colorOnPrimary</item>
-        <item name="iconTint">?attr/colorOnPrimary</item>
-        <item name="actionMenuTextColor">?attr/colorOnPrimary</item>
-        <item name="android:actionMenuTextColor">?attr/colorOnPrimary</item>
+        <item name="cardBackgroundColor">?attr/colorSurfaceVariant</item>
+        <item name="strokeColor">?attr/colorOutline</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+        <item name="android:tint">?attr/colorOnSurface</item>
+        <item name="tint">?attr/colorOnSurface</item>
+        <item name="iconTint">?attr/colorOnSurface</item>
+        <item name="actionMenuTextColor">?attr/colorOnSurface</item>
+        <item name="android:actionMenuTextColor">?attr/colorOnSurface</item>
         <item name="popupTheme">@style/MainViewToolbarOverflowMenu</item>
-        <item name="android:textColorPrimary">?attr/colorOnPrimary</item>
+        <item name="android:textColorPrimary">?attr/colorOnSurface</item>
     </style>
 
     <style name="MainViewToolbarOverflowMenu" parent="ThemeOverlay.Material3.Light" />
 
     <style name="FloatingActionButtonMulti">
-        <item name="colorAccent">?attr/colorPrimaryContainer</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
     </style>
 
     <style name="FileListItem">
@@ -56,10 +56,10 @@
     </style>
 
     <style name="FileListBottomBars">
-        <item name="android:textColor">?attr/colorOnTertiary</item>
-        <item name="android:tint">?attr/colorOnTertiary</item>
-        <item name="android:background">?attr/colorTertiary</item>
-        <item name="cardBackgroundColor">?attr/colorTertiary</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+        <item name="android:tint">?attr/colorOnSurface</item>
+        <item name="android:background">?attr/colorSurfaceVariant</item>
+        <item name="cardBackgroundColor">?attr/colorSurfaceVariant</item>
     </style>
 
     <style name="SettingsTheme">
@@ -67,7 +67,7 @@
         <item name="android:tint">?attr/colorOnBackground</item>
     </style>
 
-    <!-- Card Styles need to be applied to the card directly.-->
+    <!-- Neutral elevated cards with crisp contrast -->
     <style name="PrimaryCardStyle">
         <item name="cardBackgroundColor">?attr/colorPrimaryContainer</item>
         <item name="android:textColor">?attr/colorOnPrimaryContainer</item>
@@ -75,9 +75,11 @@
     </style>
 
     <style name="SecondaryCardStyle">
-        <item name="cardBackgroundColor">?attr/colorSecondaryContainer</item>
-        <item name="android:textColor">?attr/colorOnSecondaryContainer</item>
-        <item name="android:tint">?attr/colorOnSecondaryContainer</item>
+        <item name="cardBackgroundColor">?attr/colorSurface</item>
+        <item name="strokeColor">?attr/colorOutline</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+        <item name="android:tint">?attr/colorOnSurface</item>
     </style>
 
     <style name="RoundedCornersDialog" parent="@style/MaterialAlertDialog.MaterialComponents">
@@ -89,6 +91,6 @@
         <item name="cornerSize">@dimen/dialogCornerRadius</item>
     </style>
     <style name="BreadcrumbText" parent="">
-        <item name="android:textColor">?attr/colorOnPrimary</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
     </style>
 </resources>

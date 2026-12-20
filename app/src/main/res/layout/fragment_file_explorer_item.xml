@@ -112,7 +112,8 @@
             android:paddingEnd="@dimen/filepicker_more_padding"
             android:paddingTop="@dimen/filepicker_more_padding"
             android:paddingBottom="@dimen/filepicker_more_padding"
-            android:src="@drawable/ic_more_vert" />
+            android:src="@drawable/ic_more_vert"
+            app:tint="?attr/colorOnSurfaceVariant" />
     </RelativeLayout>
 
 </LinearLayout>

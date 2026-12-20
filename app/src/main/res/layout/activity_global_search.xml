@@ -17,8 +17,8 @@
         android:layout_marginEnd="10dp"
         android:layout_marginBottom="4dp"
         app:cardCornerRadius="@dimen/cardCornerRadius"
-        app:cardElevation="2dp"
-        app:strokeWidth="0dp">
+        app:cardElevation="0dp"
+        app:strokeWidth="1dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -35,7 +35,7 @@
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/back"
                 app:srcCompat="@drawable/ic_arrow_back"
-                app:tint="?attr/colorOnPrimary" />
+                app:tint="?attr/colorOnSurface" />
 
             <EditText
                 android:id="@+id/global_search_input"
@@ -51,8 +51,8 @@
                 android:maxLines="1"
                 android:paddingStart="4dp"
                 android:paddingEnd="4dp"
-                android:textColor="?attr/colorOnPrimary"
-                android:textColorHint="?attr/colorOnPrimary"
+                android:textColor="?attr/colorOnSurface"
+                android:textColorHint="?attr/colorOnSurfaceVariant"
                 android:textSize="16sp" />
 
             <ImageButton
@@ -63,7 +63,7 @@
                 android:contentDescription="@string/search_clear_button"
                 android:visibility="gone"
                 app:srcCompat="@drawable/ic_cancel"
-                app:tint="?attr/colorOnPrimary"
+                app:tint="?attr/colorOnSurface"
                 tools:visibility="visible" />
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
