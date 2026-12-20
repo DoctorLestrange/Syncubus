@@ -169,7 +169,9 @@ class FileExplorerRecyclerViewAdapter(
                 onLongClickAction(item, holder)
             } else {
                 val pos = holder.bindingAdapterPosition
-                onClickAction(item, pos)
+                if (pos != RecyclerView.NO_POSITION) {
+                    onClickAction(item, pos)
+                }
             }
         }
 
@@ -246,6 +248,14 @@ class FileExplorerRecyclerViewAdapter(
         } else {
             notifyItemRangeInserted(0, files.size)
         }
+    }
+
+    fun appendData(items: List<FileItem>) {
+        if (items.isEmpty()) return
+        val startPos = files.size
+        files.addAll(items)
+        showEmptyState(false)
+        notifyItemRangeInserted(startPos, items.size)
     }
 
     fun updateData(data: List<FileItem>) {

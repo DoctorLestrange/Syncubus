@@ -250,9 +250,11 @@ class RemoteSearchEngine(private val context: Context) {
                             var entryIsDir = false
                             var entryMime = ""
 
-                            while (parser.nextToken() != JsonToken.END_OBJECT) {
+                            while (true) {
+                                val nextToken = parser.nextToken() ?: break
+                                if (nextToken == JsonToken.END_OBJECT) break
                                 val field = parser.currentName ?: continue
-                                parser.nextToken()
+                                if (parser.nextToken() == null) break
                                 when (field) {
                                     "Path" -> entryPath = parser.valueAsString ?: ""
                                     "Name" -> entryName = parser.valueAsString ?: ""
@@ -262,6 +264,9 @@ class RemoteSearchEngine(private val context: Context) {
                                     "MimeType" -> entryMime = parser.valueAsString ?: ""
                                     else -> parser.skipChildren()
                                 }
+                            }
+                            if (entryName.isEmpty() && entryPath.isNotEmpty()) {
+                                entryName = entryPath.substringAfterLast('/')
                             }
 
                             if (matchesQuery(entryName, entryPath, entryIsDir, normalizedQuery, options.filter)) {

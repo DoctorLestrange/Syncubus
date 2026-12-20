@@ -112,6 +112,7 @@ object VaultManager {
         if (isVaultEnabled(context) && !isUnlocked()) {
             val plainConf = rcloneConfFile(context)
             if (plainConf.exists()) {
+                FLog.w(TAG, "wipeOrphanedPlaintextIfLocked: orphaned plaintext rclone.conf found (previous process ended while unlocked)")
                 VaultCrypto.secureDelete(plainConf)
             }
             // Also wipe plaintext SQLite rows if encrypted vault_tasks.enc exists
@@ -360,12 +361,14 @@ object VaultManager {
      * securely wipes plaintext copies on disk, and zeroes the in-memory master key.
      */
     @JvmStatic
+    @JvmOverloads
     @Synchronized
-    fun lock(context: Context) {
+    fun lock(context: Context, reason: String = "manual") {
         val appCtx = context.applicationContext
         if (!isVaultEnabled(appCtx)) {
             return
         }
+        FLog.w(TAG, "Vault locked (reason=%s)", reason)
         isExternalFlowActive = false
 
         // Stop services that hold live access to rclone.conf / remotes

@@ -11,11 +11,16 @@ import ca.pkay.rcloneexplorer.Activities.ShortcutServiceActivity
 import ca.pkay.rcloneexplorer.Activities.VaultUnlockActivity
 import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.security.VaultSessionGuard
+import ca.pkay.rcloneexplorer.util.FLog
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 
 class SyncubusApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        installCrashRecorder()
         // If process previously crashed/died while unlocked, ensure no plaintext rclone.conf lingers.
         VaultManager.wipeOrphanedPlaintextIfLocked(this)
         ProcessLifecycleOwner.get().lifecycle.addObserver(VaultSessionGuard(this))
@@ -46,6 +51,27 @@ class SyncubusApplication : Application() {
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
+    }
+
+    private fun installCrashRecorder() {
+        val crashFile = File(filesDir, "last_crash.txt")
+        if (crashFile.exists()) {
+            try {
+                FLog.w("SyncubusApp", "Recovered from previous uncaught crash:\n%s", crashFile.readText())
+                crashFile.delete()
+            } catch (_: Exception) {
+            }
+        }
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val sw = StringWriter()
+                PrintWriter(sw).use { throwable.printStackTrace(it) }
+                crashFile.writeText("Thread: ${thread.name}\n${sw}")
+            } catch (_: Exception) {
+            }
+            previousHandler?.uncaughtException(thread, throwable)
+        }
     }
 
     private fun applySecureWindowFlag(activity: Activity) {

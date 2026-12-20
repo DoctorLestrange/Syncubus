@@ -189,6 +189,9 @@ class FileExplorerFragment : Fragment(),
     private var searchGeneration = 0L
     private val recursiveSearchResults = ArrayList<FileItem>()
     private val recursiveParentPaths = HashMap<String, String>()
+    private val pendingSearchMatches = ArrayList<Pair<FileItem, String>>()
+    private var hasFlushedRecursiveBatch = false
+    private var searchFlushRunnable: Runnable? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val backgroundExecutor = Executors.newCachedThreadPool()
@@ -952,8 +955,47 @@ class FileExplorerFragment : Fragment(),
         searchGeneration++
         pendingSearchRunnable?.let { searchDebounceHandler?.removeCallbacks(it) }
         pendingSearchRunnable = null
+        searchFlushRunnable?.let { searchDebounceHandler?.removeCallbacks(it) }
+        searchFlushRunnable = null
+        synchronized(pendingSearchMatches) {
+            pendingSearchMatches.clear()
+        }
+        hasFlushedRecursiveBatch = false
         remoteSearchEngine?.cancel()
         searchProgress?.visibility = View.GONE
+    }
+
+    private fun flushPendingSearchMatches(generation: Long) {
+        val handler = searchDebounceHandler ?: return
+        searchFlushRunnable?.let { handler.removeCallbacks(it) }
+        searchFlushRunnable = null
+
+        val batch: List<Pair<FileItem, String>>
+        synchronized(pendingSearchMatches) {
+            if (pendingSearchMatches.isEmpty()) return
+            batch = ArrayList(pendingSearchMatches)
+            pendingSearchMatches.clear()
+        }
+        if (!isAdded || !isSearchMode || generation != searchGeneration) {
+            return
+        }
+        val newItems = ArrayList<FileItem>(batch.size)
+        for ((item, parentPath) in batch) {
+            recursiveSearchResults.add(item)
+            newItems.add(item)
+            if (parentPath.isNotEmpty()) {
+                recursiveParentPaths[item.path] = parentPath
+            }
+        }
+        val adapter = recyclerViewAdapter
+        adapter?.setRelativeParentPaths(recursiveParentPaths)
+        if (!hasFlushedRecursiveBatch) {
+            hasFlushedRecursiveBatch = true
+            adapter?.newData(ArrayList(recursiveSearchResults))
+        } else {
+            adapter?.appendData(newItems)
+        }
+        searchStatusText?.text = getString(R.string.search_match_count, recursiveSearchResults.size)
     }
 
     private fun searchDirContent(search: String) {
@@ -1009,6 +1051,10 @@ class FileExplorerFragment : Fragment(),
 
         recursiveSearchResults.clear()
         recursiveParentPaths.clear()
+        synchronized(pendingSearchMatches) {
+            pendingSearchMatches.clear()
+        }
+        hasFlushedRecursiveBatch = false
         val generation = ++searchGeneration
         searchProgress?.visibility = View.VISIBLE
         searchStatusText?.setText(R.string.search_recursive_running)
@@ -1029,17 +1075,18 @@ class FileExplorerFragment : Fragment(),
             object : RemoteSearchEngine.SearchCallback {
                 override fun onMatch(item: FileItem, relativeParentPath: String) {
                     val handler = searchDebounceHandler ?: return
+                    synchronized(pendingSearchMatches) {
+                        pendingSearchMatches.add(item to relativeParentPath)
+                    }
                     handler.post {
                         if (!isAdded || !isSearchMode || generation != searchGeneration) {
                             return@post
                         }
-                        recursiveSearchResults.add(item)
-                        if (relativeParentPath.isNotEmpty()) {
-                            recursiveParentPaths[item.path] = relativeParentPath
+                        if (searchFlushRunnable == null) {
+                            val flush = Runnable { flushPendingSearchMatches(generation) }
+                            searchFlushRunnable = flush
+                            handler.postDelayed(flush, 120L)
                         }
-                        recyclerViewAdapter?.setRelativeParentPaths(recursiveParentPaths)
-                        recyclerViewAdapter?.newData(ArrayList(recursiveSearchResults))
-                        searchStatusText?.text = getString(R.string.search_match_count, recursiveSearchResults.size)
                     }
                 }
 
@@ -1049,6 +1096,7 @@ class FileExplorerFragment : Fragment(),
                         if (!isAdded || !isSearchMode || generation != searchGeneration) {
                             return@post
                         }
+                        flushPendingSearchMatches(generation)
                         searchProgress?.visibility = View.GONE
                         searchStatusText?.text = when {
                             outcome.timedOut -> getString(R.string.search_timed_out_partial, outcome.matchCount)
@@ -1065,6 +1113,7 @@ class FileExplorerFragment : Fragment(),
                         if (!isAdded || cancelled || generation != searchGeneration) {
                             return@post
                         }
+                        flushPendingSearchMatches(generation)
                         searchProgress?.visibility = View.GONE
                         if (isSearchMode && totalMatches == 0) {
                             recyclerViewAdapter?.clearRelativeParentPaths()
