@@ -8,7 +8,7 @@ assignees: ''
 ---
 
 ---
-**If this is your first feature request, read our [contribution guidelines](../blob/master/CONTRIBUTING.md#requesting-a-new-feature).**
+**If this is your first feature request, read our [contribution guidelines](../blob/main/CONTRIBUTING.md#requesting-a-new-feature).**
 
 ---
 

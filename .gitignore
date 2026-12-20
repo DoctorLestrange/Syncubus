@@ -42,8 +42,17 @@ captures/
 .idea/libraries
 .idea/caches
 
-# Keystore files
+# Keystore files & secrets
 *.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+rclone.conf
+
+# App bundles
+*.aab
 
 # External native build folder generated in Android Studio 2.2 and later
 .externalNativeBuild

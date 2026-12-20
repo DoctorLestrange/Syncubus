@@ -22,7 +22,7 @@ A lot of problems are errors in `rclone.conf`. If you have [Termux](https://gith
 If you experience the same issue on your PC or in Termux, you can use the rclone forum to post your problem. If you are really sure that you have discovered an issue in rclone itself, you can also open an issue in the rclone repository.
 
 When filing a new bug report, answer all the questions in the template. This includes:
- - App version (e.g. `v0.0.1`)
+ - App version (e.g. `0.2.2`)
  - Exact Android version (e.g. `8.1.0`)
  - Your device model and manufacturer
  - An exact list of steps that leads to your issue. Please also enable local logging in Settings > Logging > Log rclone errors.
@@ -32,7 +32,7 @@ When filing a new bug report, answer all the questions in the template. This inc
 
 
 ## Localize Syncubus
- - Download [strings.xml](https://github.com/DoctorLestrange/Syncubus/blob/master/app/src/main/res/values/strings.xml) file.
+ - Download [strings.xml](https://github.com/DoctorLestrange/Syncubus/blob/main/app/src/main/res/values/strings.xml) file.
  - Open the `string.xml` file with your favorite text editor.
  - Delete all the `strings` with the attribute **translatable="false"**.
  - Translate `string` values from **en-US (English)** to that language you want to localize Syncubus.
@@ -46,19 +46,18 @@ When filing a new bug report, answer all the questions in the template. This inc
    ```
    Translated string values into **bn-BD**
    ```sh
-   <string name="app_name">রাউন্ড সিঙ্ক</string>
+   <string name="app_name">সিঙ্কুবাস</string>
    <string name="app_description">অ্যান্ড্রয়েডের জন্য আরক্লোন</string>
-   <string name="app_short_name">রাউন্ড সিঙ্ক</string>
+   <string name="app_short_name">সিঙ্কুবাস</string>
    ```
 
 
 ## Developing
 You should first make sure you have:
 
-- Go 1.20+ installed and in your PATH
-- Java installed and in your PATH
-- Android SDK command-line tools installed OR the NDK version specified in `gradle.properties`
-  installed
+- **JDK 17+** installed and in your `PATH`
+- **Go `1.27.5`** (or the `syncubus.goVersion` pinned in `gradle.properties`) installed and in your `PATH`
+- **Android SDK** (`compileSdk 34`, `build-tools 35.0.0`) and **NDK `30.0.16248370`** (or the `syncubus.ndkVersion` pinned in `gradle.properties`)
 
 You can then build the app normally from Android Studio or from CLI by running:
 
@@ -100,6 +99,6 @@ You can describe this as a problem ("I cannot find a file"), or as a goal you wa
 
 Describe how you would solve your problem. This may include additional buttons, options, menus, dialogs, etc. 
 
-This two-step approach allows us to to design general solutions, that work not just for your specific situation, but for the broader Syncubus user base. It also makes it easier for other community to join the discussion and suggest different solutions.
+This two-step approach allows us to design general solutions, that work not just for your specific situation, but for the broader Syncubus user base. It also makes it easier for other community to join the discussion and suggest different solutions.
 
 Please keep in mind that Syncubus and rclone are developed by volunteers.

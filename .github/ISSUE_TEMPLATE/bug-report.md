@@ -20,7 +20,7 @@ If you still think you have found a bug, please fill out the following questions
 - [ ] I have read the above note
 
 #### What version of Syncubus are you using (About -> App version)?
-<!-- Example: 0.0.1 -->
+<!-- Example: 0.2.2 -->
 
 
 #### What is your Android version, phone model and manufacturer?
@@ -40,10 +40,8 @@ Please also enable rclone logging (Settings > Logging > Log Rclone errors). You'
 
 #### What is your configuration (`rclone.conf`)?
 <!-- REDACT any pass =, token =, key =, secret = etc. before posting!                   -->
-<!-- You can get that file by exporting your configuration.                             -->
-<!--        v2.2.2: Open the navigation drawer, click export                            -->
-<!--        later version: Open the navigation drawer, click settings, click export     -->
-<!--        Now, open the zip-file, read the rclone.conf and upload the redacted content-->
+<!-- You can export your config from the navigation drawer (Export configuration).            -->
+<!-- Unzip the backup if needed, open rclone.conf, and upload only the redacted content.      -->
 
 #### Does the same issue also occur when using the same configuration on a PC or in Termux?
 <!-- Export your configuration and test if the problem also happens elsewhere. -->

@@ -1,24 +1,29 @@
 # Security Policy
 
-Please report security issues privately via GitHub Security Advisories at https://github.com/DoctorLestrange/Syncubus/security/advisories or contact DoctorLestrange via https://github.com/DoctorLestrange. Please give appropriate time to respond.
+Please report security issues privately via GitHub Security Advisories at https://github.com/DoctorLestrange/Syncubus/security/advisories or contact DoctorLestrange via https://github.com/DoctorLestrange. Please allow reasonable time for a response before public disclosure.
 
-This is a community project without 24/7 operations or formal security review. While we try to make the app as secure as possible, we cannot offer any guarantees. Do not rely on the encryption for your safety.
+This is a community-maintained project without 24/7 operations or a formal third-party security audit. While we strive to follow strong security practices, we cannot offer formal guarantees — use judgment before storing highly sensitive credentials.
 
 ## Supported Versions
 
-We only support the latest release version. Of course, we still like to hear about vulnerabilities in pre-release versions and older still-in-use versions.
+Only the **latest release** receives security fixes. Reports affecting older or pre-release builds are still welcome if they remain relevant.
 
 ## Security Model
-Since the app is a file browser with the keys to your cloud storage as well as local storage, we consider anything a security issue that...
-- allows unauthorized access to oauth tokens, passwords and other secrets,
-- allows unintended read/write access to cloud content,
-- allows access to private app storage, code or otherwise compromises the functionality.
 
+Because Syncubus manages credentials and tokens for your cloud remotes as well as local storage, we consider anything a security issue that:
 
-The app relies on the platform for protecting its private directories and executables. We therefore explicitly do not support rooted devices or devices with unpatched vulnerabilities. If it is technically feasable to add mitigations against platform vulnerabilites, we will consider it.
+- allows unauthorized access to OAuth tokens, passwords, vault data, or other secrets,
+- allows unintended read/write access to cloud or local content,
+- allows unauthorized access to private app storage or compromises app integrity.
 
-## Current state of security
-_While we do not consider those things security vulnerabilities, they are on our "security" todo list for new/improved protections._
-- The rclone configuration file is stored without additional encryption in app-private storage ([issue](https://github.com/x0b/rcx/issues/12)).
-- Some operations may use your flash storage as temporary storage location, if they are too large for app-internal storage. Depending on your Android version, those files may temporarily be available to other apps that you have granted external storage or storage manager permissions.
-- The upcoming SAF provider offers other apps direct access to your files. It is vital you do not install apps you do not trust 100%, since they may be able to impersonate apps you have previously granted file access to.
+Syncubus relies on the Android sandbox and OS protections for its private directories and executables. Rooted devices, unlocked bootloaders, and unpatched OS vulnerabilities are explicitly out of scope, though practical mitigations are considered where feasible.
+
+## Known Limitations & Design Trade-offs
+
+_These behaviors are documented design choices or known limitations rather than undisclosed vulnerabilities:_
+
+- **Password Vault is opt-in:** When enabled, `rclone.conf`, tasks/triggers, and sensitive preferences are encrypted at rest with **Argon2id** (64 MiB, 3 iterations, parallelism 2, 64-byte random salt) and **AES-256-GCM** (no password, hash, or key is ever persisted; forgetting the password makes vault data non-recoverable). When disabled, `rclone.conf` is stored unencrypted in Android app-private storage.
+- **Unencrypted ZIP backups:** Exporting configuration as a ZIP archive currently produces an unencrypted file for backward compatibility. Protect exported backups appropriately (e.g., store them in an encrypted location) and avoid sharing unredacted configs in bug reports.
+- **Temporary files during large transfers:** Some operations may spill temporary data to flash storage. Depending on your Android version and permissions, temporary files in shared/external cache directories may be readable by other apps holding broad storage permissions.
+- **SAF / Virtual Content Provider:** When enabled, Android's Storage Access Framework provider exposes your configured remotes to other apps you explicitly grant access to. Only grant access to apps you trust.
+- **Exported automation service:** `SyncService` is exported so automation apps (such as Tasker) and `adb` can trigger configured tasks via `START_TASK`. Execution is blocked while the Password Vault is locked.
