@@ -5,7 +5,7 @@
 **A modern, encrypted cloud file manager for Android — powered by rclone.**
 
 [![Release](https://img.shields.io/badge/Release-v0.1.4-6B3FA0?style=for-the-badge)](https://github.com/DoctorLestrange/Syncubus/releases/latest)
-[![rclone](https://img.shields.io/badge/rclone-v1.76.0-008B90?style=for-the-badge)](https://rclone.org/)
+[![rclone](https://img.shields.io/badge/rclone-v1.76.1-008B90?style=for-the-badge)](https://rclone.org/)
 [![Android](https://img.shields.io/badge/Android-6.0%2B%20(API%2023%2B)-1F2937?style=for-the-badge&logo=android&logoColor=3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-6B3FA0?style=for-the-badge)](./LICENSE)
 
@@ -27,12 +27,12 @@ Syncubus brings full-featured **rclone** cloud management to Android with a clea
 | :--- | :--- |
 | **🔐 Password Vault** | Non-recoverable encryption for `rclone.conf`, tasks, triggers, and sensitive settings using **Argon2id** (64 MiB, 64-byte salt) + **AES-256-GCM**. Configurable auto-lock, exponential backoff, and optional screenshot blocking (`FLAG_SECURE`). |
 | **🔎 Smart Search** | **Recursive folder search** inside any open directory (toggleable *Recursive* chip) plus **Global Search** across all non-hidden remotes with streaming results, type/remote filters, and deep-linking to containing folders. |
-| **☁️ Multi-Cloud Access** | Manage Google Drive, OneDrive, Dropbox, S3, SFTP, WebDAV, Nextcloud, FTP, crypt remotes, and any other provider supported by **rclone v1.76.0** via UI setup or config import. |
+| **☁️ Multi-Cloud Access** | Manage Google Drive, OneDrive, Dropbox, S3, SFTP, WebDAV, Nextcloud, FTP, crypt remotes, and any other provider supported by **rclone v1.76.1** via UI setup or config import. |
 | **📁 Full File Manager** | Browse, preview, download, upload, copy, move, rename, and delete files and folders — including local storage, SD cards, and USB drives via **Storage Access Framework (SAF)**. |
 | **🔄 Tasks & Triggers** | Run **Sync**, **Copy**, or **Bidirectional (bisync)** tasks on a schedule or interval, with Wi-Fi-only transfers, idle-trigger options, notifications, and third-party automation intents. |
 | **📡 Streaming & Serving** | Stream media directly or serve any remote locally over **HTTP**, **WebDAV**, **FTP**, or **DLNA**. |
 | **🎨 Material 3 Theme** | Clean neutral light/dark/system Material 3 themes with slate-teal accents, adaptive monochrome icons, and an optional **Material You Dynamic Colors** toggle for Android 12+. |
-| **⚡ Modern Native Build** | Ships with **rclone v1.76.0**, built on **Go 1.26** and **NDK r27** with **16 KB ELF page-size alignment** for modern Android devices. |
+| **⚡ Modern Native Build** | Ships with **rclone v1.76.1**, built on **Go 1.27.5** and **NDK r30** with **16 KB ELF page-size alignment** for modern Android devices. |
 
 ---
 
@@ -101,10 +101,10 @@ You can trigger any configured Syncubus task from automation apps like Tasker, M
 ### Prerequisites
 Version pins are defined in [`gradle.properties`](./gradle.properties):
 
-- **JDK 17**
-- **Go `1.26`** (in your `PATH`)
-- **Android SDK** (`compileSdk 34`, `build-tools 34.0.0`) and **NDK `27.2.12479018`**
-- **rclone `v1.76.0`** *(fetched automatically during the Gradle native build)*
+- **JDK 17+**
+- **Go `1.27.5`** (in your `PATH`)
+- **Android SDK** (`compileSdk 34`, `build-tools 35.0.0`) and **NDK `30.0.16248370`**
+- **rclone `v1.76.1`** *(fetched automatically during the Gradle native build)*
 
 ### Build Commands
 

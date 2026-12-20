@@ -14,12 +14,10 @@
 //  - windows x64
 //
 // Prerequisites:
-//  - go 1.20+
+//  - go 1.27+
 //  - Either Android SDK command-line tools, or the expected NDK version (see gradle.properties).
 
-
-import groovy.json.JsonSlurper
-
+import org.gradle.process.ExecOperations
 import java.nio.file.Paths
 
 ext {
@@ -45,7 +43,7 @@ def findSdkDir() {
     def localPropertiesFile = project.rootProject.file('local.properties')
     if (localPropertiesFile.exists()) {
         Properties properties = new Properties()
-        properties.load(localPropertiesFile.newDataInputStream())
+        localPropertiesFile.withInputStream { properties.load(it) }
         def sdkDir = properties.get('sdk.dir')
         if (sdkDir != null) {
             return sdkDir
@@ -63,30 +61,9 @@ def findNdkDir() {
     def sdkDir = findSdkDir()
     def ndkPath = Paths.get(sdkDir, 'ndk', NDK_VERSION).toAbsolutePath()
     if (!ndkPath.toFile().exists()) {
-        // NDK not found. Let's try to install it.
-        def sdkManagerPath = Paths.get(
-            sdkDir,
-            'cmdline-tools',
-            'latest',
-            'bin',
-            'sdkmanager'
-        ).toString()
-        if (System.properties['os.name'].startsWith('Windows')) {
-            sdkManagerPath += '.bat'
-        }
-        try {
-            exec {
-                commandLine sdkManagerPath, "--install", "ndk;${NDK_VERSION}"
-            }
-        } catch (exc) {
-            logger.error(exc.toString())
-            // NDK installation failed. Just raise an error.
-            throw new GradleException(
-                "Couldn't find a ndk bundle in ${ndkPath.toString()}. Make sure that you have the"
-                + " proper version installed in Android Studio's SDK Manager or run"
-                + " \"${sdkManagerPath} --install 'ndk;${NDK_VERSION}'\"."
-            )
-        }
+        throw new GradleException(
+            "Couldn't find NDK ${NDK_VERSION} in ${ndkPath.toString()}. Install it via Android Studio SDK Manager or android sdk install."
+        )
     }
     return ndkPath.toString()
 }
@@ -94,26 +71,25 @@ def findNdkDir() {
 def getCrossCompiler(abi) {
     def osName = System.properties['os.name']
     def osArch = System.properties['os.arch']
+    def isWindows = osName.startsWith('Windows')
     def os = null
-    if (osName.startsWith('Windows') && osArch == 'amd64') {
+    if (isWindows && osArch == 'amd64') {
         os = 'windows-x86_64'
     } else if (osName.startsWith('Linux') && osArch == 'amd64') {
         os = 'linux-x86_64'
     } else if (osName.startsWith('Mac') && ['aarch64', 'amd64'].contains(osArch)) {
-        // Note that despite what the name suggests, the clang binary shipped
-        // with the NDK is a universal object file which should work on both
-        // x86_64 and arm64 (Silicon-based) architectures.
         os = 'darwin-x86_64'
     }
     if (os == null) {
         throw new GradleException('Unsupported host OS or architecture.')
     }
 
+    def extSuffix = isWindows ? '.cmd' : ''
     def abiToCompiler = [
-        'armeabi-v7a': "armv7a-linux-androideabi${NDK_TOOLCHAIN_VERSION}-clang",
-        'arm64-v8a': "aarch64-linux-android${NDK_TOOLCHAIN_VERSION}-clang",
-        'x86': "i686-linux-android${NDK_TOOLCHAIN_VERSION}-clang",
-        'x86_64': "x86_64-linux-android${NDK_TOOLCHAIN_VERSION}-clang",
+        'armeabi-v7a': "armv7a-linux-androideabi${NDK_TOOLCHAIN_VERSION}-clang${extSuffix}",
+        'arm64-v8a': "aarch64-linux-android${NDK_TOOLCHAIN_VERSION}-clang${extSuffix}",
+        'x86': "i686-linux-android${NDK_TOOLCHAIN_VERSION}-clang${extSuffix}",
+        'x86_64': "x86_64-linux-android${NDK_TOOLCHAIN_VERSION}-clang${extSuffix}",
     ]
 
     return Paths.get(
@@ -141,18 +117,19 @@ def buildRclone(abi) {
 
     return {
         doLast {
-            exec {
+            def execOps = project.services.get(ExecOperations)
+            execOps.exec {
                 environment 'GOPATH', GOPATH
-                def crossCompiler = getCrossCompiler(abi)
+                def crossCompiler = getCrossCompiler(abi).toString()
                 environment 'CC', crossCompiler
                 environment 'CC_FOR_TARGET', crossCompiler
                 environment 'GOOS', 'android'
                 environment 'CGO_ENABLED', '1'
                 environment 'CGO_LDFLAGS', '-fuse-ld=lld -Wl,--hash-style=both -Wl,-z,max-page-size=16384 -s'
-                abiToEnv[abi].each {entry -> environment entry.key, entry.value}
+                abiToEnv[abi].each { entry -> environment entry.key, entry.value }
                 workingDir CACHE_PATH
                 def ldflags = "-buildid= -X github.com/rclone/rclone/fs.Version=${RCLONE_VERSION}${RCLONE_CUSTOM_VERSION_SUFFIX}"
-                commandLine (
+                commandLine(
                     'go',
                     'build',
                     '-tags',
@@ -169,60 +146,65 @@ def buildRclone(abi) {
     }
 }
 
-task createRcloneModule(type: Exec) {
-    // We create a dummy go module to be able to checkout our specific rclone
-    // version later on.
+tasks.register('createRcloneModule', Exec) {
     onlyIf { !Paths.get(CACHE_PATH, 'go.mod').toFile().exists() }
-    Paths.get(CACHE_PATH).toFile().mkdirs()
+    doFirst {
+        Paths.get(CACHE_PATH).toFile().mkdirs()
+    }
     workingDir CACHE_PATH
     environment 'GOPATH', GOPATH
     commandLine 'go', 'mod', 'init', 'rclone'
 }
 
-task checkoutRclone(type: Exec, dependsOn: createRcloneModule) {
+tasks.register('checkoutRclone', Exec) {
+    dependsOn 'createRcloneModule'
     workingDir CACHE_PATH
     environment 'GOPATH', GOPATH
 
-    def goVersionOutput = new ByteArrayOutputStream()
-    exec{
-        commandLine 'go', 'version'
-        standardOutput = goVersionOutput;
+    doFirst {
+        def versionOut = providers.exec {
+            commandLine 'go', 'version'
+        }.standardOutput.asText.get()
+        if (versionOut.contains(GO_REQ_VERSION)) {
+            println "You are running the required go version."
+        } else {
+            logger.error("The required go version is: ${GO_REQ_VERSION}")
+            logger.error("You are running: ${versionOut}")
+        }
+        println "You are building rclone v${RCLONE_VERSION}"
     }
-
-    if (goVersionOutput.toString().contains(GO_REQ_VERSION)) {
-        println "You are running the required go version."
-    } else {
-        logger.error("The requred go version is: ${GO_REQ_VERSION}")
-        logger.error( "You are running: ${goVersionOutput}")
-    }
-    println "You are building rclone v${RCLONE_VERSION}"
 
     commandLine 'go', 'get', '-v', "${RCLONE_MODULE}@v${RCLONE_VERSION}"
 }
 
-task buildArm(dependsOn: checkoutRclone) {
+tasks.register('buildArm') {
+    dependsOn 'checkoutRclone'
     configure buildRclone('armeabi-v7a')
 }
 
-task buildArm64(dependsOn: checkoutRclone) {
+tasks.register('buildArm64') {
+    dependsOn 'checkoutRclone'
     configure buildRclone('arm64-v8a')
 }
 
-task buildx86(dependsOn: checkoutRclone) {
+tasks.register('buildx86') {
+    dependsOn 'checkoutRclone'
     configure buildRclone('x86')
 }
 
-task buildx64(dependsOn: checkoutRclone) {
+tasks.register('buildx64') {
+    dependsOn 'checkoutRclone'
     configure buildRclone('x86_64')
 }
 
-task buildAll {
-    dependsOn buildArm, buildArm64, buildx86, buildx64
+tasks.register('buildAll') {
+    dependsOn 'buildArm', 'buildArm64', 'buildx86', 'buildx64'
 }
 
-task clean {
+tasks.register('clean') {
     doLast {
-        exec {
+        def execOps = project.services.get(ExecOperations)
+        execOps.exec {
             environment 'GOPATH', GOPATH
             commandLine 'go', 'clean', '-cache', '-testcache', '-modcache', '-fuzzcache'
         }
