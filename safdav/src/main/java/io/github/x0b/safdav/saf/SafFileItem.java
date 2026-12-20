@@ -38,10 +38,11 @@ public class SafFileItem implements SafItem {
     public String getLink(){
         if(this.file.getName() == null) return "";
         try {
-            if(isCollection()){
-                return URLEncoder.encode(this.file.getName(), "UTF-8") + "/".replaceAll("\\+", "%20");
+            String encoded = URLEncoder.encode(this.file.getName(), "UTF-8").replace("+", "%20");
+            if (isCollection()) {
+                return encoded + "/";
             } else {
-                return URLEncoder.encode(this.file.getName(), "UTF-8").replaceAll("\\+", "%20");
+                return encoded;
             }
         } catch (UnsupportedEncodingException e) {
             throw new RuntimeException(e);

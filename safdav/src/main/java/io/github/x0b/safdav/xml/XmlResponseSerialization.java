@@ -50,8 +50,8 @@ public class XmlResponseSerialization {
     private void writeCollection(StringBuilder sb, SafItem child, int depth, String baseUrl, boolean flattenUrl){
         timings.addSplit("writing collection");
         sb.append("<D:response><D:href>")
-                .append(baseUrl)
-                .append(flattenUrl && depth == 1 ? "" : child.getLink())
+                .append(xmlEscape(baseUrl))
+                .append(flattenUrl && depth == 1 ? "" : xmlEscape(child.getLink()))
                 .append("</D:href><D:propstat><D:status>")
                 .append(child.getStatus())
                 .append("</D:status><D:prop><D:getcontenttype/><D:getlastmodified>")
@@ -76,16 +76,16 @@ public class XmlResponseSerialization {
     private void writeElement(StringBuilder sb, SafItem child, String baseUrl){
         timings.addSplit("start:child");
         sb.append("<D:response><D:href>")
-                .append(baseUrl)
-                .append(timed(child.getLink()))
+                .append(xmlEscape(baseUrl))
+                .append(timed(xmlEscape(child.getLink())))
                 .append("</D:href><D:propstat><D:status>")
                 .append(timed(child.getStatus()))
                 .append("</D:status><D:prop><D:getcontenttype>")
-                .append(timed(child.getContentType()))
+                .append(timed(xmlEscape(child.getContentType())))
                 .append("</D:getcontenttype><D:getlastmodified>")
                 .append(timed(child.getLastModified()))
                 .append("</D:getlastmodified><D:lockdiscovery/><D:ishidden>0</D:ishidden><D:getetag>")
-                .append(timed(child.getETag()))
+                .append(timed(xmlEscape(child.getETag())))
                 .append("</D:getetag><D:displayname>")
                 .append(timed(xmlEscape(child.getName())))
                 .append("</D:displayname><D:getcontentlanguage/><D:getcontentlength>")

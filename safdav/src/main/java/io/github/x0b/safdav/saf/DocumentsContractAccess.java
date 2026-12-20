@@ -46,9 +46,11 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         try {
             Uri fileUri = DocumentsContract.createDocument(context.getContentResolver(), parentUri,
                     mimeType, getDisplayName(uri));
+            if (fileUri == null) {
+                throw new FileAccessError();
+            }
             sfa.writeFile(fileUri, content, len);
-            //return sfa.readMeta(fileUri);
-            return readMeta(uri);
+            return readMeta(fileUri);
         } catch (FileNotFoundException e) {
             throw new ItemNotFoundException(e);
         }
@@ -135,7 +137,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 final String documentId = cursor.getString(0);
                 String mimeType = cursor.getString(2);
                 boolean isDirectory = false;
-                if (mimeType.equals(DocumentsContract.Document.MIME_TYPE_DIR)) {
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)) {
                     mimeType = "inode/directory";
                     isDirectory = true;
                 }
@@ -242,7 +244,12 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
     private Uri buildHierarchicalDocumentsUri(Uri uri, boolean buildParent) {
         if(!ProviderPaths.ANDROID_PROVIDER_AUTHORITY.equals(uri.getAuthority())) {
             if (buildParent) {
-                return DocumentFile.fromTreeUri(context, uri).getParentFile().getUri();
+                DocumentFile doc = DocumentFile.fromTreeUri(context, uri);
+                DocumentFile parent = doc != null ? doc.getParentFile() : null;
+                if (parent == null) {
+                    throw new SafException("Cannot resolve parent directory for third-party provider: " + uri);
+                }
+                return parent.getUri();
             } else {
                 // This is a thirdparty provider. No assumptions regarding URL
                 // structure are possible. Instead, follow documented semantics.

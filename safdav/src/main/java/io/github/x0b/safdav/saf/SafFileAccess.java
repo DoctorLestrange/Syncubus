@@ -46,12 +46,13 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     public InputStream readFile(SafFileItem documentUri) {
         Uri uri = documentUri.getFile().getUri();
         ContentResolver resolver = context.getContentResolver();
-        try (ParcelFileDescriptor parcelFileDescriptor = resolver.openFileDescriptor(uri, "r");) {
+        try {
+            ParcelFileDescriptor parcelFileDescriptor = resolver.openFileDescriptor(uri, "r");
             if (null == parcelFileDescriptor) {
                 throw new FileAccessError();
             }
-            FileDescriptor fileDescriptor = parcelFileDescriptor.getFileDescriptor();
-            return new FileInputStream(fileDescriptor);
+            // AutoCloseInputStream owns and closes the underlying ParcelFileDescriptor when the stream closes.
+            return new ParcelFileDescriptor.AutoCloseInputStream(parcelFileDescriptor);
         } catch (IOException e) {
             return null;
         }
@@ -80,16 +81,19 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                 throw new FileAccessError();
             }
             try {
-                byte[] buffer = new byte[1024];
-                int blen = stream.read(buffer);
-                while (blen != -1) {
-                    len -= blen;
-                    os.write(buffer, 0, blen);
-                    // don't read past length
-                    if (len < 1) {
+                if (len <= 0) {
+                    return;
+                }
+                byte[] buffer = new byte[4096];
+                long remaining = len;
+                while (remaining > 0) {
+                    int toRead = (int) Math.min(buffer.length, remaining);
+                    int blen = stream.read(buffer, 0, toRead);
+                    if (blen == -1) {
                         break;
                     }
-                    blen = stream.read(buffer);
+                    os.write(buffer, 0, blen);
+                    remaining -= blen;
                 }
             } catch (IOException e) {
                 throw new FileAccessError(e);
@@ -142,8 +146,17 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     @Override
     public void copyItem(Uri srcUri, Uri dstUri) {
         DocumentFile srcFile = treeWalk(srcUri, false);
-        InputStream srcStream = readFile(new SafFileItem(srcFile));
-        createFile(dstUri, dstUri.getLastPathSegment(), srcFile.getType(), srcStream, srcFile.length());
+        if (srcFile == null) {
+            throw new ItemNotFoundException();
+        }
+        try (InputStream srcStream = readFile(new SafFileItem(srcFile))) {
+            if (srcStream == null) {
+                throw new FileAccessError();
+            }
+            createFile(dstUri, dstUri.getLastPathSegment(), srcFile.getType(), srcStream, srcFile.length());
+        } catch (IOException e) {
+            throw new FileAccessError(e);
+        }
     }
 
     @Override

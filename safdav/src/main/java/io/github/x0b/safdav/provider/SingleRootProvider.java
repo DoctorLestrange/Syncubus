@@ -52,16 +52,15 @@ public abstract class SingleRootProvider extends DocumentsProvider {
     }
 
     protected final Cursor buildRoot(@AnyRes int icon, @StringRes int title, String summary, @RootFlags int flags) {
-        try (MatrixCursor result = new MatrixCursor(DEFAULT_ROOT_PROJECTION)) {
-            MatrixCursor.RowBuilder row = result.newRow();
-            row.add(DocumentsContract.Root.COLUMN_ROOT_ID, rootId);
-            row.add(DocumentsContract.Root.COLUMN_ICON, icon);
-            row.add(DocumentsContract.Root.COLUMN_TITLE, getContext().getString(title));
-            row.add(DocumentsContract.Root.COLUMN_FLAGS, flags);
-            row.add(DocumentsContract.Root.COLUMN_DOCUMENT_ID, rootDocId);
-            row.add(DocumentsContract.Root.COLUMN_SUMMARY, summary);
-            return result;
-        }
+        MatrixCursor result = new MatrixCursor(DEFAULT_ROOT_PROJECTION);
+        MatrixCursor.RowBuilder row = result.newRow();
+        row.add(DocumentsContract.Root.COLUMN_ROOT_ID, rootId);
+        row.add(DocumentsContract.Root.COLUMN_ICON, icon);
+        row.add(DocumentsContract.Root.COLUMN_TITLE, getContext().getString(title));
+        row.add(DocumentsContract.Root.COLUMN_FLAGS, flags);
+        row.add(DocumentsContract.Root.COLUMN_DOCUMENT_ID, rootDocId);
+        row.add(DocumentsContract.Root.COLUMN_SUMMARY, summary);
+        return result;
     }
 
     public final Cursor createSingleRow(@Nullable String[] columnNames, @NonNull Object... values) {
@@ -71,10 +70,9 @@ public abstract class SingleRootProvider extends DocumentsProvider {
         if(columnNames.length != values.length) {
             throw new IllegalArgumentException("Document row value length must match column name length");
         }
-        try (MatrixCursor result = new MatrixCursor(columnNames)) {
-            result.addRow(values);
-            return result;
-        }
+        MatrixCursor result = new MatrixCursor(columnNames);
+        result.addRow(values);
+        return result;
     }
 
     @Override

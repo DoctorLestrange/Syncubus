@@ -13,6 +13,7 @@ import io.github.x0b.safdav.file.SafItem;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.CRC32;
@@ -29,7 +30,7 @@ public class ProviderPaths {
 
     private final Context context;
     // stores permissions by their name
-    private static HashMap<String, Uri> permissionsByPath = new HashMap<>();
+    private static final Map<String, Uri> permissionsByPath = new java.util.concurrent.ConcurrentHashMap<>();
 
     public ProviderPaths(Context context) {
         this.context = context;
@@ -64,18 +65,20 @@ public class ProviderPaths {
                 path = "Internal Storage";
             }
         }
-        Uri storedUri = permissionsByPath.get(path);
-        if(null == storedUri || storedUri.equals(uri)) {
-            permissionsByPath.put(path, uri);
-        } else {
-            // if the name is not unique, we need to generate a counter
-            int counter = 2;
-            String nameInternal = path;
-            while(null != storedUri) {
-                path =  nameInternal + " (" + counter++ +")";
-                storedUri = permissionsByPath.get(path);
+        synchronized (permissionsByPath) {
+            Uri storedUri = permissionsByPath.get(path);
+            if(null == storedUri || storedUri.equals(uri)) {
+                permissionsByPath.put(path, uri);
+            } else {
+                // if the name is not unique, we need to generate a counter
+                int counter = 2;
+                String nameInternal = path;
+                while(null != storedUri) {
+                    path = nameInternal + " (" + counter++ + ")";
+                    storedUri = permissionsByPath.get(path);
+                }
+                permissionsByPath.put(path, uri);
             }
-            permissionsByPath.put(path, uri);
         }
         return path + "/";
     }
@@ -90,8 +93,11 @@ public class ProviderPaths {
      * @return an {@link Uri} representing the path as tree uri, e.g. {@code content://com.android.externalstorage.documents/tree/primary:DCIM}
      */
     public Uri getUriByMappedPath(String requestUri) {
-        if(null == requestUri || '/' != requestUri.charAt(0)){
+        if(null == requestUri || requestUri.isEmpty() || '/' != requestUri.charAt(0)){
             throw new IllegalArgumentException("You must request an actual path permission, not " + requestUri);
+        }
+        if ("/".equals(requestUri)) {
+            throw new IllegalArgumentException("Cannot resolve root path as a single permission URI");
         }
         Uri thirdParty = getUriThirdParty(requestUri);
         if (null != thirdParty) {
@@ -140,7 +146,7 @@ public class ProviderPaths {
             // provider specific logic - must be adapted for other content providers
             String pathPrefix = ANDROID_EXTERNAL_STORAGE_PREFIX + subPath;
             String permissionPath = permission.getUri().toString().replace("%3A", ":");
-            if(pathPrefix.contains(permissionPath)){
+            if (pathPrefix.equals(permissionPath) || pathPrefix.startsWith(permissionPath + "/") || (permissionPath.endsWith(":") && pathPrefix.startsWith(permissionPath))) {
                 // all ok, we this is a android ext doc path provider and the app has been granted access
                 Log.v(TAG, "Rewrote URI to " + pathPrefix);
                 Uri.Builder builder = new Uri.Builder();
