@@ -395,6 +395,13 @@ class DynamicRemoteConfigFragment(private var mProviderTitle: String, private va
         suffixContainer.boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
         suffixContainer.setPadding(padding, padding, 0, 0)
         suffixContainer.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, 1.3f)
+        val items = listOf("P", "T", "G", "M", "K", "B")
+        val adapter = ArrayAdapter(
+            this.mContext,
+            android.R.layout.simple_spinner_item,
+            items
+        )
+
         val suffixSpinner = AutoCompleteTextView(suffixContainer.context)
         suffixSpinner.setPadding(padding)
         suffixSpinner.hint = getString(R.string.dynamic_config_suffixselector_suffix_hint)
