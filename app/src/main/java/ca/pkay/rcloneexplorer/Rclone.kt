@@ -643,16 +643,13 @@ class Rclone(private val context: Context) {
         @Suppress("DEPRECATION")
         val isLocal = remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.SAFW) || remote.isPathAlias
         if (optimizeForStreaming && protocol == SERVE_PROTOCOL_HTTP && !isLocal) {
-            val vfsCacheDir = File(context.cacheDir, "rclone_vfs").apply { mkdirs() }
+            // Stream directly through memory (cache-mode off) to avoid slow flash writes and
+            // sparse-file overhead on Android while keeping chunked range requests fast.
             params.addAll(
                 listOf(
                     "--read-only",
-                    "--vfs-cache-mode", "full",
-                    "--cache-dir", vfsCacheDir.absolutePath,
-                    "--vfs-cache-max-size", "256M",
-                    "--vfs-cache-max-age", "1h",
-                    "--vfs-read-ahead", "32M",
-                    "--vfs-read-chunk-size", "8M",
+                    "--vfs-cache-mode", "off",
+                    "--vfs-read-chunk-size", "4M",
                     "--vfs-read-chunk-size-limit", "64M",
                     "--buffer-size", "16M",
                     "--contimeout", "15s",

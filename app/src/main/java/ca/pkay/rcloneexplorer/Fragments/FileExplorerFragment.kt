@@ -684,6 +684,7 @@ class FileExplorerFragment : Fragment(),
                 SyncManager(ctx).queueEphemeral(ephemeralTask)
             }
             STREAMING_INTENT_RESULT -> {
+                StreamingService.stopActiveProcess()
                 val serveIntent = Intent(context ?: ctx, StreamingService::class.java)
                 ctx.stopService(serveIntent)
             }

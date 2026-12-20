@@ -100,8 +100,8 @@ class StreamingService : Service() {
         // Immediately terminate any previous serve process instead of queuing behind it.
         lastFailureRef.set(null)
         stopActiveProcess()
-        val mySession = sessionSeq.incrementAndGet()
-        globalSessionSeq.set(mySession)
+        val myInstanceSession = sessionSeq.incrementAndGet()
+        val myGlobalSession = globalSessionSeq.incrementAndGet()
 
         Thread({
             val rcloneProtocol = when (protocol) {
@@ -125,10 +125,10 @@ class StreamingService : Service() {
                 val msg = "Failed to start rclone serve process"
                 FLog.e(TAG, msg)
                 SyncLog.error(applicationContext, "Streaming error", msg)
-                if (clientSessionId != 0L && sessionSeq.get() == mySession) {
+                if (clientSessionId != 0L && globalSessionSeq.get() == myGlobalSession) {
                     lastFailureRef.set(FailureInfo(clientSessionId, msg))
                 }
-                if (sessionSeq.get() == mySession) {
+                if (sessionSeq.get() == myInstanceSession) {
                     @Suppress("DEPRECATION")
                     stopForeground(true)
                     stopSelf(startId)
@@ -136,7 +136,7 @@ class StreamingService : Service() {
                 return@Thread
             }
             // Guard against a newer session or onDestroy() racing while rclone.serve() was spawning.
-            if (sessionSeq.get() != mySession || isDestroyed) {
+            if (globalSessionSeq.get() != myGlobalSession) {
                 try {
                     proc.destroy()
                 } catch (_: Exception) {
@@ -150,7 +150,7 @@ class StreamingService : Service() {
             try {
                 val exit = proc.waitFor()
                 errThread.join(500)
-                if (exit != 0 && sessionSeq.get() == mySession) {
+                if (exit != 0 && globalSessionSeq.get() == myGlobalSession) {
                     val trimmed = errTail.toString().trim()
                     val reason = trimmed.lineSequence().lastOrNull { it.isNotBlank() }
                         ?: "rclone serve exited with code $exit"
@@ -166,7 +166,7 @@ class StreamingService : Service() {
                 proc.destroy()
             } finally {
                 activeProcessRef.compareAndSet(proc, null)
-                if (sessionSeq.get() == mySession) {
+                if (sessionSeq.get() == myInstanceSession) {
                     @Suppress("DEPRECATION")
                     stopForeground(true)
                     stopSelf(startId)
@@ -181,8 +181,8 @@ class StreamingService : Service() {
     }
 
     override fun onDestroy() {
-        isDestroyed = true
         sessionSeq.incrementAndGet()
+        globalSessionSeq.incrementAndGet()
         stopActiveProcess()
         super.onDestroy()
     }
@@ -222,9 +222,6 @@ class StreamingService : Service() {
         private val activeProcessRef = AtomicReference<Process?>(null)
         private val lastFailureRef = AtomicReference<FailureInfo?>(null)
         private val globalSessionSeq = AtomicInteger(0)
-
-        @Volatile
-        private var isDestroyed = false
 
         fun getFailureForSession(sessionId: Long): String? {
             val info = lastFailureRef.get() ?: return null
