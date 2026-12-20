@@ -1,3 +1,9 @@
+### 0.1.4
+* **Fix (Breadcrumbs & Theme):** Fixed `CrumbView` being inflated with `applicationContext` instead of the themed Activity context, built the breadcrumb pill `GradientDrawable` and resolved `?attr/colorPrimary` directly from the Activity theme with fallbacks, and switched remote icon loading in `RemotesRecyclerViewAdapter` / `ShareRemotesRecyclerViewAdapter` to `AppCompatResources.getDrawable()`
+* **Fix (File Explorer & Import):** Guarded `FileExplorerFragment`, `MainActivity.onRemoteClick()`, and `AppShortcutsHelper` against null state / lifecycle races, stopped double-starting `ThumbnailsLoadingService`, moved `RemoteConfigHelper.enableSaf()` off the main thread after import, drained `stderr` in `Rclone.getDirectoryContent()` with safe `opt*` JSON parsing, hardened `FileItem` date/size/mime handling, and fixed the `DeleteRemote` drawer-pinned preference bug in `RemotesFragment`
+
+***
+
 ### 0.1.3
 * **Fix (Vault):** Added `.bak`/`.old` rollback for atomic writes and password changes, `OutOfMemoryError` handling, `@Synchronized` password verification, aborted plaintext wipe if sync fails on lock, and guarded external pickers/OAuth flows against immediate re-locking
 * **Fix (Remote Config):** Stopped `configUpdate()` from double-obscuring passwords on remote edits, URL-encoded proxy credentials, drained subprocess stdout/stderr pipes to prevent deadlocks, added `.bak` rollback and temp-file cleanup on zip imports, fixed edit-mode fall-through and suffix selection, and synced config changes to the Password Vault
