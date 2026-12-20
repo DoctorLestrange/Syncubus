@@ -140,9 +140,10 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
 
     private val remoteItems: Array<String?>
         private get() {
-            val remotes = arrayOfNulls<String>(rcloneInstance.remotes.size)
-            for (i in rcloneInstance.remotes.indices) {
-                remotes[i] = rcloneInstance.remotes[i].name
+            val fetched = rcloneInstance.getRemotes()
+            val remotes = arrayOfNulls<String>(fetched.size)
+            for (i in fetched.indices) {
+                remotes[i] = fetched[i].name
             }
             return remotes
         }
@@ -181,7 +182,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
         taskToPopulate.title = findViewById<EditText>(R.id.task_title_textfield).text.toString()
         taskToPopulate.remoteId = selectedRemote
         val direction = syncDirection.selectedItemPosition + 1
-        for (ri in rcloneInstance.remotes) {
+        for (ri in rcloneInstance.getRemotes()) {
             if (ri.name == taskToPopulate.remoteId) {
                 taskToPopulate.remoteType = ri.type
             }
@@ -294,7 +295,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
         syncDirection.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(
                 parentView: AdapterView<*>?,
-                selectedItemView: View,
+                selectedItemView: View?,
                 position: Int,
                 id: Long
             ) {
@@ -303,7 +304,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
 
             override fun onNothingSelected(adapterView: AdapterView<*>?) {}
         }
-        syncDirection.setSelection((((existingTask?.direction?.minus(1)) ?: 0)) )
+        syncDirection.setSelection(((existingTask?.direction?.minus(1)) ?: 0).coerceAtLeast(0))
     }
 
     private fun updateSpinnerDescription(value: Int) {

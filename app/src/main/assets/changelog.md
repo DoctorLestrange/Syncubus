@@ -1,3 +1,15 @@
+### 0.2.0
+* **Internal (Kotlin Migration):** Migrated the entire `app` and `safdav` modules (including tests) from Java to Kotlin — zero Java sources remain
+* **New (Toolchain & rclone):** Upgraded to Gradle `9.9.4`, AGP `9.5.3`, Kotlin `2.5.0`, Go `1.27.5`, Android NDK `r30`, and **rclone** `v1.76.1`
+* **Fix (Streaming):** Fixed invalid `--vfs-cache-mode reads` flag, switched to direct in-memory HTTP VFS streaming (`--vfs-cache-mode off` with chunked reads and buffering), removed the sticky `StreamingService.isDestroyed` flag that broke subsequent streams, and ensured active stream processes stop cleanly
+* **Fix (OAuth & Auth):** Switched OAuth token renewal to non-interactive config updates with non-TTY prompt handling matching rclone `v1.76.1`
+* **Fix (Vault & Security):** Batched recursive search updates to avoid abrupt auto-locking, switched `VaultSessionGuard` to `SystemClock.elapsedRealtime()`, added write-ahead rekey rollback recovery (`vault_rekey.journal`), decrypted all envelopes before writing plaintext, wiped VFS cache/sensitive prefs/SQLite on lock, and persisted backoff across restarts
+* **Fix (Core Engine, RCD, VCP & safdav):** Drained stdout/stderr pipes across `Rclone`, hardened `RcloneRcd` for rclone `v1.76.1` JSON fields and thread safety, fixed `VirtualContentProvider` search projection crashes, FD leaks, and `CountDownLatch` waits, and fixed URI/path/WebDAV handling in `safdav`
+* **Fix (Workers, Services & UI):** Migrated `SyncService` and `ThumbnailsLoadingService` off `IntentService`, fixed rclone notice stats parsing and Android 12+ background triggers, hardened manifest/R8 rules, and fixed explorer lifecycle/RecyclerView crashes, missing search button visibility, download deadlock, drawer back press, rotation state, and adapter bugs
+* **Fix (CI Security):** Removed compromised `tj-actions/changed-files` usage, fixed shell injection in translations workflow, added least-privilege `permissions: contents: read`, and aligned OkHttp dependencies
+
+***
+
 ### 0.1.4
 * **Fix (Breadcrumbs & Theme):** Fixed `CrumbView` being inflated with `applicationContext` instead of the themed Activity context, built the breadcrumb pill `GradientDrawable` and resolved `?attr/colorPrimary` directly from the Activity theme with fallbacks, and switched remote icon loading in `RemotesRecyclerViewAdapter` / `ShareRemotesRecyclerViewAdapter` to `AppCompatResources.getDrawable()`
 * **Fix (File Explorer & Import):** Guarded `FileExplorerFragment`, `MainActivity.onRemoteClick()`, and `AppShortcutsHelper` against null state / lifecycle races, stopped double-starting `ThumbnailsLoadingService`, moved `RemoteConfigHelper.enableSaf()` off the main thread after import, drained `stderr` in `Rclone.getDirectoryContent()` with safe `opt*` JSON parsing, hardened `FileItem` date/size/mime handling, and fixed the `DeleteRemote` drawer-pinned preference bug in `RemotesFragment`

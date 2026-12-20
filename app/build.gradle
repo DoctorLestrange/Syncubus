@@ -1,5 +1,4 @@
 apply plugin: 'com.android.application'
-apply plugin: 'kotlin-android'
 apply plugin: 'kotlinx-serialization'
 
 android {
@@ -19,12 +18,14 @@ android {
         minSdkVersion 23
         compileSdk 34
         targetSdkVersion 34
-        versionCode 60 // last digit is reserved for ABI, only ever end on 0!
-        versionName '0.1.4'
+        versionCode 70 // last digit is reserved for ABI, only ever end on 0!
+        versionName '0.2.0'
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField "java.lang.String", "CLI", System.getenv('RCX_BUILD_CLI') ? System.getenv('RCX_BUILD_CLI') : "\"c03129b6-b09f-9cb4-8fcd-7f143b8f94ef\""
         buildConfigField "java.lang.String", "VCP_AUTHORITY", "\"" + applicationId + ".vcp\"";
-        setProperty("archivesBaseName", "syncubus_v" + versionName)
+        base {
+            archivesName = "syncubus_v" + versionName
+        }
 
         externalNativeBuild {
             ndkBuild {
@@ -35,6 +36,8 @@ android {
 
     buildFeatures {
         viewBinding true
+        buildConfig true
+        resValues true
     }
 
     buildTypes {
@@ -45,11 +48,16 @@ android {
                     appIcon: "@mipmap/ic_launcher_debug",
                     appIconRound: "@mipmap/ic_launcher_debug_round"
             ]
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-DEBUG"
+            buildConfigField "java.lang.String", "VCP_AUTHORITY", "\"" + defaultConfig.applicationId + ".debug.vcp\"";
+            resValue("string", "app_name", "Syncubus Debug")
+            resValue("string", "app_short_name", "Syncubus Debug")
         }
         release {
             minifyEnabled true
             shrinkResources true
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             manifestPlaceholders = [
                     appIcon: "@mipmap/ic_launcher",
                     appIconRound: "@mipmap/ic_launcher_round"
@@ -87,27 +95,12 @@ android {
         }
     }
 
-    project.ext.versionCodes = [
-        'armeabi-v7a': 6,
-        'arm64-v8a'  : 7,
-        'x86'        : 8,
-        'x86_64'     : 9
-    ]
-
-    android.applicationVariants.all { variant ->
-        variant.outputs.each { output ->
-            output.versionCodeOverride =
-                    project.ext.versionCodes.get(output.getFilter(com.android.build.OutputFile.ABI), 0) + android.defaultConfig.versionCode
-        }
-    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17
-    }
-    packagingOptions {
+
+    packaging {
         jniLibs {
             keepDebugSymbols += ['**/*.so']
             useLegacyPackaging true
@@ -119,25 +112,10 @@ android {
         generateLocaleConfig true
     }
 
-    buildTypes {
-        getByName("debug") {
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-DEBUG"
-            buildConfigField "java.lang.String", "VCP_AUTHORITY", "\"" + defaultConfig.applicationId + ".debug.vcp\"";
-            resValue("string", "app_name", "Syncubus Debug")
-            resValue("string", "app_short_name", "Syncubus Debug")
-        }
-    }
-
     lint {
         baseline = file("lint-baseline.xml")
         abortOnError = true
         warning 'MissingTranslation'
-
-    }
-
-    gradle.projectsEvaluated {
-        preBuild.dependsOn(':rclone:buildAll')
     }
 
     namespace 'ca.pkay.rcloneexplorer'
@@ -148,6 +126,35 @@ android {
         includeInApk = false
         // Disables dependency metadata when building Android App Bundles.
         includeInBundle = false
+    }
+}
+
+def abiVersionCodes = [
+    'armeabi-v7a': 6,
+    'arm64-v8a'  : 7,
+    'x86'        : 8,
+    'x86_64'     : 9
+]
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.outputs.each { output ->
+            def abiFilter = output.filters.find { it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI }
+            def abiCode = abiFilter != null ? (abiVersionCodes[abiFilter.identifier] ?: 0) : 0
+            output.versionCode.set(abiCode + android.defaultConfig.versionCode)
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+gradle.projectsEvaluated {
+    tasks.named('preBuild') {
+        dependsOn(':rclone:buildAll')
     }
 }
 
@@ -174,31 +181,24 @@ dependencies {
     implementation 'androidx.preference:preference-ktx:1.2.1'
     implementation 'androidx.datastore:datastore-preferences:1.1.0'
 
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
-
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
 
     // Thumbnails
     implementation 'com.github.bumptech.glide:glide:4.16.0'
     implementation 'androidx.work:work-runtime-ktx:2.9.0'
-    implementation 'androidx.preference:preference:1.2.1'
-    annotationProcessor 'com.github.bumptech.glide:compiler:4.16.0'
     // REST Client
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    debugImplementation 'com.squareup.okhttp3:logging-interceptor:4.9.1'
+    debugImplementation 'com.squareup.okhttp3:logging-interceptor:4.12.0'
     // JSON
     implementation 'com.fasterxml.jackson.core:jackson-core:2.14.1'
     implementation 'com.fasterxml.jackson.core:jackson-annotations:2.14.1'
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.14.1'
-    // Timestmps
+    // Timestamps
     implementation 'com.github.x0b:rfc3339parser:2.0.0'
     // SAF/WebDAV
     implementation project(':safdav')
     implementation 'org.nanohttpd:nanohttpd:2.3.1'
 
-    // Java 8+ library support
-    // TODO: replace with coreLibraryDesugar once available
-    implementation 'net.sourceforge.streamsupport:android-retrostreams:1.7.4'
-    implementation 'net.sourceforge.streamsupport:android-retrofuture:1.7.4'
     // App intro
     implementation 'com.github.AppIntro:AppIntro:6.3.1'
     // TEST
@@ -209,7 +209,7 @@ dependencies {
     // Splash screen
     implementation("androidx.core:core-splashscreen:1.0.1")
 
-    //Updates
+    // Updates
     implementation 'com.github.Sharkaboi:AppUpdateChecker:v1.0.5'
 
     // Password Vault (Argon2id KDF - pure Java, API 23+)

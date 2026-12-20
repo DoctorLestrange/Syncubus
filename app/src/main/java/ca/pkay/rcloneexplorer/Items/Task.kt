@@ -37,8 +37,10 @@ data class Task(var id: Long) {
         const val TASK_MD5SUM_DEFAULT = false
         const val TASK_WIFIONLY_DEFAULT = false
 
+        private val jsonFormat = Json { ignoreUnknownKeys = true }
+
         fun fromString(json: String): Task {
-            return Json.decodeFromString(json)
+            return jsonFormat.decodeFromString(json)
         }
     }
 

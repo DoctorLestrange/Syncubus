@@ -1,0 +1,108 @@
+package ca.pkay.rcloneexplorer.util
+
+import android.content.Context
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.nio.charset.StandardCharsets
+
+object SyncLog {
+    @JvmField
+    val TIMESTAMP = "timestamp"
+    @JvmField
+    val TITLE = "title"
+    @JvmField
+    val CONTENT = "content"
+    @JvmField
+    val TYPE = "type"
+
+    const val TYPE_ERROR = 0
+    const val TYPE_INFO = 1
+
+    private const val MAX_LOG_BYTES = 1024L * 1024L // 1 MiB cap
+    private val fileLock = Any()
+
+    @JvmStatic
+    fun getLog(c: Context): ArrayList<JSONObject> = synchronized(fileLock) {
+        val log = File(c.filesDir.path, "sync.log")
+        if (!log.exists()) return@synchronized ArrayList()
+        val jsons = ArrayList<JSONObject>()
+        try {
+            BufferedReader(InputStreamReader(FileInputStream(log), StandardCharsets.UTF_8)).use { reader ->
+                var line: String?
+                while (reader.readLine().also { line = it } != null) {
+                    val text = line ?: continue
+                    if (text.isBlank()) continue
+                    try {
+                        jsons.add(JSONObject(text))
+                    } catch (_: JSONException) {
+                    }
+                }
+            }
+        } catch (_: IOException) {
+        }
+        jsons.reverse()
+        jsons
+    }
+
+    private fun appendLog(c: Context, entry: String) = synchronized(fileLock) {
+        val log = File(c.filesDir.path, "sync.log")
+        try {
+            if (log.exists() && log.length() > MAX_LOG_BYTES) {
+                val tailLines = log.readLines(StandardCharsets.UTF_8)
+                    .filter { it.isNotBlank() }
+                    .takeLast(200)
+                BufferedWriter(OutputStreamWriter(FileOutputStream(log, false), StandardCharsets.UTF_8)).use { writer ->
+                    for (line in tailLines) {
+                        writer.write(line)
+                        writer.newLine()
+                    }
+                }
+            }
+            BufferedWriter(OutputStreamWriter(FileOutputStream(log, true), StandardCharsets.UTF_8)).use { writer ->
+                writer.write(entry)
+                writer.newLine()
+                writer.flush()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    @JvmStatic
+    fun log(c: Context, title: String, content: String, type: Int): Long {
+        val json = JSONObject()
+        val now = System.currentTimeMillis()
+        try {
+            json.put(TIMESTAMP, now)
+            json.put(CONTENT, content)
+            json.put(TITLE, title)
+            json.put(TYPE, type)
+        } catch (_: JSONException) {
+        }
+        appendLog(c, json.toString())
+        return now
+    }
+
+    @JvmStatic
+    fun error(c: Context, title: String, content: String): Long =
+        log(c, title, content, TYPE_ERROR)
+
+    @JvmStatic
+    fun info(c: Context, title: String, content: String): Long =
+        log(c, title, content, TYPE_INFO)
+
+    @JvmStatic
+    fun delete(c: Context) = synchronized(fileLock) {
+        val log = File(c.filesDir.path, "sync.log")
+        if (log.exists()) {
+            log.delete()
+        }
+    }
+}

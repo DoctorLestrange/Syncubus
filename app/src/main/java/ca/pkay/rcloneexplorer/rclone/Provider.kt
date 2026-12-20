@@ -20,7 +20,9 @@ class Provider(val name: String) {
             val options = data.optJSONArray("Options")
 
             for (i in 0 until (options?.length() ?: 0)) {
-                ProviderOption.newInstance(options.getJSONObject(i))?.let { item.options.add(it) }
+                options?.optJSONObject(i)?.let { obj ->
+                    ProviderOption.newInstance(obj)?.let { item.options.add(it) }
+                }
             }
 
             return item
@@ -44,7 +46,8 @@ class Provider(val name: String) {
             "http" -> return "HTTP"
         }
 
-        var tempName = name
+        if (name.isEmpty()) return ""
+        val tempName = name
         var wasSpace = false
         var capitalized = tempName[0].uppercaseChar().toString()
 

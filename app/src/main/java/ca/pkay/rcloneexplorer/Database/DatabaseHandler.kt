@@ -134,11 +134,11 @@ class DatabaseHandler(context: Context?) :
 
     private fun taskFromCursor(cursor: Cursor): Task {
         val task = Task(cursor.getLong(0))
-        task.title = cursor.getString(1)
-        task.remoteId = cursor.getString(2)
+        task.title = cursor.getString(1).orEmpty()
+        task.remoteId = cursor.getString(2).orEmpty()
         task.remoteType = cursor.getInt(3)
-        task.remotePath = cursor.getString(4)
-        task.localPath = cursor.getString(5)
+        task.remotePath = cursor.getString(4).orEmpty()
+        task.localPath = cursor.getString(5).orEmpty()
         task.direction = cursor.getInt(6)
         task.md5sum = getBoolean(cursor, 7)
         task.wifionly = getBoolean(cursor, 8)
@@ -288,7 +288,7 @@ class DatabaseHandler(context: Context?) :
 
     private fun triggerFromCursor(cursor: Cursor): Trigger {
         val trigger = Trigger(cursor.getLong(0))
-        trigger.title = cursor.getString(1)
+        trigger.title = cursor.getString(1).orEmpty()
         trigger.isEnabled = cursor.getInt(2) == 1
         trigger.time = cursor.getInt(3)
         val weekdays = cursor.getInt(4)
@@ -299,11 +299,59 @@ class DatabaseHandler(context: Context?) :
     }
 
     fun deleteEveryting() {
-        for (trigger in allTrigger) {
-            deleteTrigger(trigger.id)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete(Trigger.TABLE_NAME, null, null)
+            db.delete(Task.TABLE_NAME, null, null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
-        for (task in allTasks) {
-            deleteTask(task.id)
+    }
+
+    fun replaceAllInTransaction(tasks: List<Task>, triggers: List<Trigger>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete(Trigger.TABLE_NAME, null, null)
+            db.delete(Task.TABLE_NAME, null, null)
+            for (task in tasks) {
+                if (task.id <= 0L) {
+                    db.insert(Task.TABLE_NAME, null, getTaskContentValues(task))
+                } else {
+                    db.insertWithOnConflict(
+                        Task.TABLE_NAME,
+                        null,
+                        getTaskContentValuesWithID(task),
+                        SQLiteDatabase.CONFLICT_REPLACE
+                    )
+                }
+            }
+            for (trigger in triggers) {
+                if (trigger.id <= 0L) {
+                    db.insert(Trigger.TABLE_NAME, null, getTriggerContentValues(trigger))
+                } else {
+                    db.insertWithOnConflict(
+                        Trigger.TABLE_NAME,
+                        null,
+                        getTriggerContentValuesWithID(trigger),
+                        SQLiteDatabase.CONFLICT_REPLACE
+                    )
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun purgePlaintextFromDisk() {
+        try {
+            val db = writableDatabase
+            db.execSQL("PRAGMA wal_checkpoint(TRUNCATE)")
+            db.execSQL("VACUUM")
+        } catch (_: Exception) {
         }
     }
 

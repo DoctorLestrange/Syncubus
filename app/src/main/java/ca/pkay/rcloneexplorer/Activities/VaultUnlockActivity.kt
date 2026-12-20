@@ -163,7 +163,7 @@ class VaultUnlockActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        executor.shutdownNow()
+        executor.shutdown()
         super.onDestroy()
     }
 }

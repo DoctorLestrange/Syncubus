@@ -66,21 +66,21 @@ class StatusObject(var mContext: Context){
     }
 
     fun getErrorMessage(): String {
-        if(mLogline.has("msg") && mLogline.getString("level") == "error") {
-            return mLogline.getString("msg")
+        if (mLogline.has("msg") && mLogline.optString("level") == "error") {
+            return mLogline.optString("msg", "")
         }
         return ""
     }
 
     fun getErrorObject(): String {
-        if(mLogline.has("msg") && mLogline.getString("level") == "error") {
+        if (mLogline.has("msg") && mLogline.optString("level") == "error") {
             return mLogline.optString("object", "")
         }
         return ""
     }
 
     fun parseLoglineToStatusObject(logLine: JSONObject) {
-        if(logLine.getString("level") == "error") {
+        if (logLine.optString("level") == "error") {
             mLogline = logLine
 
             val error = ErrorObject(getErrorObject(), getErrorMessage())
@@ -163,7 +163,7 @@ class StatusObject(var mContext: Context){
                 notificationBigText.add(
                         String.format(
                                 mContext.getString(R.string.sync_notification_deletions),
-                                getDeletions()
+                                getDeletions().toString()
                         )
                 )
             }
@@ -185,7 +185,7 @@ class StatusObject(var mContext: Context){
                 notificationBigText.add(
                     String.format(
                         mContext.getString(R.string.sync_notification_errors),
-                        mStats.optInt("errors", 0)
+                        mStats.optInt("errors", 0).toString()
                     )
                 )
             }
@@ -240,8 +240,8 @@ class StatusObject(var mContext: Context){
     }
 
 
-    private fun prettyPrintDuration(secondDuration: Int) : String {
-
+    private fun prettyPrintDuration(secondDuration: Int): String {
+        if (secondDuration < 0) return "-"
         var duration = secondDuration.toLong()
         val days = TimeUnit.SECONDS.toDays(duration).toInt()
         duration -= (days * 60 * 60 * 24)
@@ -251,33 +251,10 @@ class StatusObject(var mContext: Context){
         duration -= (minutes * 60)
         val seconds = TimeUnit.SECONDS.toSeconds(duration).toInt()
 
-        var daysText = String.format(
-            mContext.resources.getQuantityString(R.plurals.modern_prettyprint_duration_d,
-                days,
-                days
-            )
-        )
-
-        var hoursText = String.format(
-            mContext.resources.getQuantityString(R.plurals.modern_prettyprint_duration_h,
-                hours,
-                hours
-            )
-        )
-
-        var minutesText = String.format(
-            mContext.resources.getQuantityString(R.plurals.modern_prettyprint_duration_m,
-                minutes,
-                minutes
-            )
-        )
-
-        var secondsText = String.format(
-            mContext.resources.getQuantityString(R.plurals.modern_prettyprint_duration_s,
-                seconds,
-                seconds
-            )
-        )
+        var daysText = mContext.resources.getQuantityString(R.plurals.modern_prettyprint_duration_d, days, days)
+        var hoursText = mContext.resources.getQuantityString(R.plurals.modern_prettyprint_duration_h, hours, hours)
+        var minutesText = mContext.resources.getQuantityString(R.plurals.modern_prettyprint_duration_m, minutes, minutes)
+        val secondsText = mContext.resources.getQuantityString(R.plurals.modern_prettyprint_duration_s, seconds, seconds)
 
         if (days > 0) {
             daysText = "$daysText, "

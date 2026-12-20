@@ -115,17 +115,18 @@ class TriggerActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable) {}
             override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
-                mTrigger.title = s.toString()
+                if (!isUpdatingUi) mTrigger.title = s.toString()
             }
         })
 
         mEnabled.setOnCheckedChangeListener { _: CompoundButton?, isChecked: Boolean ->
-            mTrigger.isEnabled = isChecked
+            if (!isUpdatingUi) mTrigger.isEnabled = isChecked
         }
 
         val initialTriggerType = mTrigger.type
         mType.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View, pos: Int, id: Long) {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (isUpdatingUi) return
                 if (pos == Trigger.TRIGGER_TYPE_SCHEDULE) {
                     mTrigger.type = Trigger.TRIGGER_TYPE_SCHEDULE
                 } else {
@@ -180,7 +181,8 @@ class TriggerActivity : AppCompatActivity() {
         }
 
         mInterval.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View, pos: Int, id: Long) {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (isUpdatingUi) return
                 when (pos) {
                     0 -> mTrigger.time = 15
                     1 -> mTrigger.time = 30
@@ -194,7 +196,8 @@ class TriggerActivity : AppCompatActivity() {
         }
 
         mTargetDropdown.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View, pos: Int, id: Long) {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (isUpdatingUi || pos !in mTaskList.indices) return
                 mTrigger.triggerTarget = mTaskList[pos].id
             }
 
@@ -221,46 +224,55 @@ class TriggerActivity : AppCompatActivity() {
         mTargetDropdown.adapter = adapter
     }
 
+    private var isUpdatingUi = false
+
     private fun updateUiFromTrigger() {
-        if (DateFormat.is24HourFormat(this)) {
-            mTimepicker.setIs24HourView(true)
-        }
-        mCardInterval.visibility = View.GONE
-        mCardWeekday.visibility = View.GONE
-        mCardTime.visibility = View.GONE
-        mTitle.setText(mTrigger.title)
-        mEnabled.isChecked = mTrigger.isEnabled
-
-        // seconds if time is schedule, otherwise minutes (as in interval).
-        val timeValue = mTrigger.time
-        if (mTrigger.type == Trigger.TRIGGER_TYPE_SCHEDULE) {
-            mCardWeekday.visibility = View.VISIBLE
-            mCardTime.visibility = View.VISIBLE
-            mWeekdayMon.isChecked = mTrigger.isEnabledAtDay(Trigger.TRIGGER_DAY_MON)
-            mWeekdayTue.isChecked = mTrigger.isEnabledAtDay(Trigger.TRIGGER_DAY_TUE)
-            mWeekdayWed.isChecked = mTrigger.isEnabledAtDay(Trigger.TRIGGER_DAY_WED)
-            mWeekdayThu.isChecked = mTrigger.isEnabledAtDay(Trigger.TRIGGER_DAY_THU)
-            mWeekdayFri.isChecked = mTrigger.isEnabledAtDay(Trigger.TRIGGER_DAY_FRI)
-            mWeekdaySat.isChecked = mTrigger.isEnabledAtDay(Trigger.TRIGGER_DAY_SAT)
-            mWeekdaySun.isChecked = mTrigger.isEnabledAtDay(Trigger.TRIGGER_DAY_SUN)
-            mTimepicker.hour = timeValue / 60
-            mTimepicker.minute = timeValue % 60
-        } else {
-            mCardInterval.visibility = View.VISIBLE
-            when (timeValue) {
-                15 -> mInterval.setSelection(0)
-                30 -> mInterval.setSelection(1)
-                120 -> mInterval.setSelection(3)
-                60 -> mInterval.setSelection(2)
-                else -> mInterval.setSelection(2)
+        isUpdatingUi = true
+        try {
+            if (DateFormat.is24HourFormat(this)) {
+                mTimepicker.setIs24HourView(true)
             }
-        }
-
-        //Todo properly populate the fields
-        for (task in mTaskList) {
-            if (task.id == mTrigger.triggerTarget) {
-                mTargetDropdown.setSelection(mTaskList.indexOf(task))
+            mCardInterval.visibility = View.GONE
+            mCardWeekday.visibility = View.GONE
+            mCardTime.visibility = View.GONE
+            if (mTitle.text.toString() != mTrigger.title) {
+                mTitle.setText(mTrigger.title)
             }
+            mEnabled.isChecked = mTrigger.isEnabled
+
+            // seconds if time is schedule, otherwise minutes (as in interval).
+            val timeValue = mTrigger.time
+            if (mTrigger.type == Trigger.TRIGGER_TYPE_SCHEDULE) {
+                mCardWeekday.visibility = View.VISIBLE
+                mCardTime.visibility = View.VISIBLE
+                mWeekdayMon.isChecked = mTrigger.isEnabledAtDay(Trigger.TRIGGER_DAY_MON)
+                mWeekdayTue.isChecked = mTrigger.isEnabledAtDay(Trigger.TRIGGER_DAY_TUE)
+                mWeekdayWed.isChecked = mTrigger.isEnabledAtDay(Trigger.TRIGGER_DAY_WED)
+                mWeekdayThu.isChecked = mTrigger.isEnabledAtDay(Trigger.TRIGGER_DAY_THU)
+                mWeekdayFri.isChecked = mTrigger.isEnabledAtDay(Trigger.TRIGGER_DAY_FRI)
+                mWeekdaySat.isChecked = mTrigger.isEnabledAtDay(Trigger.TRIGGER_DAY_SAT)
+                mWeekdaySun.isChecked = mTrigger.isEnabledAtDay(Trigger.TRIGGER_DAY_SUN)
+                mTimepicker.hour = timeValue / 60
+                mTimepicker.minute = timeValue % 60
+            } else {
+                mCardInterval.visibility = View.VISIBLE
+                when (timeValue) {
+                    15 -> mInterval.setSelection(0)
+                    30 -> mInterval.setSelection(1)
+                    120 -> mInterval.setSelection(3)
+                    60 -> mInterval.setSelection(2)
+                    else -> mInterval.setSelection(2)
+                }
+            }
+
+            //Todo properly populate the fields
+            for (task in mTaskList) {
+                if (task.id == mTrigger.triggerTarget) {
+                    mTargetDropdown.setSelection(mTaskList.indexOf(task))
+                }
+            }
+        } finally {
+            isUpdatingUi = false
         }
     }
 

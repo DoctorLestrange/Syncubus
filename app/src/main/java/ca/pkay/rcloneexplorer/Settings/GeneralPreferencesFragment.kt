@@ -112,9 +112,9 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
         )
         builder.setTitle(R.string.app_shortcuts_settings_dialog_title)
 
-        val rclone = Rclone(context)
-        val remotes = ArrayList(rclone.remotes)
-        RemoteItem.prepareDisplay(context, remotes)
+        val rclone = Rclone(requireContext())
+        val remotes = ArrayList(rclone.getRemotes())
+        RemoteItem.prepareDisplay(requireContext(), remotes)
         remotes.sortWith { a: RemoteItem, b: RemoteItem -> a.displayName.compareTo(b.displayName) }
         val options = arrayOfNulls<CharSequence>(remotes.size)
         var i = 0
@@ -138,16 +138,19 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
         builder.setMultiChoiceItems(
             options,
             checkedItems
-        ) { _: DialogInterface?, which: Int, isChecked: Boolean ->
+        ) { dialog: DialogInterface?, which: Int, isChecked: Boolean ->
             val remoteName = remotes[which].name
             if (isChecked) {
                 if (userSelected.size >= 4) {
+                    (dialog as? androidx.appcompat.app.AlertDialog)?.listView?.setItemChecked(which, false)
+                    checkedItems[which] = false
                     Toasty.info(
                         requireContext(),
                         getString(R.string.app_shortcuts_max_toast),
                         Toast.LENGTH_SHORT,
                         true
                     ).show()
+                    return@setMultiChoiceItems
                 }
                 if (!userSelected.contains(remoteName)) {
                     userSelected.add(remoteName)
@@ -199,7 +202,7 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
         val removedIds: MutableList<String> = ArrayList(savedAppShortcutIds)
         removedIds.removeAll(appShortcutIds)
         if (removedIds.isNotEmpty()) {
-            AppShortcutsHelper.removeAppShortcutIds(context, removedIds)
+            AppShortcutsHelper.removeAppShortcutIds(requireContext(), removedIds)
         }
 
         updatedAppShortcutIDds.removeAll(removedIds)
@@ -222,7 +225,7 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
                 continue
             }
 
-            AppShortcutsHelper.addRemoteToAppShortcuts(context, remoteItem, id)
+            AppShortcutsHelper.addRemoteToAppShortcuts(requireContext(), remoteItem, id)
             updatedAppShortcutIDds.add(id)
         }
 

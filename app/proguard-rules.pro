@@ -14,7 +14,9 @@
 
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Preserve line numbers for release crash reports logged to SyncLog.
+-keepattributes SourceFile,LineNumberTable
+-keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*
 
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
@@ -29,6 +31,8 @@
 
 # keep model classes
 # -keep public class ca.pkay.rcloneexplorer.RcloneRcd.*
+# Explicit Jackson keep rules (independent of Retrofit/other consumer rules).
+-keep public class * extends com.fasterxml.jackson.core.type.TypeReference
 -keep class ca.pkay.rcloneexplorer.** { *; }
 
 

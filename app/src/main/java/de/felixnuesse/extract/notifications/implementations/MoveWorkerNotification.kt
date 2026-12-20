@@ -14,7 +14,7 @@ class MoveWorkerNotification(var context: Context) : WorkerNotification(context)
     override val initialTitle = string(R.string.worker_move_initialtitle)
     override val serviceOngoingTitle = initialTitle
     override val serviceFailed = string(R.string.worker_move_failed)
-    override val serviceCancelled = "unused"
+    override val serviceCancelled = string(R.string.operation_failed_cancelled)
     override val serviceSuccess = string(R.string.worker_move_success)
 
     // use only a single channel
@@ -33,9 +33,10 @@ class MoveWorkerNotification(var context: Context) : WorkerNotification(context)
     override val SUMMARY_ID = 144
 
     override fun generateSuccessMessage(statusObject: StatusObject, fileItem: FileItem): String {
+        val count = statusObject.getTotalTransfers().coerceAtLeast(1)
         return mContext.resources.getQuantityString(
                 R.plurals.worker_move_success_message,
-                statusObject.getDeletions(),
+                count,
                 fileItem.name
         )
     }

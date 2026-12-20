@@ -34,7 +34,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
-import ca.pkay.rcloneexplorer.Rclone.RCLONE_CONFIG_NAME_KEY
+import ca.pkay.rcloneexplorer.Rclone.Companion.RCLONE_CONFIG_NAME_KEY
 import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.rclone.ProviderOption
 import com.google.android.material.floatingactionbutton.FloatingActionButton
@@ -43,8 +43,25 @@ import com.google.android.material.textfield.TextInputLayout
 import java.util.Locale
 
 
-class DynamicRemoteConfigFragment(private var mProviderTitle: String, private val optionMap: HashMap<String, String>?) : Fragment() {
+class DynamicRemoteConfigFragment() : Fragment() {
 
+    companion object {
+        private const val ARG_PROVIDER_TITLE = "arg_provider_title"
+        private const val ARG_OPTION_MAP = "arg_option_map"
+
+        fun newInstance(providerTitle: String, optionMap: HashMap<String, String>? = null): DynamicRemoteConfigFragment {
+            return DynamicRemoteConfigFragment().apply {
+                arguments = Bundle().apply {
+                    putString(ARG_PROVIDER_TITLE, providerTitle)
+                    if (optionMap != null) {
+                        putSerializable(ARG_OPTION_MAP, optionMap)
+                    }
+                }
+            }
+        }
+    }
+
+    private var mProviderTitle: String = ""
     private val TAG = "DynamicRemoteConfigFragment"
     private lateinit var mContext: Context
     private var rclone: Rclone? = null
@@ -63,26 +80,33 @@ class DynamicRemoteConfigFragment(private var mProviderTitle: String, private va
     private var mUseOauth = false
     private var mOptionFilter = ""
 
-    constructor() : this("", null)
-    constructor(providerTitle: String) : this(providerTitle, null)
-
-    init {
-        if(optionMap != null) {
-            // we assume that if the option-map is passed, we are editing.
-            this.mIsEditTask = true
-            mOptionMap = optionMap
+    constructor(providerTitle: String, optionMap: HashMap<String, String>?) : this() {
+        arguments = Bundle().apply {
+            putString(ARG_PROVIDER_TITLE, providerTitle)
+            if (optionMap != null) {
+                putSerializable(ARG_OPTION_MAP, optionMap)
+            }
         }
     }
+
+    constructor(providerTitle: String) : this(providerTitle, null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (context == null) {
             return
         }
+        mProviderTitle = arguments?.getString(ARG_PROVIDER_TITLE).orEmpty()
+        @Suppress("DEPRECATION", "UNCHECKED_CAST")
+        val argMap = arguments?.getSerializable(ARG_OPTION_MAP) as? HashMap<String, String>
+        if (argMap != null) {
+            mIsEditTask = true
+            mOptionMap = HashMap(argMap)
+        }
         setHasOptionsMenu(true)
         mContext = context as Context
 
-        rclone = Rclone(this.context)
+        rclone = Rclone(requireContext())
         mProvider = rclone!!.getProvider(mProviderTitle)
         if(mProvider == null) {
             Log.e(this::class.java.simpleName, "Unknown Provider: $mProviderTitle")
@@ -111,7 +135,7 @@ class DynamicRemoteConfigFragment(private var mProviderTitle: String, private va
         savedInstanceState: Bundle?
     ): View? {
         val view = inflater.inflate(R.layout.remote_config_form, container, false)
-        mFormView = view.findViewById(R.id.form_content)
+        mFormView = view.findViewById(R.id.form)
         mTitleLabel = view.findViewById(R.id.labelTitle)
         mAuthView = view.findViewById(R.id.auth_screen)
 
@@ -529,8 +553,17 @@ class DynamicRemoteConfigFragment(private var mProviderTitle: String, private va
         }
 
         if (mIsEditTask) {
-            RemoteConfigHelper.updateAndWait(context, options)
-            requireActivity().finish()
+            val appCtx = requireContext().applicationContext
+            mFinishButton?.isEnabled = false
+            Thread({
+                RemoteConfigHelper.updateAndWait(appCtx, options)
+                activity?.runOnUiThread {
+                    if (isAdded) {
+                        requireActivity().setResult(android.app.Activity.RESULT_OK)
+                        requireActivity().finish()
+                    }
+                }
+            }, "rclone-config-update").start()
             return
         }
 
@@ -540,8 +573,17 @@ class DynamicRemoteConfigFragment(private var mProviderTitle: String, private va
                 requireContext(), rclone!!
             ).execute()
         } else {
-            RemoteConfigHelper.setupAndWait(context, options)
-            requireActivity().finish()
+            val appCtx = requireContext().applicationContext
+            mFinishButton?.isEnabled = false
+            Thread({
+                RemoteConfigHelper.setupAndWait(appCtx, options)
+                activity?.runOnUiThread {
+                    if (isAdded) {
+                        requireActivity().setResult(android.app.Activity.RESULT_OK)
+                        requireActivity().finish()
+                    }
+                }
+            }, "rclone-config-create").start()
         }
     }
 }

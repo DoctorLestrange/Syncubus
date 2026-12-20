@@ -340,7 +340,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
     }
 
     override fun onDestroy() {
-        executor.shutdownNow()
+        executor.shutdown()
         super.onDestroy()
     }
 }

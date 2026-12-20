@@ -18,7 +18,7 @@
             app:title="@string/show_thumbnails" />
 
         <de.felixnuesse.extract.settings.preferences.FilesizePreference
-            android:defaultValue="1048576"
+            android:defaultValue="20971520"
             android:key="@string/pref_key_thumbnail_size_limit"
             android:title="@string/pref_thumbnails_dlg_title"
             app:dependency="@string/pref_key_show_thumbnails" />
@@ -46,7 +46,7 @@
             app:summary="@string/pref_use_proxy_summary" />
 
         <ListPreference
-            android:defaultValue="1"
+            android:defaultValue="http"
             android:entries="@array/proxy_protocols"
             android:entryValues="@array/proxy_protocols"
             android:key="@string/pref_key_proxy_protocol"
@@ -84,8 +84,7 @@
             android:title="@string/pref_proxy_password"
             app:dependency="@string/pref_key_use_proxy"
             android:inputType="textPassword"
-            android:password="true"
-            app:useSimpleSummaryProvider="true" />
+            android:password="true" />
     </PreferenceCategory>
 
 </PreferenceScreen>

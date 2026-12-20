@@ -85,8 +85,9 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     private val statusObject = StatusObject(mContext)
     @Volatile
     private var failureReason = FAILURE_REASON.NO_FAILURE
+    private val endNotificationAlreadyPosted = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile
-    private var endNotificationAlreadyPosted = false
+    private var foregroundPromoted = false
     private var silentRun = false
     private val ongoingNotificationID = Random().nextInt(Int.MAX_VALUE - 1) + 1
 
@@ -103,6 +104,10 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             return Result.failure()
         }
 
+        if (sIsLoggingEnabled) {
+            log2File = Log2File(mContext)
+        }
+        mNotificationManager.setCancelId(id)
         prepareNotifications()
         registerBroadcastReceivers()
 
@@ -223,12 +228,13 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                         val line = iterator.next()
                         try {
                             val logline = JSONObject(line)
-                            if (logline.getString("level") == "error") {
+                            val level = logline.optString("level")
+                            if (level == "error") {
                                 if (sIsLoggingEnabled) {
                                     log2File?.log(line)
                                 }
                                 statusObject.parseLoglineToStatusObject(logline)
-                            } else if (logline.getString("level") == "warning") {
+                            } else if (level == "warning" || level == "notice" || logline.has("stats")) {
                                 statusObject.parseLoglineToStatusObject(logline)
                             }
 
@@ -275,7 +281,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     }
 
     private fun postSync() {
-        if (endNotificationAlreadyPosted) {
+        if (!endNotificationAlreadyPosted.compareAndSet(false, true)) {
             return
         }
         if (silentRun) {
@@ -288,12 +294,10 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         when (failureReason) {
             FAILURE_REASON.NO_FAILURE -> {
                 showSuccessNotification(notificationId)
-                endNotificationAlreadyPosted = true
                 return
             }
             FAILURE_REASON.CANCELLED -> {
                 showCancelledNotification(notificationId)
-                endNotificationAlreadyPosted = true
                 return
             }
             FAILURE_REASON.NO_TASK -> {
@@ -313,7 +317,6 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             }
         }
         showFailNotification(notificationId, content)
-        endNotificationAlreadyPosted = true
         finishWork()
     }
 
@@ -458,12 +461,17 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     // ongoing notification.
     private fun updateForegroundNotification(notification: Notification?) {
         notification?.let {
-            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            if (!foregroundPromoted) {
+                foregroundPromoted = true
+                val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    ForegroundInfo(ongoingNotificationID, it)
+                }
+                setForegroundAsync(info)
             } else {
-                ForegroundInfo(ongoingNotificationID, it)
+                ca.pkay.rcloneexplorer.util.NotificationUtils.createNotification(mContext, ongoingNotificationID, it)
             }
-            setForegroundAsync(info)
         }
     }
 
@@ -495,7 +503,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     private val connectivityChangeBroadcastReceiver: BroadcastReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (endNotificationAlreadyPosted) {
+                if (endNotificationAlreadyPosted.get()) {
                     return
                 }
                 val connected = intent.getBooleanExtra(WifiManager.EXTRA_SUPPLICANT_CONNECTED, true)
@@ -503,6 +511,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                 if (!connected && wifiOnly) {
                     sConnectivityChanged = true
                     failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
+                    sRcloneProcess?.destroy()
                 }
             }
         }

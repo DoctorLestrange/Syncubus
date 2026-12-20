@@ -224,10 +224,10 @@ object VaultCrypto {
                             fos.flush()
                             fos.fd.sync()
                         }
-                        tempFile.delete()
+                        secureDelete(tempFile)
                     }
                     if (backedUp) {
-                        backupFile.delete()
+                        secureDelete(backupFile)
                     }
                 } catch (copyErr: Exception) {
                     if (backedUp && backupFile.exists() && !target.exists()) {

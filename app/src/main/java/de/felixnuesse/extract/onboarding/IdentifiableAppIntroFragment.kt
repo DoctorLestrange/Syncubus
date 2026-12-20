@@ -1,6 +1,7 @@
 package de.felixnuesse.extract.onboarding
 
-import android.util.Log
+import android.content.Context
+import android.os.Bundle
 import androidx.annotation.ColorRes
 import androidx.annotation.DrawableRes
 import androidx.annotation.FontRes
@@ -23,9 +24,27 @@ class IdentifiableAppIntroFragment : AppIntroBaseFragment(), SlidePolicy {
 
     override val layoutId: Int get() = com.github.appintro.R.layout.appintro_fragment_intro
 
-    var slideId: String = ""
+    var slideId: String
+        get() = arguments?.getString(ARG_SLIDE_ID).orEmpty()
+        set(value) {
+            val args = arguments ?: Bundle().also { arguments = it }
+            args.putString(ARG_SLIDE_ID, value)
+        }
+
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+        if (slideLeaveCallback == null && context is SlideLeaveInterface) {
+            slideLeaveCallback = context
+        }
+    }
+
+    override fun onDetach() {
+        slideLeaveCallback = null
+        super.onDetach()
+    }
 
     companion object {
+        private const val ARG_SLIDE_ID = "arg_slide_id"
 
 
         /**

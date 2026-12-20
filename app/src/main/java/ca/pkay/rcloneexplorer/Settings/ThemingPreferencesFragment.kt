@@ -43,6 +43,7 @@ class ThemingPreferencesFragment : PreferenceFragmentCompat(),
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
         val ctx = activity ?: return
         if (key == ctx.getString(R.string.pref_key_theme) || key == ActivityHelper.PREF_DYNAMIC_COLORS) {
+            (ctx as? ca.pkay.rcloneexplorer.Activities.SettingsActivity)?.markThemeChanged()
             ctx.recreate()
         }
     }

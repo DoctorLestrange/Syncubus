@@ -22,11 +22,18 @@ class LanguagePicker(private val mContext: Context) {
         builder.setTitle(R.string.pref_locale_dlg_title)
         builder.setNegativeButton(R.string.cancel, null)
         builder.setPositiveButton(R.string.select) { dialog, _ ->
-            var list = (dialog as AlertDialog).listView
-            var lang = list.adapter.getItem(list.checkedItemPosition)
-            setLanguage((lang as LocaleAdapter).getLocale())
+            val list = (dialog as AlertDialog).listView
+            val pos = list.checkedItemPosition
+            if (pos in 0 until list.adapter.count) {
+                val lang = list.adapter.getItem(pos) as? LocaleAdapter
+                lang?.let { setLanguage(it.getLocale()) }
+            }
         }
-        builder.setSingleChoiceItems(dataAdapter, supportedLocales.indexOf(current), null)
+        val locales = supportedLocales
+        val initialIdx = locales.indexOf(current).let { idx ->
+            if (idx >= 0) idx else locales.indexOfFirst { it.language == current?.language }
+        }
+        builder.setSingleChoiceItems(dataAdapter, initialIdx, null)
         builder.show()
 
     }

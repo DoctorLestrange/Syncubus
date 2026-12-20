@@ -114,7 +114,7 @@ class GlobalSearchActivity : AppCompatActivity() {
             .getStringSet(getString(R.string.shared_preferences_hidden_remotes), emptySet())
             ?.toSet() ?: emptySet()
         Thread {
-            val loaded = Rclone(appContext).remotes
+            val loaded = Rclone(appContext).getRemotes()
                 .filter { it.name !in hidden }
                 .sorted()
             runOnUiThread {
@@ -294,9 +294,10 @@ class GlobalSearchActivity : AppCompatActivity() {
         } else {
             entry.relativeParentPath
         }
+        val remoteName = entry.item.remote?.name ?: return
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(EXTRA_OPEN_REMOTE_NAME, entry.item.remote.name)
+            putExtra(EXTRA_OPEN_REMOTE_NAME, remoteName)
             putExtra(EXTRA_OPEN_REMOTE_PATH, targetPath)
         }
         startActivity(intent)

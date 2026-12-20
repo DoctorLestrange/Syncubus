@@ -45,7 +45,7 @@ class GlobalSearchAdapter(
         val item = entry.item
         holder.icon.setImageResource(if (item.isDir) R.drawable.ic_folder else R.drawable.ic_file)
         holder.name.text = item.name
-        holder.remoteBadge.text = item.remote.displayName
+        holder.remoteBadge.text = item.remote?.displayName.orEmpty()
 
         if (entry.relativeParentPath.isNotEmpty()) {
             holder.path.text = entry.relativeParentPath

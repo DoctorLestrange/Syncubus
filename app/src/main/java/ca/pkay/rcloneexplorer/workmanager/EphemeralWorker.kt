@@ -85,8 +85,9 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     private val statusObject = StatusObject(mContext)
     @Volatile
     private var failureReason = FAILURE_REASON.NO_FAILURE
+    private val endNotificationAlreadyPosted = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile
-    private var endNotificationAlreadyPosted = false
+    private var foregroundPromoted = false
     private var silentRun = false
     private val ongoingNotificationID = Random.nextInt(1, Int.MAX_VALUE)
 
@@ -111,6 +112,9 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             return Result.failure()
         }
 
+        if (sIsLoggingEnabled) {
+            log2File = Log2File(mContext)
+        }
         mNotificationManager = prepareNotificationManager(type)
         mTitle = mNotificationManager?.initialTitle ?: ""
         mNotificationManager?.setCancelId(id)
@@ -138,7 +142,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                 // It will immediately run!
                 when (type) {
                     Type.DOWNLOAD -> {
-                        val target = inputData.getString(DOWNLOAD_TARGETPATH)
+                        val target = inputData.getString(DOWNLOAD_TARGETPATH) ?: return Result.failure()
                         val fileItem = getFileitemFromParcel(DOWNLOAD_SOURCE)
                         sRcloneProcess = Rclone(mContext).downloadFile(
                             remoteItem,
@@ -147,8 +151,8 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                         )
                     }
                     Type.UPLOAD -> {
-                        val target = inputData.getString(UPLOAD_TARGETPATH)
-                        val file = inputData.getString(UPLOAD_FILE)
+                        val target = inputData.getString(UPLOAD_TARGETPATH) ?: return Result.failure()
+                        val file = inputData.getString(UPLOAD_FILE) ?: return Result.failure()
                         sRcloneProcess = Rclone(mContext).uploadFile(
                             remoteItem,
                             target,
@@ -156,7 +160,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                         )
                     }
                     Type.MOVE -> {
-                        val target = inputData.getString(MOVE_TARGETPATH)
+                        val target = inputData.getString(MOVE_TARGETPATH) ?: return Result.failure()
                         val fileItem = getFileitemFromParcel(MOVE_FILE)
                         sRcloneProcess = Rclone(mContext).moveTo(
                             remoteItem,
@@ -245,12 +249,13 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                         val line = iterator.next()
                         try {
                             val logline = JSONObject(line)
-                            if (logline.getString("level") == "error") {
+                            val level = logline.optString("level")
+                            if (level == "error") {
                                 if (sIsLoggingEnabled) {
                                     log2File?.log(line)
                                 }
                                 statusObject.parseLoglineToStatusObject(logline)
-                            } else if (logline.getString("level") == "warning") {
+                            } else if (level == "warning" || level == "notice" || logline.has("stats")) {
                                 statusObject.parseLoglineToStatusObject(logline)
                             }
 
@@ -297,7 +302,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     }
 
     private fun postSync() {
-        if (endNotificationAlreadyPosted) {
+        if (!endNotificationAlreadyPosted.compareAndSet(false, true)) {
             return
         }
         if (silentRun) {
@@ -310,12 +315,10 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         when (failureReason) {
             FAILURE_REASON.NO_FAILURE -> {
                 showSuccessNotification(notificationId)
-                endNotificationAlreadyPosted = true
                 return
             }
             FAILURE_REASON.CANCELLED -> {
                 showCancelledNotification(notificationId)
-                endNotificationAlreadyPosted = true
                 return
             }
             FAILURE_REASON.NO_TASK -> {
@@ -335,7 +338,6 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             }
         }
         showFailNotification(notificationId, content)
-        endNotificationAlreadyPosted = true
         finishWork()
     }
 
@@ -424,12 +426,17 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     // ongoing notification.
     private fun updateForegroundNotification(notification: Notification?) {
         notification?.let {
-            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            if (!foregroundPromoted) {
+                foregroundPromoted = true
+                val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    ForegroundInfo(ongoingNotificationID, it)
+                }
+                setForegroundAsync(info)
             } else {
-                ForegroundInfo(ongoingNotificationID, it)
+                ca.pkay.rcloneexplorer.util.NotificationUtils.createNotification(mContext, ongoingNotificationID, it)
             }
-            setForegroundAsync(info)
         }
     }
 
@@ -465,7 +472,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     private val connectivityChangeBroadcastReceiver: BroadcastReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (endNotificationAlreadyPosted) {
+                if (endNotificationAlreadyPosted.get()) {
                     return
                 }
                 val connected = intent.getBooleanExtra(WifiManager.EXTRA_SUPPLICANT_CONNECTED, true)
@@ -473,6 +480,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                 if (!connected && wifiOnly) {
                     sConnectivityChanged = true
                     failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
+                    sRcloneProcess?.destroy()
                 }
             }
         }
