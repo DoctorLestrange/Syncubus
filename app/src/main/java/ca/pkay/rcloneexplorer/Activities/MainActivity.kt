@@ -319,6 +319,9 @@ class MainActivity : AppCompatActivity(),
 
     override fun onResume() {
         super.onResume()
+        if (isFinishing || !::navigationView.isInitialized) {
+            return
+        }
         if (VaultManager.isLocked(this)) {
             startActivity(Intent(this, VaultUnlockActivity::class.java))
             return
@@ -355,7 +358,7 @@ class MainActivity : AppCompatActivity(),
 
     override fun onPostCreate(savedInstanceState: Bundle?) {
         super.onPostCreate(savedInstanceState)
-        if (!VaultManager.isLocked(this)) {
+        if (!isFinishing && ::context.isInitialized && !VaultManager.isLocked(this)) {
             requestPermissions()
         }
     }
