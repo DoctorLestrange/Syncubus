@@ -1,6 +1,6 @@
 # Syncubus Usage Guide
 
-Welcome to **Syncubus** — a cloud file manager for Android powered by **rclone v1.76.0**. This guide walks you through setup, everyday file management, search, automated sync tasks, the Password Vault, theming, and troubleshooting.
+Welcome to **Syncubus** — a cloud file manager for Android powered by **rclone v1.76.1**. This guide walks you through setup, everyday file management, search, automated sync tasks, the Password Vault, theming, and troubleshooting.
 
 ---
 
