@@ -595,7 +595,8 @@ class Rclone(private val context: Context) {
         password: String?,
         remote: RemoteItem,
         servePath: String?,
-        baseUrl: String? = null
+        baseUrl: String? = null,
+        optimizeForStreaming: Boolean = false
     ): Process? {
         val remoteName = remote.name
         val safeServePath = servePath.orEmpty()
@@ -612,7 +613,31 @@ class Rclone(private val context: Context) {
             else -> "webdav"
         }
         val address = if (allowRemoteAccess) ":$port" else "127.0.0.1:$port"
-        val params = createCommandWithOptions("serve", commandProtocol, "--addr", address, path).toMutableList()
+        val params = createCommandWithOptions("serve", commandProtocol, "--addr", address).toMutableList()
+
+        @Suppress("DEPRECATION")
+        val isLocal = remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.SAFW) || remote.isPathAlias
+        if (optimizeForStreaming && protocol == SERVE_PROTOCOL_HTTP && !isLocal) {
+            val vfsCacheDir = File(context.cacheDir, "rclone_vfs").apply { mkdirs() }
+            params.addAll(
+                listOf(
+                    "--read-only",
+                    "--vfs-cache-mode", "reads",
+                    "--cache-dir", vfsCacheDir.absolutePath,
+                    "--vfs-cache-max-size", "256M",
+                    "--vfs-cache-max-age", "1h",
+                    "--vfs-read-ahead", "32M",
+                    "--vfs-read-chunk-size", "8M",
+                    "--vfs-read-chunk-size-limit", "64M",
+                    "--buffer-size", "16M",
+                    "--contimeout", "15s",
+                    "--timeout", "1m",
+                    "--retries", "5",
+                    "--low-level-retries", "10"
+                )
+            )
+        }
+        params.add(path)
 
         val supportsAuth = protocol != SERVE_PROTOCOL_DLNA
         val supportsBaseUrl = protocol == SERVE_PROTOCOL_HTTP || protocol == SERVE_PROTOCOL_WEBDAV

@@ -309,6 +309,23 @@
     <string name="remote_properties_about_failed">Unauthorized or not supported</string>
     <string name="remote_properties_authorization">Authorization</string>
     <string name="remote_properties_authorize_tap">Tap to renew</string>
+    <string name="remote_auth_dialog_title">Renew authorization</string>
+    <string name="remote_auth_option_browser">Open browser (Automatic)</string>
+    <string name="remote_auth_option_manual">Paste token (Manual)</string>
+    <string name="remote_auth_waiting">Waiting for authorization…</string>
+    <string name="remote_auth_starting">Starting authorization…</string>
+    <string name="remote_auth_open_browser">Open browser</string>
+    <string name="remote_auth_copy_link">Copy link</string>
+    <string name="remote_auth_link_copied">Authorization link copied to clipboard</string>
+    <string name="remote_auth_no_browser_copied">No browser found — authorization link copied</string>
+    <string name="remote_auth_success">Authorization renewed successfully</string>
+    <string name="remote_auth_failed">Authorization failed: %1$s</string>
+    <string name="remote_auth_failed_generic">Authorization failed. Check logs for details.</string>
+    <string name="remote_auth_renewed">Authorized</string>
+    <string name="remote_auth_manual_title">Manual token</string>
+    <string name="remote_auth_manual_message">Run rclone authorize on another device and paste the resulting JSON token below:</string>
+    <string name="remote_auth_manual_hint">{\"access_token\":\"…\"}</string>
+    <string name="remote_auth_manual_empty">Please paste a valid token</string>
     <string-array name="serve_options" translatable="false">
         <item>HTTP</item>
         <item>WebDAV</item>

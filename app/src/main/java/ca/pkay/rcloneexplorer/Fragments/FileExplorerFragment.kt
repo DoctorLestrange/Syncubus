@@ -2032,9 +2032,18 @@ class FileExplorerFragment : Fragment(),
 
     private fun runStreamTask(fileItem: FileItem, openAs: Int) {
         val currentRemote = remote ?: return
+        val cancelled = AtomicBoolean(false)
         val loadingDialog = LoadingDialog()
             .setCanCancel(false)
             .setTitle(R.string.loading)
+            .setNegativeButton(getString(R.string.cancel))
+            .setOnNegativeListener(object : LoadingDialog.OnNegative {
+                override fun onNegative() {
+                    cancelled.set(true)
+                    StreamingService.stopActiveProcess()
+                    hostContext?.let { it.stopService(Intent(it, StreamingService::class.java)) }
+                }
+            })
         if (isAdded) {
             loadingDialog.show(childFragmentManager, "loading dialog")
         }
@@ -2051,10 +2060,16 @@ class FileExplorerFragment : Fragment(),
                 putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
                 putExtra(StreamingService.REMOTE_ARG, currentRemote)
                 putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, false)
+                putExtra(StreamingService.EXTRA_OPTIMIZE_STREAMING, true)
                 putExtra(StreamingService.SERVE_PORT, port)
             }
-            // GH-87: Release old stream
+            // GH-87: Release old stream immediately
+            StreamingService.stopActiveProcess()
             ctx.stopService(Intent(ctx, StreamingService::class.java))
+            if (cancelled.get()) {
+                mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
+                return@execute
+            }
             tryStartService(ctx, serveIntent)
 
             val uri = Uri.parse("http://127.0.0.1:$port")
@@ -2076,35 +2091,40 @@ class FileExplorerFragment : Fragment(),
                 }
             }
 
-            val client = OkHttpClient.Builder().build()
+            val client = OkHttpClient.Builder()
+                .connectTimeout(2, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+                .writeTimeout(2, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
             val request = Request.Builder().url(uri.toString()).head().build()
-            var code = -1
             var waitTime = 30L * 1000L
             var available = false
 
-            while (waitTime > 0) {
+            while (waitTime > 0 && !cancelled.get()) {
                 val waitStart = System.nanoTime()
                 try {
                     FLog.v(TAG, "StreamTask: HEAD %s", uri.toString())
                     client.newCall(request).execute().use { response ->
-                        code = response.code
                         if (BuildConfig.DEBUG) {
                             val headerFields = response.headers.toMultimap()
                             val headers = headerFields.entries.joinToString(",", "{", "}") { (k, v) -> "$k=$v" }
                             FLog.v(TAG, "StreamTask: Response %s", headers)
+                        }
+                        if (response.isSuccessful) {
+                            available = true
                         }
                     }
                 } catch (e: IOException) {
                     FLog.v(TAG, "StreamTask: Server not (yet) online")
                 }
 
-                if (code == 200) {
-                    available = true
+                if (available || cancelled.get()) {
                     break
                 }
                 try {
-                    Thread.sleep(250)
+                    Thread.sleep(150)
                 } catch (ignored: InterruptedException) {
+                    break
                 }
                 val waitEnd = System.nanoTime()
                 waitTime -= (waitEnd - waitStart) / 1_000_000L
@@ -2112,9 +2132,15 @@ class FileExplorerFragment : Fragment(),
 
             mainHandler.post {
                 Dialogs.dismissSilently(loadingDialog)
+                if (cancelled.get()) {
+                    StreamingService.stopActiveProcess()
+                    context?.applicationContext?.stopService(serveIntent)
+                    return@post
+                }
                 val activeCtx = hostContext
                 if (!isRunning || !isAdded || activeCtx == null) {
                     FLog.w(TAG, "Streaming failed: user navigated away before stream could load")
+                    StreamingService.stopActiveProcess()
                     context?.applicationContext?.stopService(serveIntent)
                     return@post
                 }
@@ -2123,6 +2149,7 @@ class FileExplorerFragment : Fragment(),
                     tryStartActivityForResult(act, intent, STREAMING_INTENT_RESULT)
                 } else {
                     Toasty.error(activeCtx, getString(R.string.streaming_task_failed), Toast.LENGTH_LONG, true).show()
+                    StreamingService.stopActiveProcess()
                     activeCtx.stopService(serveIntent)
                 }
             }

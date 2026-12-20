@@ -1,23 +1,24 @@
 package ca.pkay.rcloneexplorer.Dialogs
 
 import android.app.Dialog
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.text.format.Formatter
 import android.view.View
+import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
-import ca.pkay.rcloneexplorer.InteractiveRunner
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteConfig.OauthHelper
-import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.util.FLog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import es.dmoral.toasty.Toasty
@@ -32,8 +33,10 @@ class RemotePropertiesDialog : DialogFragment() {
 
     private lateinit var rclone: Rclone
     private var remoteStorageStats: TextView? = null
+    private var remoteAuthStatus: TextView? = null
     private lateinit var hostContext: Context
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var authProgressDialog: AlertDialog? = null
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         arguments?.let {
@@ -69,8 +72,9 @@ class RemotePropertiesDialog : DialogFragment() {
         storageContainer.setOnClickListener { updateStorageUsage() }
 
         val authorizeContainer = view.findViewById<View>(R.id.remote_authorization_container)
+        remoteAuthStatus = view.findViewById(R.id.remote_authorization)
         if (currentRemote != null && currentRemote.isOAuth) {
-            authorizeContainer.setOnClickListener { reconnectRemote(currentRemote) }
+            authorizeContainer.setOnClickListener { showRenewAuthOptions(currentRemote) }
         } else {
             authorizeContainer.visibility = View.GONE
         }
@@ -131,49 +135,163 @@ class RemotePropertiesDialog : DialogFragment() {
         }
     }
 
-    private fun reconnectRemote(remoteItem: RemoteItem) {
-        val ctx = hostContext
-        val appContext = ctx.applicationContext
-        executor.execute {
-            val process = rclone.reconnectRemote(remoteItem) ?: return@execute
-            val start = InteractiveRunner.Step("y/n> ", InteractiveRunner.StringAction("y"))
-            val postOauth = start.addFollowing("y/n> ", "y")
-                .addFollowing(OauthHelper.InitOauthStep(ctx))
-                .addFollowing(OauthHelper.OauthFinishStep())
-
-            @Suppress("DEPRECATION")
-            if (RemoteItem.ONEDRIVE == remoteItem.type) {
-                postOauth.addFollowing("OneDrive Personal or Business", "onedrive")
-                    .addFollowing("Chose drive to use:> ", "0")
-                    .addFollowing("y/n> ", "y")
-            }
-
-            val errorHandler = InteractiveRunner.ErrorHandler { e ->
-                FLog.e(TAG, "onError: The recipe for %s is probably bad", e, remoteItem.typeReadable)
-                process.destroy()
-                if (e is ActivityNotFoundException) {
-                    mainHandler.post {
-                        Toasty.error(
-                            appContext,
-                            appContext.getString(R.string.no_app_found_for_this_link),
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
+    private fun showRenewAuthOptions(remoteItem: RemoteItem) {
+        val ctx = context ?: return
+        val options = arrayOf(
+            getString(R.string.remote_auth_option_browser),
+            getString(R.string.remote_auth_option_manual)
+        )
+        MaterialAlertDialogBuilder(ctx, R.style.RoundedCornersDialog)
+            .setTitle(R.string.remote_auth_dialog_title)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> startReconnectFlow(remoteItem, useBrowser = true, manualToken = null)
+                    1 -> showManualTokenDialog(remoteItem)
                 }
             }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
 
-            val interactiveRunner = InteractiveRunner(start, errorHandler, process)
-            OauthHelper.registerRunner(interactiveRunner)
-            interactiveRunner.runSteps()
+    private fun showManualTokenDialog(remoteItem: RemoteItem) {
+        val ctx = context ?: return
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val container = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        val input = EditText(ctx).apply {
+            hint = getString(R.string.remote_auth_manual_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            maxLines = 5
+        }
+        container.addView(input)
 
-            try {
-                process.waitFor()
-            } catch (e: InterruptedException) {
-                FLog.e(TAG, "reconnectRemote interrupted", e)
-            } finally {
-                VaultManager.syncRcloneConfToVault(appContext)
+        MaterialAlertDialogBuilder(ctx, R.style.RoundedCornersDialog)
+            .setTitle(R.string.remote_auth_manual_title)
+            .setMessage(R.string.remote_auth_manual_message)
+            .setView(container)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.ok) { _, _ ->
+                val token = input.text?.toString()?.trim().orEmpty()
+                if (token.isEmpty()) {
+                    Toasty.error(ctx.applicationContext, getString(R.string.remote_auth_manual_empty), Toast.LENGTH_SHORT, true).show()
+                } else {
+                    startReconnectFlow(remoteItem, useBrowser = false, manualToken = token)
+                }
+            }
+            .show()
+    }
+
+    private fun startReconnectFlow(remoteItem: RemoteItem, useBrowser: Boolean, manualToken: String?) {
+        val ctx = context ?: hostContext
+        val appContext = ctx.applicationContext
+        var capturedAuthUrl: String? = null
+
+        remoteAuthStatus?.setText(R.string.remote_auth_starting)
+        val progress = MaterialAlertDialogBuilder(ctx, R.style.RoundedCornersDialog)
+            .setTitle(R.string.remote_auth_dialog_title)
+            .setMessage(if (useBrowser) R.string.remote_auth_starting else R.string.working)
+            .setCancelable(false)
+            .setNegativeButton(R.string.cancel) { _, _ ->
+                OauthHelper.cancelPending()
+                remoteAuthStatus?.setText(R.string.remote_properties_authorize_tap)
+            }
+            .apply {
+                if (useBrowser) {
+                    setPositiveButton(R.string.remote_auth_open_browser, null)
+                    setNeutralButton(R.string.remote_auth_copy_link, null)
+                }
+            }
+            .show()
+
+        if (useBrowser) {
+            progress.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+                isEnabled = false
+                setOnClickListener {
+                    val url = capturedAuthUrl ?: return@setOnClickListener
+                    OauthHelper.launchBrowser(ctx, url)
+                }
+            }
+            progress.getButton(AlertDialog.BUTTON_NEUTRAL)?.apply {
+                isEnabled = false
+                setOnClickListener {
+                    val url = capturedAuthUrl ?: return@setOnClickListener
+                    OauthHelper.copyAuthUrlToClipboard(ctx, url)
+                }
             }
         }
+        authProgressDialog = progress
+
+        executor.execute {
+            OauthHelper.reconnectWithOauth(
+                rclone = Rclone(appContext),
+                remoteItem = remoteItem,
+                context = ctx,
+                useBrowser = useBrowser,
+                manualToken = manualToken,
+                callback = object : OauthHelper.ReconnectCallback {
+                    override fun onAuthUrl(url: String) {
+                        capturedAuthUrl = url
+                        mainHandler.post {
+                            if (progress.isShowing) {
+                                progress.setMessage(appContext.getString(R.string.remote_auth_waiting))
+                                progress.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = true
+                                progress.getButton(AlertDialog.BUTTON_NEUTRAL)?.isEnabled = true
+                            }
+                            if (isAdded) {
+                                remoteAuthStatus?.setText(R.string.remote_auth_waiting)
+                            }
+                        }
+                    }
+
+                    override fun onComplete(success: Boolean, errorMessage: String?) {
+                        mainHandler.post {
+                            try {
+                                if (progress.isShowing) {
+                                    progress.dismiss()
+                                }
+                            } catch (e: Exception) {
+                                FLog.w(TAG, "Failed dismissing auth progress dialog", e)
+                            }
+                            authProgressDialog = null
+                            if (success) {
+                                if (isAdded) {
+                                    remoteAuthStatus?.setText(R.string.remote_auth_renewed)
+                                }
+                                Toasty.success(
+                                    appContext,
+                                    appContext.getString(R.string.remote_auth_success),
+                                    Toast.LENGTH_SHORT,
+                                    true
+                                ).show()
+                            } else {
+                                if (isAdded) {
+                                    remoteAuthStatus?.setText(R.string.remote_properties_authorize_tap)
+                                }
+                                val msg = if (!errorMessage.isNullOrBlank()) {
+                                    appContext.getString(R.string.remote_auth_failed, errorMessage)
+                                } else {
+                                    appContext.getString(R.string.remote_auth_failed_generic)
+                                }
+                                Toasty.error(appContext, msg, Toast.LENGTH_LONG, true).show()
+                            }
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    override fun onDestroyView() {
+        try {
+            if (authProgressDialog?.isShowing == true) {
+                authProgressDialog?.dismiss()
+            }
+        } catch (_: Exception) {
+        }
+        authProgressDialog = null
+        super.onDestroyView()
     }
 
     companion object {
