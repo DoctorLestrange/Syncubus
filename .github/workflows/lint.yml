@@ -6,6 +6,9 @@ on:
     branches-ignore:
       - 'master'
 
+permissions:
+  contents: read
+
 jobs:
   checkLint:
     runs-on: ubuntu-latest

@@ -4,6 +4,9 @@ on:
   workflow_dispatch:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   string-change-verification:
     runs-on: ubuntu-latest
@@ -12,24 +15,30 @@ jobs:
       files: ${{ steps.changeDetection.outputs.files }}
     steps:
       - uses: actions/checkout@v4
-      - name: Get changed files
-        id: changed-files
-        uses: tj-actions/changed-files@v44
-      - name: Verify build.gradle changed
+        with:
+          fetch-depth: 0
+      - name: Detect changed translation files
         id: changeDetection
         env:
-          ALL_CHANGED_FILES: ${{ steps.changed-files.outputs.all_changed_files }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          SEARCH='strings.xml'
+          if [ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ]; then
+            ALL_CHANGED_FILES=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          else
+            ALL_CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "")
+          fi
           CHANGEDFILES=''
-          for file in ${ALL_CHANGED_FILES}; do
-            if [[ "$file" == *values-*"$SEARCH" ]]; then
-              echo "$file was changed"
-              CHANGEDFILES="${CHANGEDFILES} $file"
-              echo "should-run=true" >> $GITHUB_OUTPUT 
-            fi
+          for file in $ALL_CHANGED_FILES; do
+            case "$file" in
+              *values-*strings.xml)
+                echo "$file was changed"
+                CHANGEDFILES="${CHANGEDFILES} $file"
+                echo "should-run=true" >> "$GITHUB_OUTPUT"
+                ;;
+            esac
           done
-          echo "files=$CHANGEDFILES" >> $GITHUB_OUTPUT 
+          echo "files=$CHANGEDFILES" >> "$GITHUB_OUTPUT"
 
   checkTranslations:
     runs-on: ubuntu-latest
@@ -55,20 +64,25 @@ jobs:
             exit 1
           fi
           TRANSLATIONS=$(./scripts/generateFilelist.sh "$PR_COMMITS" "$FILE_LIST")
-          echo "TRANSLATIONS=$TRANSLATIONS" >> "$GITHUB_OUTPUT"
-        shell: sh
-      - uses: fabasoad/translation-action@main
+          {
+            echo "TRANSLATIONS<<EOF"
+            printf '%s\n' "$TRANSLATIONS"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+        shell: bash
+      - uses: fabasoad/translation-action@v1
         id: google-translate
         with:
           provider: google
           lang: auto-en
           source: ${{ steps.prep.outputs.TRANSLATIONS }}
       - name: Print the result
+        env:
+          TRANSLATED_TEXT: ${{ steps.google-translate.outputs.text }}
         run: |
-          echo "Translations are: '${{ steps.google-translate.outputs.text }}'"
-          echo "${{ steps.google-translate.outputs.text }}" | sed 's/ ; /\n/g' > translated_texts.txt
+          printf '%s\n' "$TRANSLATED_TEXT" | sed 's/ ; /\n/g' > translated_texts.txt
           ./scripts/checkProfanity.py translated_texts.txt
-        shell: sh
+        shell: bash
       - name: Upload Raw Translations
         uses: actions/upload-artifact@v4
         with:
@@ -83,5 +97,4 @@ jobs:
             echo "We found suspicious translations. Please check!"
             exit 1
           fi
-        shell: sh
-            
+        shell: bash
