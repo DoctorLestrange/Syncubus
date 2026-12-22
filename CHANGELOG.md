@@ -1,3 +1,10 @@
+# Changelog
+
+All notable changes to **Syncubus** are documented here.
+For release downloads and SHA-256 checksums, see [GitHub Releases](https://github.com/DoctorLestrange/Syncubus/releases).
+
+***
+
 ### 0.2.3
 * **New (Biometric Unlock):** Added optional hardware-backed **biometric unlock** for the Password Vault (`androidx.biometric:biometric:1.1.0`, `BIOMETRIC_STRONG` Class 3 `CryptoObject` wrapping only the 32-byte vault master key with salt-bound AAD — never the password)
 * **New (Security Settings):** Added the **Biometric unlock** toggle under **Settings → Security & Vault** with live hardware/enrollment feedback; automatically clears enrollment on vault setup/disable, password rotation, or biometric enrollment changes (API 24+)

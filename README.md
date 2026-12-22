@@ -9,7 +9,7 @@
 [![Android](https://img.shields.io/badge/Android-6.0%2B%20(API%2023%2B)-1F2937?style=for-the-badge&logo=android&logoColor=3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-6B3FA0?style=for-the-badge)](./LICENSE)
 
-[Features](#features) · [Installation](#installation) · [Usage Guide](./USAGE.md) · [Security](#security) · [Intents](#automation--intents) · [Building](#building-from-source)
+[Features](#features) · [Installation](#installation) · [Usage Guide](./USAGE.md) · [Changelog](./CHANGELOG.md) · [Security](#security) · [Intents](#automation--intents) · [Building](#building-from-source)
 
 </div>
 

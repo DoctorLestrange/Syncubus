@@ -135,6 +135,27 @@ def abiVersionCodes = [
     'x86_64'     : 9
 ]
 
+abstract class CopyChangelogAssetTask extends DefaultTask {
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getInputFile()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @TaskAction
+    void generate() {
+        def outDir = outputDir.get().asFile
+        outDir.mkdirs()
+        def target = new File(outDir, 'changelog.md')
+        inputFile.get().asFile.withInputStream { input ->
+            target.withOutputStream { output ->
+                output << input
+            }
+        }
+    }
+}
+
 androidComponents {
     onVariants(selector().all()) { variant ->
         variant.outputs.each { output ->
@@ -142,6 +163,18 @@ androidComponents {
             def abiCode = abiFilter != null ? (abiVersionCodes[abiFilter.identifier] ?: 0) : 0
             output.versionCode.set(abiCode + android.defaultConfig.versionCode)
         }
+
+        // Single source of truth: bundle root CHANGELOG.md into assets/changelog.md
+        def copyChangelogTask = tasks.register(
+            "copy${variant.name.capitalize()}ChangelogAsset",
+            CopyChangelogAssetTask
+        ) { task ->
+            task.inputFile.set(rootProject.layout.projectDirectory.file('CHANGELOG.md'))
+        }
+        variant.sources.assets.addGeneratedSourceDirectory(
+            copyChangelogTask,
+            { it.outputDir }
+        )
     }
 }
 
