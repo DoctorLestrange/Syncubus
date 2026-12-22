@@ -25,7 +25,7 @@ Syncubus brings full-featured **rclone** cloud management to Android with a clea
 
 | Capability | Highlights |
 | :--- | :--- |
-| **🔐 Password Vault** | Non-recoverable encryption for `rclone.conf`, tasks, triggers, and sensitive settings using **Argon2id** (64 MiB, 64-byte salt) + **AES-256-GCM**. Configurable auto-lock, exponential backoff, and optional screenshot blocking (`FLAG_SECURE`). |
+| **🔐 Password Vault** | Non-recoverable encryption for `rclone.conf`, tasks, triggers, and sensitive settings using **Argon2id** (64 MiB, 64-byte salt) + **AES-256-GCM**. Optional hardware-backed **biometric unlock** (with password fallback), configurable auto-lock, exponential backoff, and screenshot blocking (`FLAG_SECURE`). |
 | **🔎 Smart Search** | **Recursive folder search** inside any open directory (toggleable *Recursive* chip) plus **Global Search** across all non-hidden remotes with streaming results, type/remote filters, and deep-linking to containing folders. |
 | **☁️ Multi-Cloud Access** | Manage Google Drive, OneDrive, Dropbox, S3, SFTP, WebDAV, Nextcloud, FTP, crypt remotes, and any other provider supported by **rclone v1.76.1** via UI setup or config import. |
 | **📁 Full File Manager** | Browse, preview, download, upload, copy, move, rename, and delete files and folders — including local storage, SD cards, and USB drives via **Storage Access Framework (SAF)**. |

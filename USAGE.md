@@ -161,7 +161,8 @@ When the vault is enabled, Syncubus encrypts:
 - **Password Vault (Enable / Disable):**
   - Enabling requires a master password of at least **8 characters** (longer passphrases are strongly recommended).
   - Disabling decrypts your data and removes vault protection (requires your current password).
-- **Change Vault Password:** Re-encrypts the vault with a new password and a **fresh 64-byte salt**.
+- **Change Vault Password:** Re-encrypts the vault with a new password and a **fresh 64-byte salt**. *(If biometric unlock is enabled, it is automatically turned off after a password change and can be re-enabled in Settings.)*
+- **Biometric unlock (optional):** Unlock faster using **Class 3 (Strong)** biometrics (`BiometricPrompt` + Android Keystore AES-256-GCM key bound to your vault salt). Only the 32-byte vault key is wrapped — your password is never stored — and the key is invalidated automatically if new biometrics are enrolled on the device (Android 7+). **Your master password always remains available** as a fallback on the unlock screen.
 - **Lock Vault Now:** Immediately wipes decrypted files and the in-memory key.
 - **Auto-lock timeout:** Automatically locks when Syncubus goes to the background:
   - **Immediately**
