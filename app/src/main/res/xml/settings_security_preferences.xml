@@ -18,6 +18,14 @@
             android:summary="@string/vault_change_password_summary"
             app:iconSpaceReserved="false" />
 
+        <SwitchPreference
+            android:defaultValue="false"
+            android:key="pref_vault_biometric_unlock"
+            android:persistent="false"
+            android:summary="@string/vault_biometric_summary_off"
+            android:title="@string/vault_biometric_title"
+            app:iconSpaceReserved="false" />
+
         <Preference
             android:key="pref_vault_lock_now"
             android:title="@string/vault_lock_now_title"

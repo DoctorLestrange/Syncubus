@@ -211,4 +211,5 @@ dependencies {
     // Password Vault (Argon2id KDF - pure Java, API 23+)
     implementation 'org.bouncycastle:bcprov-jdk18on:1.78.1'
     implementation 'androidx.lifecycle:lifecycle-process:2.7.0'
+    implementation 'androidx.biometric:biometric:1.1.0'
 }

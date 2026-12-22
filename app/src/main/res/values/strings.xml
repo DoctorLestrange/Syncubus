@@ -687,6 +687,26 @@
     <string name="vault_import_password_title">Encrypted backup</string>
     <string name="vault_import_password_message">Enter the password used to encrypt this backup.</string>
     <string name="vault_import_failed">Could not decrypt backup — wrong password or corrupted file.</string>
+    <string name="vault_biometric_title">Biometric unlock</string>
+    <string name="vault_biometric_summary_off">Use fingerprint or face unlock instead of typing your master password</string>
+    <string name="vault_biometric_summary_on">Enabled — unlock with strong biometrics (master password always works)</string>
+    <string name="vault_biometric_summary_none_enrolled">No strong biometrics enrolled in Android settings</string>
+    <string name="vault_biometric_summary_unavailable">Biometric hardware is unavailable on this device</string>
+    <string name="vault_biometric_button">Unlock with biometrics</string>
+    <string name="vault_biometric_prompt_unlock_title">Unlock Syncubus</string>
+    <string name="vault_biometric_prompt_unlock_subtitle">Confirm your biometric to decrypt the vault</string>
+    <string name="vault_biometric_prompt_enable_title">Enable biometric unlock</string>
+    <string name="vault_biometric_prompt_enable_subtitle">Confirm your biometric to protect the vault key</string>
+    <string name="vault_use_password">Use password</string>
+    <string name="vault_biometric_enabled">Biometric unlock enabled</string>
+    <string name="vault_biometric_disabled">Biometric unlock disabled</string>
+    <string name="vault_biometric_enable_failed">Could not enable biometric unlock. Please try again.</string>
+    <string name="vault_biometric_invalidated">Biometrics changed or became unavailable. Unlock with your master password to re-enable it in Settings.</string>
+    <string name="vault_biometric_lockout">Biometric unlock is temporarily locked. Please unlock with your master password.</string>
+    <string name="vault_biometric_error">Biometric unlock failed (%1$s). You can unlock with your master password.</string>
+    <string name="vault_biometric_unavailable">Biometric unlock is unavailable. Please unlock with your master password.</string>
+    <string name="vault_change_success_biometric_reset">Vault password updated. Biometric unlock was disabled — re-enable it in Settings if needed.</string>
+    <string name="vault_biometric_unlock_required">Unlock the vault with your master password before changing biometric settings.</string>
 
     <!-- Theme -->
     <string name="pref_dynamic_colors_title">Dynamic Colors (Material You)</string>

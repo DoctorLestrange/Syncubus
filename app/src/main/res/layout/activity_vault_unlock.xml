@@ -105,6 +105,19 @@
                     android:text="@string/vault_unlock_button"
                     app:cornerRadius="12dp" />
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/vault_biometric_button"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/vault_biometric_button"
+                    android:visibility="gone"
+                    app:cornerRadius="12dp"
+                    app:icon="@drawable/ic_fingerprint_24"
+                    app:iconGravity="textStart"
+                    tools:visibility="visible" />
+
                 <com.google.android.material.progressindicator.LinearProgressIndicator
                     android:id="@+id/vault_unlock_progress"
                     android:layout_width="match_parent"

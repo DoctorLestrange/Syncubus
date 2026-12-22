@@ -9,11 +9,15 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
+import ca.pkay.rcloneexplorer.security.BiometricVaultHelper
 import ca.pkay.rcloneexplorer.security.VaultCrypto
 import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.util.ActivityHelper
@@ -24,12 +28,20 @@ import java.util.concurrent.Executors
 
 class VaultUnlockActivity : AppCompatActivity() {
 
+    companion object {
+        private const val STATE_AUTO_PROMPTED = "state_bio_auto_prompted"
+    }
+
     private lateinit var scrollView: ScrollView
     private lateinit var passwordInput: TextInputEditText
     private lateinit var unlockButton: MaterialButton
+    private lateinit var biometricButton: MaterialButton
     private lateinit var errorText: TextView
     private lateinit var progressBar: LinearProgressIndicator
     private val executor = Executors.newSingleThreadExecutor()
+    private var isBusy = false
+    private var isBiometricPromptShowing = false
+    private var hasAutoPrompted = false
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
@@ -47,9 +59,12 @@ class VaultUnlockActivity : AppCompatActivity() {
             return
         }
 
+        hasAutoPrompted = savedInstanceState?.getBoolean(STATE_AUTO_PROMPTED, false) ?: false
+
         scrollView = findViewById(R.id.vault_unlock_scroll)
         passwordInput = findViewById(R.id.vault_password_input)
         unlockButton = findViewById(R.id.vault_unlock_button)
+        biometricButton = findViewById(R.id.vault_biometric_button)
         errorText = findViewById(R.id.vault_unlock_error)
         progressBar = findViewById(R.id.vault_unlock_progress)
 
@@ -82,6 +97,7 @@ class VaultUnlockActivity : AppCompatActivity() {
         }
 
         unlockButton.setOnClickListener { attemptUnlock() }
+        biometricButton.setOnClickListener { showBiometricPrompt() }
         passwordInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 attemptUnlock()
@@ -97,27 +113,182 @@ class VaultUnlockActivity : AppCompatActivity() {
                 finishAffinity()
             }
         })
+
+        val canUseBiometrics = updateBiometricButtonVisibility()
+        if (canUseBiometrics && !hasAutoPrompted && VaultManager.getRemainingBackoffSeconds() == 0) {
+            hasAutoPrompted = true
+            scrollView.post {
+                if (!isFinishing && !isDestroyed && !isBusy) {
+                    showBiometricPrompt()
+                }
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_AUTO_PROMPTED, hasAutoPrompted)
     }
 
     override fun onResume() {
         super.onResume()
         if (!VaultManager.isLocked(this)) {
             finish()
+            return
+        }
+        if (::biometricButton.isInitialized) {
+            updateBiometricButtonVisibility()
+        }
+    }
+
+    private fun updateBiometricButtonVisibility(): Boolean {
+        val active = VaultManager.isBiometricUnlockActive(this)
+        biometricButton.visibility = if (active) View.VISIBLE else View.GONE
+        return active
+    }
+
+    private fun showBiometricPrompt() {
+        if (isFinishing || isDestroyed || isBusy || isBiometricPromptShowing) {
+            return
+        }
+        val waitSec = VaultManager.getRemainingBackoffSeconds()
+        if (waitSec > 0) {
+            showError(getString(R.string.vault_backoff_wait, waitSec))
+            return
+        }
+        when (val result = BiometricVaultHelper.createDecryptCipher(this)) {
+            is BiometricVaultHelper.DecryptCipherResult.Invalidated -> {
+                VaultManager.disableBiometricUnlock(this)
+                biometricButton.visibility = View.GONE
+                showError(getString(R.string.vault_biometric_invalidated))
+                passwordInput.requestFocus()
+            }
+            is BiometricVaultHelper.DecryptCipherResult.Unavailable -> {
+                showError(getString(R.string.vault_biometric_unavailable))
+                passwordInput.requestFocus()
+            }
+            is BiometricVaultHelper.DecryptCipherResult.Ready -> {
+                val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(getString(R.string.vault_biometric_prompt_unlock_title))
+                    .setSubtitle(getString(R.string.vault_biometric_prompt_unlock_subtitle))
+                    .setNegativeButtonText(getString(R.string.vault_use_password))
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .build()
+
+                val biometricPrompt = BiometricPrompt(
+                    this,
+                    ContextCompat.getMainExecutor(this),
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(authResult: BiometricPrompt.AuthenticationResult) {
+                            isBiometricPromptShowing = false
+                            val cipher = authResult.cryptoObject?.cipher
+                            if (cipher == null) {
+                                showError(getString(R.string.vault_biometric_unavailable))
+                                passwordInput.requestFocus()
+                                return
+                            }
+                            attemptBiometricUnlock(cipher)
+                        }
+
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                            isBiometricPromptShowing = false
+                            if (isFinishing || isDestroyed) {
+                                return
+                            }
+                            when (errorCode) {
+                                BiometricPrompt.ERROR_USER_CANCELED,
+                                BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+                                BiometricPrompt.ERROR_CANCELED -> {
+                                    passwordInput.requestFocus()
+                                }
+                                BiometricPrompt.ERROR_LOCKOUT,
+                                BiometricPrompt.ERROR_LOCKOUT_PERMANENT -> {
+                                    showError(getString(R.string.vault_biometric_lockout))
+                                    passwordInput.requestFocus()
+                                }
+                                BiometricPrompt.ERROR_NO_BIOMETRICS,
+                                BiometricPrompt.ERROR_HW_NOT_PRESENT -> {
+                                    biometricButton.visibility = View.GONE
+                                    showError(getString(R.string.vault_biometric_unavailable))
+                                    passwordInput.requestFocus()
+                                }
+                                BiometricPrompt.ERROR_HW_UNAVAILABLE -> {
+                                    showError(getString(R.string.vault_biometric_unavailable))
+                                    passwordInput.requestFocus()
+                                }
+                                else -> {
+                                    showError(getString(R.string.vault_biometric_error, errString))
+                                    passwordInput.requestFocus()
+                                }
+                            }
+                        }
+
+                        override fun onAuthenticationFailed() {
+                            // Sensor did not recognize biometric; prompt stays open for retry or password fallback.
+                        }
+                    }
+                )
+
+                try {
+                    isBiometricPromptShowing = true
+                    biometricPrompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(result.cipher))
+                } catch (e: Exception) {
+                    isBiometricPromptShowing = false
+                    showError(getString(R.string.vault_biometric_unavailable))
+                    passwordInput.requestFocus()
+                }
+            }
+        }
+    }
+
+    private fun attemptBiometricUnlock(cipher: javax.crypto.Cipher) {
+        if (executor.isShutdown || isBusy) {
+            return
+        }
+        setBusy(true)
+        errorText.visibility = View.GONE
+        val appCtx = applicationContext
+        executor.execute {
+            val unlockResult = VaultManager.unlockWithBiometric(appCtx, cipher)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) {
+                    return@runOnUiThread
+                }
+                setBusy(false)
+                when (unlockResult) {
+                    VaultManager.BiometricUnlockResult.SUCCESS -> finish()
+                    VaultManager.BiometricUnlockResult.BACKOFF -> {
+                        val backoff = VaultManager.getRemainingBackoffSeconds()
+                        showError(getString(R.string.vault_backoff_wait, maxOf(1, backoff)))
+                        passwordInput.requestFocus()
+                    }
+                    VaultManager.BiometricUnlockResult.INVALIDATED -> {
+                        biometricButton.visibility = View.GONE
+                        showError(getString(R.string.vault_biometric_invalidated))
+                        passwordInput.requestFocus()
+                    }
+                    VaultManager.BiometricUnlockResult.ERROR -> {
+                        showError(getString(R.string.vault_biometric_unavailable))
+                        passwordInput.requestFocus()
+                    }
+                }
+            }
         }
     }
 
     private fun attemptUnlock() {
+        if (isBusy) {
+            return
+        }
         val waitSec = VaultManager.getRemainingBackoffSeconds()
         if (waitSec > 0) {
-            errorText.text = getString(R.string.vault_backoff_wait, waitSec)
-            errorText.visibility = View.VISIBLE
+            showError(getString(R.string.vault_backoff_wait, waitSec))
             return
         }
 
         val editable = passwordInput.text ?: return
         if (editable.isEmpty()) {
-            errorText.setText(R.string.vault_wrong_password)
-            errorText.visibility = View.VISIBLE
+            showError(getString(R.string.vault_wrong_password))
             return
         }
 
@@ -144,20 +315,27 @@ class VaultUnlockActivity : AppCompatActivity() {
                     finish()
                 } else {
                     val backoff = VaultManager.getRemainingBackoffSeconds()
-                    errorText.text = if (backoff > 1) {
+                    val msg = if (backoff > 1) {
                         getString(R.string.vault_backoff_wait, backoff)
                     } else {
                         getString(R.string.vault_wrong_password)
                     }
-                    errorText.visibility = View.VISIBLE
+                    showError(msg)
                     passwordInput.requestFocus()
                 }
             }
         }
     }
 
+    private fun showError(message: String) {
+        errorText.text = message
+        errorText.visibility = View.VISIBLE
+    }
+
     private fun setBusy(busy: Boolean) {
+        isBusy = busy
         unlockButton.isEnabled = !busy
+        biometricButton.isEnabled = !busy
         passwordInput.isEnabled = !busy
         progressBar.visibility = if (busy) View.VISIBLE else View.INVISIBLE
     }

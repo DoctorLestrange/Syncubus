@@ -11,12 +11,16 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SwitchPreference
 import ca.pkay.rcloneexplorer.Activities.VaultUnlockActivity
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.security.BiometricVaultHelper
 import ca.pkay.rcloneexplorer.security.VaultCrypto
 import ca.pkay.rcloneexplorer.security.VaultManager
 import es.dmoral.toasty.Toasty
@@ -27,6 +31,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
     private val executor = Executors.newSingleThreadExecutor()
     @Volatile
     private var isOperationInProgress = false
+    private var isBiometricPromptShowing = false
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.settings_security_preferences, rootKey)
@@ -44,6 +49,37 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
         findPreference<Preference>("pref_vault_change_password")?.setOnPreferenceClickListener {
             showChangePasswordDialog()
             true
+        }
+
+        findPreference<SwitchPreference>(VaultManager.PREF_BIOMETRIC_UNLOCK)?.setOnPreferenceChangeListener { _, newValue ->
+            val enable = newValue as? Boolean ?: false
+            val ctx = requireContext()
+            if (!enable) {
+                VaultManager.disableBiometricUnlock(ctx)
+                updatePreferenceStates()
+                Toasty.info(ctx, getString(R.string.vault_biometric_disabled), Toast.LENGTH_SHORT, true).show()
+                true
+            } else {
+                if (!VaultManager.isVaultEnabled(ctx) || !VaultManager.isUnlocked()) {
+                    Toasty.warning(ctx, getString(R.string.vault_biometric_unlock_required), Toast.LENGTH_SHORT, true).show()
+                    false
+                } else {
+                    when (BiometricVaultHelper.checkAvailability(ctx)) {
+                        BiometricVaultHelper.Availability.AVAILABLE -> {
+                            startEnableBiometricFlow()
+                            false // Switch flips ON only after biometric confirmation succeeds.
+                        }
+                        BiometricVaultHelper.Availability.NONE_ENROLLED -> {
+                            Toasty.warning(ctx, getString(R.string.vault_biometric_summary_none_enrolled), Toast.LENGTH_LONG, true).show()
+                            false
+                        }
+                        else -> {
+                            Toasty.error(ctx, getString(R.string.vault_biometric_summary_unavailable), Toast.LENGTH_LONG, true).show()
+                            false
+                        }
+                    }
+                }
+            }
         }
 
         findPreference<Preference>("pref_vault_lock_now")?.setOnPreferenceClickListener {
@@ -73,7 +109,8 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
     }
 
     private fun updatePreferenceStates() {
-        val enabled = VaultManager.isVaultEnabled(requireContext())
+        val ctx = requireContext()
+        val enabled = VaultManager.isVaultEnabled(ctx)
         findPreference<Preference>("pref_vault_toggle")?.apply {
             title = getString(if (enabled) R.string.vault_disable_title else R.string.vault_enable_title)
             summary = getString(if (enabled) R.string.vault_enabled_summary else R.string.vault_enable_summary)
@@ -81,6 +118,97 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
         findPreference<Preference>("pref_vault_change_password")?.isVisible = enabled
         findPreference<Preference>("pref_vault_lock_now")?.isVisible = enabled
         findPreference<ListPreference>(VaultManager.PREF_AUTOLOCK_TIMEOUT_MS)?.isVisible = enabled
+
+        findPreference<SwitchPreference>(VaultManager.PREF_BIOMETRIC_UNLOCK)?.apply {
+            isVisible = enabled
+            if (enabled) {
+                val active = VaultManager.isBiometricUnlockActive(ctx)
+                val availability = BiometricVaultHelper.checkAvailability(ctx)
+                isChecked = active
+                isEnabled = active || availability == BiometricVaultHelper.Availability.AVAILABLE
+                summary = getString(
+                    when {
+                        active -> R.string.vault_biometric_summary_on
+                        availability == BiometricVaultHelper.Availability.AVAILABLE -> R.string.vault_biometric_summary_off
+                        availability == BiometricVaultHelper.Availability.NONE_ENROLLED -> R.string.vault_biometric_summary_none_enrolled
+                        else -> R.string.vault_biometric_summary_unavailable
+                    }
+                )
+            }
+        }
+    }
+
+    private fun startEnableBiometricFlow() {
+        if (!isAdded || isBiometricPromptShowing) {
+            return
+        }
+        val ctx = requireContext()
+        val cipher = BiometricVaultHelper.createEncryptCipher()
+        if (cipher == null) {
+            Toasty.error(ctx, getString(R.string.vault_biometric_enable_failed), Toast.LENGTH_LONG, true).show()
+            updatePreferenceStates()
+            return
+        }
+
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(getString(R.string.vault_biometric_prompt_enable_title))
+            .setSubtitle(getString(R.string.vault_biometric_prompt_enable_subtitle))
+            .setNegativeButtonText(getString(R.string.cancel))
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            .build()
+
+        val biometricPrompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(ctx),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    isBiometricPromptShowing = false
+                    if (!isAdded) {
+                        return
+                    }
+                    val currentCtx = requireContext()
+                    val authedCipher = result.cryptoObject?.cipher
+                    if (authedCipher != null && VaultManager.enableBiometricUnlock(currentCtx, authedCipher)) {
+                        Toasty.success(currentCtx, getString(R.string.vault_biometric_enabled), Toast.LENGTH_SHORT, true).show()
+                    } else {
+                        Toasty.error(currentCtx, getString(R.string.vault_biometric_enable_failed), Toast.LENGTH_LONG, true).show()
+                    }
+                    updatePreferenceStates()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    isBiometricPromptShowing = false
+                    if (!isAdded) {
+                        return
+                    }
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED
+                        && errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                        && errorCode != BiometricPrompt.ERROR_CANCELED
+                    ) {
+                        Toasty.error(
+                            requireContext(),
+                            getString(R.string.vault_biometric_error, errString),
+                            Toast.LENGTH_LONG,
+                            true
+                        ).show()
+                    }
+                    updatePreferenceStates()
+                }
+
+                override fun onAuthenticationFailed() {
+                    // Sensor did not recognize biometric; prompt stays open for retry or cancel.
+                }
+            }
+        )
+
+        try {
+            isBiometricPromptShowing = true
+            biometricPrompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+        } catch (_: Exception) {
+            isBiometricPromptShowing = false
+            Toasty.error(ctx, getString(R.string.vault_biometric_enable_failed), Toast.LENGTH_LONG, true).show()
+            updatePreferenceStates()
+        }
     }
 
     private fun showEnableVaultDialog() {
@@ -239,6 +367,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                         }
                         isOperationInProgress = true
                         val appCtx = ctx.applicationContext
+                        val bioWasEnabled = BiometricVaultHelper.isPreferenceEnabled(appCtx)
                         executor.execute {
                             val ok = try {
                                 VaultManager.changePassword(appCtx, cur, p1)
@@ -252,7 +381,13 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                             activity?.runOnUiThread {
                                 if (!isAdded) return@runOnUiThread
                                 if (ok) {
-                                    Toasty.success(requireContext(), getString(R.string.vault_change_success), Toast.LENGTH_SHORT, true).show()
+                                    val msgRes = if (bioWasEnabled) {
+                                        R.string.vault_change_success_biometric_reset
+                                    } else {
+                                        R.string.vault_change_success
+                                    }
+                                    Toasty.success(requireContext(), getString(msgRes), Toast.LENGTH_LONG, true).show()
+                                    updatePreferenceStates()
                                 } else {
                                     val backoff = VaultManager.getRemainingBackoffSeconds()
                                     val msg = if (backoff > 1) {

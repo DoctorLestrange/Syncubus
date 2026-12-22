@@ -51,7 +51,15 @@ object VaultManager {
 
     const val PREF_AUTOLOCK_TIMEOUT_MS = "pref_vault_autolock_timeout_ms"
     const val PREF_FLAG_SECURE = "pref_vault_flag_secure"
+    const val PREF_BIOMETRIC_UNLOCK = BiometricVaultHelper.PREF_BIOMETRIC_UNLOCK
     const val DEFAULT_AUTOLOCK_TIMEOUT_MS = 5 * 60 * 1000L // 5 minutes
+
+    enum class BiometricUnlockResult {
+        SUCCESS,
+        BACKOFF,
+        INVALIDATED,
+        ERROR
+    }
 
     @Volatile
     private var masterKey: ByteArray? = null
@@ -275,7 +283,8 @@ object VaultManager {
             }
             VaultCrypto.writeAtomic(metaFile(appCtx), meta.toString().toByteArray(StandardCharsets.UTF_8))
 
-            // 6. Activate unlocked session
+            // 6. Activate unlocked session and clear any stale biometric enrollment
+            BiometricVaultHelper.clearBiometricData(appCtx)
             VaultCrypto.zero(masterKey)
             masterKey = key
             resetBackoff(appCtx)
@@ -307,15 +316,119 @@ object VaultManager {
         }
 
         var candidateKey: ByteArray? = null
+        return try {
+            val (salt, params) = readMeta(appCtx) ?: return false
+            candidateKey = VaultCrypto.deriveKey(password, salt, params)
+            decryptAndRestoreWithKey(appCtx, candidateKey)
+            VaultCrypto.zero(masterKey)
+            masterKey = candidateKey
+            candidateKey = null
+            resetBackoff(appCtx)
+            true
+        } catch (_: OutOfMemoryError) {
+            false
+        } catch (_: Exception) {
+            recordFailedAttempt(appCtx)
+            false
+        } finally {
+            VaultCrypto.zero(candidateKey)
+        }
+    }
+
+    /**
+     * Returns true when biometric unlock is enabled, enrolled, and currently usable on this device.
+     */
+    @JvmStatic
+    fun isBiometricUnlockActive(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        return isVaultEnabled(appCtx) && BiometricVaultHelper.isUsable(appCtx)
+    }
+
+    /**
+     * Encrypts the active in-memory master key with the biometric-authenticated [cipher].
+     * Requires the vault to be currently unlocked.
+     */
+    @JvmStatic
+    @Synchronized
+    fun enableBiometricUnlock(context: Context, cipher: javax.crypto.Cipher): Boolean {
+        val appCtx = context.applicationContext
+        val key = masterKey ?: return false
+        if (!isVaultEnabled(appCtx)) {
+            return false
+        }
+        val saltHex = readMetaSaltHex(appCtx) ?: return false
+        return BiometricVaultHelper.sealAndSave(appCtx, cipher, key, saltHex)
+    }
+
+    /**
+     * Disables biometric unlock and securely removes the wrapped key blob and Keystore entry.
+     */
+    @JvmStatic
+    @Synchronized
+    fun disableBiometricUnlock(context: Context) {
+        BiometricVaultHelper.clearBiometricData(context.applicationContext)
+    }
+
+    /**
+     * Attempts to unlock the vault using a biometric-authenticated decrypt [cipher].
+     * Never persists the master password; decrypts and verifies all vault envelopes in memory
+     * before writing any plaintext to disk.
+     */
+    @JvmStatic
+    @Synchronized
+    fun unlockWithBiometric(context: Context, cipher: javax.crypto.Cipher): BiometricUnlockResult {
+        val appCtx = context.applicationContext
+        if (!isVaultEnabled(appCtx)) {
+            return BiometricUnlockResult.SUCCESS
+        }
+        ensureBackoffLoaded(appCtx)
+        if (System.currentTimeMillis() < nextAllowedAttemptAtMs) {
+            return BiometricUnlockResult.BACKOFF
+        }
+        val saltHex = readMetaSaltHex(appCtx) ?: return BiometricUnlockResult.INVALIDATED
+        var candidateKey: ByteArray? = null
+        return try {
+            candidateKey = BiometricVaultHelper.unseal(appCtx, cipher, saltHex)
+                ?: return BiometricUnlockResult.INVALIDATED
+            decryptAndRestoreWithKey(appCtx, candidateKey)
+            VaultCrypto.zero(masterKey)
+            masterKey = candidateKey
+            candidateKey = null
+            resetBackoff(appCtx)
+            BiometricUnlockResult.SUCCESS
+        } catch (_: OutOfMemoryError) {
+            BiometricUnlockResult.ERROR
+        } catch (e: javax.crypto.AEADBadTagException) {
+            FLog.w(TAG, "unlockWithBiometric: authentication tag mismatch; clearing enrollment", e)
+            BiometricVaultHelper.clearBiometricData(appCtx)
+            BiometricUnlockResult.INVALIDATED
+        } catch (e: javax.crypto.BadPaddingException) {
+            FLog.w(TAG, "unlockWithBiometric: bad padding; clearing enrollment", e)
+            BiometricVaultHelper.clearBiometricData(appCtx)
+            BiometricUnlockResult.INVALIDATED
+        } catch (e: javax.crypto.IllegalBlockSizeException) {
+            FLog.w(TAG, "unlockWithBiometric: invalid block size; clearing enrollment", e)
+            BiometricVaultHelper.clearBiometricData(appCtx)
+            BiometricUnlockResult.INVALIDATED
+        } catch (e: SecurityException) {
+            FLog.w(TAG, "unlockWithBiometric: security validation failed; clearing enrollment", e)
+            BiometricVaultHelper.clearBiometricData(appCtx)
+            BiometricUnlockResult.INVALIDATED
+        } catch (e: Exception) {
+            FLog.e(TAG, "unlockWithBiometric: failed to unlock vault", e)
+            BiometricUnlockResult.ERROR
+        } finally {
+            VaultCrypto.zero(candidateKey)
+        }
+    }
+
+    private fun decryptAndRestoreWithKey(appCtx: Context, candidateKey: ByteArray) {
         var secretsPlain: ByteArray? = null
         var confBytes: ByteArray? = null
         var tasksBytes: ByteArray? = null
         var prefsBytes: ByteArray? = null
         var wrotePlaintext = false
-        return try {
-            val (salt, params) = readMeta(appCtx) ?: return false
-            candidateKey = VaultCrypto.deriveKey(password, salt, params)
-
+        try {
             // Decrypt and validate ALL envelopes in memory before writing any plaintext to disk.
             secretsPlain = VaultCrypto.decrypt(secretsFile(appCtx).readBytes(), candidateKey, AAD_SECRETS)
             val secretsJson = JSONObject(String(secretsPlain, StandardCharsets.UTF_8))
@@ -349,25 +462,16 @@ object VaultManager {
             if (prefsJson != null) {
                 restoreSensitivePrefs(appCtx, prefsJson)
             }
-
-            VaultCrypto.zero(masterKey)
-            masterKey = candidateKey
-            candidateKey = null
-            resetBackoff(appCtx)
-            true
-        } catch (_: OutOfMemoryError) {
-            if (wrotePlaintext) wipeRestoredPlaintext(appCtx)
-            false
-        } catch (_: Exception) {
-            if (wrotePlaintext) wipeRestoredPlaintext(appCtx)
-            recordFailedAttempt(appCtx)
-            false
+        } catch (t: Throwable) {
+            if (wrotePlaintext) {
+                wipeRestoredPlaintext(appCtx)
+            }
+            throw t
         } finally {
             VaultCrypto.zero(secretsPlain)
             VaultCrypto.zero(confBytes)
             VaultCrypto.zero(tasksBytes)
             VaultCrypto.zero(prefsBytes)
-            VaultCrypto.zero(candidateKey)
         }
     }
 
@@ -598,6 +702,8 @@ object VaultManager {
                 throw swapErr
             }
 
+            // Vault key & salt rotated — invalidate any previously enrolled biometric key blob.
+            BiometricVaultHelper.clearBiometricData(appCtx)
             VaultCrypto.zero(masterKey)
             masterKey = newKey
             resetBackoff(appCtx)
@@ -635,6 +741,7 @@ object VaultManager {
                     VaultCrypto.zero(confBytes)
                 }
             }
+            BiometricVaultHelper.clearBiometricData(appCtx)
             vaultDir(appCtx).listFiles()?.forEach { VaultCrypto.secureDelete(it) }
             vaultDir(appCtx).delete()
             VaultCrypto.zero(masterKey)
@@ -707,6 +814,16 @@ object VaultManager {
                 parallelism = json.getInt("parallelism")
             )
             Pair(salt, params)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readMetaSaltHex(context: Context): String? {
+        return try {
+            val json = JSONObject(String(metaFile(context).readBytes(), StandardCharsets.UTF_8))
+            val saltHex = json.getString("saltHex").trim()
+            saltHex.ifEmpty { null }
         } catch (_: Exception) {
             null
         }
