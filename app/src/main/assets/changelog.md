@@ -1,3 +1,11 @@
+### 0.2.3
+* **New (Biometric Unlock):** Added optional hardware-backed **biometric unlock** for the Password Vault (`androidx.biometric:biometric:1.1.0`, `BIOMETRIC_STRONG` Class 3 `CryptoObject` wrapping only the 32-byte vault master key with salt-bound AAD — never the password)
+* **New (Security Settings):** Added the **Biometric unlock** toggle under **Settings → Security & Vault** with live hardware/enrollment feedback; automatically clears enrollment on vault setup/disable, password rotation, or biometric enrollment changes (API 24+)
+* **New (Password Fallback):** Master password input and **Unlock** button always remain available on the unlock screen, handling cancellations, lockouts, removed biometrics, and invalidated keys gracefully
+* **Docs:** Updated `README.md`, `USAGE.md`, and `SECURITY.md` to document optional biometric unlock, and updated the Syncubus banner
+
+***
+
 ### 0.2.2
 * **Fix (Release Startup Crash / R8):** Added explicit `<init>()` keep rules for `androidx.room.RoomDatabase`, `androidx.work.InputMerger`, `com.bumptech.glide.module.GlideModule`, and `com.fasterxml.jackson.core.type.TypeReference` so R8 full mode preserves `WorkDatabase_Impl()` and `InputMerger` constructors
 * **Chore (Public Readiness):** Updated `SECURITY.md` to document the opt-in Password Vault and shipped SAF provider, updated `CONTRIBUTING.md`, issue templates, and `lint.yml` from `master` to `main` and current toolchain versions, hardened `.gitignore` for signing keys/secrets/`rclone.conf`, and removed unused legacy `app/src/rcx/CrashLogger.kt` and `BuildConfig.CLI`

@@ -20,7 +20,7 @@ If you still think you have found a bug, please fill out the following questions
 - [ ] I have read the above note
 
 #### What version of Syncubus are you using (About -> App version)?
-<!-- Example: 0.2.2 -->
+<!-- Example: 0.2.3 -->
 
 
 #### What is your Android version, phone model and manufacturer?
