@@ -84,6 +84,6 @@ For release downloads and SHA-256 checksums, see [GitHub Releases](https://githu
 ***
 
 ### 0.0.1
-* **New:** Rebranded fork of Round Sync 2.5.6 as **Syncubus** by [DoctorLestrange](https://github.com/DoctorLestrange)
+* **New:** Rebranded fork of Round Sync 2.5.6 as **Syncubus**
 * **New:** Updated application ID (`com.doctorlestrange.syncubus`), launcher icons, navigation logo, and monochrome notification icon
 * **New:** Updated GitHub links, update checker target, and attribution credits
