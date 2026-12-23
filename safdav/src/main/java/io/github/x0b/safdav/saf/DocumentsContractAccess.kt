@@ -40,6 +40,7 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
             ) ?: throw FileAccessError()
             try {
                 sfa.writeFile(fileUri, content, len)
+                return readMeta(fileUri)
             } catch (writeErr: Exception) {
                 try {
                     DocumentsContract.deleteDocument(context.contentResolver, fileUri)
@@ -47,7 +48,6 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
                 }
                 throw writeErr
             }
-            readMeta(fileUri)
         } catch (e: FileNotFoundException) {
             throw ItemNotFoundException(e)
         }
@@ -156,7 +156,7 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
                     }
                     results.add(
                         SafFastItem(
-                            DocumentsContract.buildDocumentUriUsingTree(uri, documentId),
+                            DocumentsContract.buildDocumentUriUsingTree(docUri, documentId),
                             cursor.getString(1),
                             mimeType,
                             cursor.getLong(3),
@@ -166,6 +166,8 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
                     )
                 }
             }
+        } catch (e: SecurityException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Failed query: $e")
         }
@@ -247,8 +249,20 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
     private fun getParent(uri: Uri): Uri = buildHierarchicalDocumentsUri(uri, true)
 
     private fun buildHierarchicalDocumentsUri(uri: Uri, buildParent: Boolean = false): Uri {
+        if (!buildParent && DocumentsContract.isDocumentUri(context, uri)) {
+            return uri
+        }
         if (uri.authority != ProviderPaths.ANDROID_PROVIDER_AUTHORITY) {
             return if (buildParent) {
+                val path = uri.path.orEmpty().trimEnd('/')
+                val lastSlash = path.lastIndexOf('/')
+                if (lastSlash > 0) {
+                    val parentCandidate = uri.buildUpon().path(path.substring(0, lastSlash)).build()
+                    try {
+                        return treeWalkCompat(parentCandidate)
+                    } catch (_: Exception) {
+                    }
+                }
                 val doc = DocumentFile.fromTreeUri(context, uri)
                 val parent = doc?.parentFile
                     ?: throw SafException("Cannot resolve parent directory for third-party provider: $uri")
@@ -263,13 +277,34 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
         if (treeIndex != 0) {
             throw SafException("Unsupported DocumentsProvider: $uri")
         }
+        val docMarker = path.indexOf("/document/", 6)
+        if (docMarker > 0) {
+            val treePart = path.substring(6, docMarker)
+            val docIdRaw = Uri.decode(path.substring(docMarker + "/document/".length))
+            val docSep = docIdRaw.indexOf(':')
+            if (docSep >= 0) {
+                val volumeRaw = docIdRaw.substring(0, docSep + 1)
+                val mediaRaw = docIdRaw.substring(docSep + 1).trimStart('/')
+                val resolvedMedia = if (buildParent) {
+                    val trimmed = mediaRaw.trimEnd('/')
+                    val parentSep = trimmed.lastIndexOf('/')
+                    if (parentSep > 0) encodeMediaPath(trimmed.substring(0, parentSep)) else ""
+                } else {
+                    if (mediaRaw.isEmpty()) "" else encodeMediaPath(mediaRaw)
+                }
+                val encodedTree = URLEncoder.encode(Uri.decode(treePart), "UTF-8").replace("+", "%20")
+                val encodedVol = URLEncoder.encode(volumeRaw, "UTF-8").replace("+", "%20")
+                return Uri.parse("${uri.scheme}://${uri.authority}/tree/$encodedTree/document/$encodedVol$resolvedMedia")
+            }
+        }
         var sep = path.indexOf(':', 6)
         if (sep == -1) {
             sep = path.indexOf('/', 6)
         }
         if (sep != -1) {
             try {
-                val volume = URLEncoder.encode(path.substring(6, sep + 1), "UTF-8").replace("+", "%20")
+                val grantedTreeId = path.substring(6, sep + 1)
+                val volume = URLEncoder.encode(grantedTreeId, "UTF-8").replace("+", "%20")
                 val pathRaw = path.substring(sep + 1).trimStart('/')
                 var mediaPath = if (pathRaw.isEmpty()) "" else encodeMediaPath(pathRaw)
 

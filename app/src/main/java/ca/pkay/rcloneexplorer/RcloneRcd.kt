@@ -104,9 +104,7 @@ class RcloneRcd(
             val proc = Runtime.getRuntime().exec(parameters.toTypedArray(), getEnv())
             rcd = proc
             drainStream(proc.inputStream)
-            if (!loggingEnabled) {
-                drainStream(proc.errorStream)
-            }
+            drainStream(proc.errorStream)
         } catch (e: IOException) {
             FLog.e(TAG, "startRcd: error", e)
             throw RuntimeException(e)
@@ -160,13 +158,38 @@ class RcloneRcd(
     fun getServeBase(): String = "http://$rcUser:$rcPass@127.0.0.1:$port"
 
     fun stopRcd() {
+        stopped = true
         rcd?.let {
             FLog.d(TAG, "Stopping Rclone")
             it.destroy()
         }
         jobsUpdateFuture?.cancel(true)
         jobMonitorService.shutdownNow()
-        stopped = true
+        val cancelled = JobStatusResponse().apply {
+            finished = true
+            success = false
+            error = "RCD service stopped"
+        }
+        val iter = jobsHandlers.entries.iterator()
+        while (iter.hasNext()) {
+            val (jobId, handler) = iter.next()
+            iter.remove()
+            mainThread(handler, JobStatusResponse().apply {
+                id = jobId
+                finished = true
+                success = false
+                error = cancelled.error
+            })
+        }
+        pendingJobs.clear()
+        okHttpClient?.let { client ->
+            try {
+                client.dispatcher.executorService.shutdown()
+                client.connectionPool.evictAll()
+            } catch (_: Exception) {
+            }
+        }
+        okHttpClient = null
     }
 
     val isAlive: Boolean
@@ -196,7 +219,7 @@ class RcloneRcd(
         if (path == "//$remoteName") path.substring(remoteName.length + 2) else path
 
     private fun <T : RcOpResponse> performRcCall(method: String, params: RcOpParam, responseType: Class<T>): T {
-        return if (Thread.currentThread().threadGroup?.name == "main") {
+        return if (Looper.myLooper() == Looper.getMainLooper()) {
             val previous = StrictMode.getThreadPolicy()
             synchronized(mainThreadLock) {
                 StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().permitNetwork().build())
@@ -212,7 +235,7 @@ class RcloneRcd(
     }
 
     private fun <T> performRcCall(method: String, params: RcOpParam, typeReference: TypeReference<T>): T {
-        return if (Thread.currentThread().threadGroup?.name == "main") {
+        return if (Looper.myLooper() == Looper.getMainLooper()) {
             val previous = StrictMode.getThreadPolicy()
             synchronized(mainThreadLock) {
                 if (method != "config/dump") {
@@ -232,10 +255,24 @@ class RcloneRcd(
 
     @Synchronized
     private fun prepareClient(): OkHttpClient {
+        val credential = Credentials.basic(rcUser, rcPass)
         return okHttpClient ?: OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val authed = if (req.header("Authorization") == null) {
+                    req.newBuilder().header("Authorization", credential).build()
+                } else {
+                    req
+                }
+                chain.proceed(authed)
+            }
             .authenticator { _, response ->
-                val credential = Credentials.basic(rcUser, rcPass)
-                response.request.newBuilder().header("Authorization", credential).build()
+                // Avoid infinite retry loops if credentials are rejected repeatedly.
+                if (response.request.header("Authorization") != null) {
+                    null
+                } else {
+                    response.request.newBuilder().header("Authorization", credential).build()
+                }
             }
             .build()
             .also { okHttpClient = it }
@@ -271,7 +308,16 @@ class RcloneRcd(
                 val responseBody = response.body ?: throw RcdIOException(IOException("Empty response body"))
                 try {
                     if (response.code >= 400) {
-                        val error = mapper.readValue(responseBody.byteStream(), ErrorResponse::class.java)
+                        val rawError = responseBody.string()
+                        val error = try {
+                            mapper.readValue(rawError, ErrorResponse::class.java)
+                        } catch (_: JsonProcessingException) {
+                            ErrorResponse().apply {
+                                operation = method
+                                status = response.code
+                                error = rawError.trim().take(256).ifEmpty { "HTTP ${response.code}" }
+                            }
+                        }
                         throw RcdOpException(error)
                     }
                     return if (typeReference != null) {
@@ -380,8 +426,14 @@ class RcloneRcd(
     }
 
     internal fun mainThread(handler: JobStatusHandler, response: JobStatusResponse) {
-        mainThread(RunJobStatusHandler(handler, response))
+        if (handler is DirectJobStatusHandler) {
+            handler.handleJobStatus(response)
+        } else {
+            mainThread(RunJobStatusHandler(handler, response))
+        }
     }
+
+    interface DirectJobStatusHandler : JobStatusHandler
 
     internal fun mainThread(runnable: Runnable) {
         val h = mainHandler ?: Handler(Looper.getMainLooper()).also { mainHandler = it }
@@ -824,7 +876,7 @@ class RcloneRcd(
 
         private fun nextAvailablePort(): Int {
             try {
-                ServerSocket(0).use { serverSocket ->
+                ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { serverSocket ->
                     serverSocket.reuseAddress = true
                     return serverSocket.localPort
                 }

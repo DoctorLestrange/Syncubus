@@ -4,6 +4,7 @@ import android.content.Context
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
+import kotlinx.serialization.SerializationException
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -30,7 +31,11 @@ object Importer {
         val array = reader.getJSONArray("trigger")
         for (i in 0 until array.length()) {
             val triggerObject = array.getJSONObject(i)
-            result.add(Trigger.fromString(triggerObject.toString()))
+            try {
+                result.add(Trigger.fromString(triggerObject.toString()))
+            } catch (e: SerializationException) {
+                throw JSONException("Invalid trigger entry: ${e.message}")
+            }
         }
         return result
     }
@@ -43,7 +48,11 @@ object Importer {
         val array = reader.getJSONArray("tasks")
         for (i in 0 until array.length()) {
             val taskObject = array.getJSONObject(i)
-            result.add(Task.fromString(taskObject.toString()))
+            try {
+                result.add(Task.fromString(taskObject.toString()))
+            } catch (e: SerializationException) {
+                throw JSONException("Invalid task entry: ${e.message}")
+            }
         }
         return result
     }

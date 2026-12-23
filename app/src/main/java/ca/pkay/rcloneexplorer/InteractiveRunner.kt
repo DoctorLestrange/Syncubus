@@ -139,21 +139,15 @@ class InteractiveRunner(
                                     FLog.d(TAG, "run: entering <redacted>")
                                     stdin.println(inputStr)
                                     stdin.flush()
-
-                                    val inputChars = inputStr.toCharArray()
-                                    val transcript = CharArray(inputChars.size + 1)
-                                    System.arraycopy(inputChars, 0, transcript, 0, inputChars.size)
-                                    transcript[transcript.size - 1] = '\n'
-                                    for (c in transcript) {
-                                        if (bufPos >= buffer.size) bufPos = 0
-                                        buffer[bufPos] = c
-                                        bufPos++
-                                    }
+                                    // Clear ring buffer so sent input is never re-matched as CLI output.
+                                    buffer.fill('\u0000')
+                                    bufPos = 0
                                     currentSteps = matchedStep.following
                                     if (currentSteps.isEmpty()) {
                                         FLog.d(TAG, "Run script finished")
                                         break
                                     }
+                                    continue
                                 }
                                 if (bufPos >= buffer.size) {
                                     bufPos = 0
@@ -163,12 +157,15 @@ class InteractiveRunner(
                     }
                 }
             } catch (e: IOException) {
+                process.destroy()
                 makeDebugReport(bufferContent, currentSteps, e)
                 errorHandler.onError(e)
             } catch (e: TimeoutException) {
+                process.destroy()
                 makeDebugReport(bufferContent, currentSteps, e)
                 errorHandler.onError(e)
             } catch (e: RuntimeException) {
+                process.destroy()
                 makeDebugReport(bufferContent, currentSteps, e)
                 errorHandler.onError(e)
             }
@@ -224,10 +221,18 @@ class InteractiveRunner(
             stderr: InputStreamReader,
             initialTimeout: Long
         ): Char {
-            if (stderr.ready()) return readNonEofChar(stderr)
-            if (stdout.ready()) return readNonEofChar(stdout)
+            // Alternate priority so noisy stderr cannot starve stdout prompts.
+            var preferStdout = true
             var timeout = initialTimeout
             while (timeout > 0L) {
+                val first = if (preferStdout) stdout else stderr
+                val second = if (preferStdout) stderr else stdout
+                preferStdout = !preferStdout
+                if (first.ready()) return readNonEofChar(first)
+                if (second.ready()) return readNonEofChar(second)
+                if (!isProcessAlive()) {
+                    throw EOFException("CLI process exited unexpectedly")
+                }
                 val startedAt = System.currentTimeMillis()
                 try {
                     sleep(50L)
@@ -235,11 +240,16 @@ class InteractiveRunner(
                     Thread.currentThread().interrupt()
                     throw IOException("Interactive runner interrupted", e)
                 }
-                if (stderr.ready()) return readNonEofChar(stderr)
-                if (stdout.ready()) return readNonEofChar(stdout)
                 timeout -= System.currentTimeMillis() - startedAt
             }
             throw TimeoutException("Could not read char from CLI")
+        }
+
+        private fun isProcessAlive(): Boolean = try {
+            process.exitValue()
+            false
+        } catch (_: IllegalThreadStateException) {
+            true
         }
 
         @Throws(IOException::class)
@@ -251,17 +261,17 @@ class InteractiveRunner(
 
         @Throws(IOException::class, TimeoutException::class)
         private fun readWithTimeout(reader: InputStreamReader, initialTimeout: Long): Char {
-            if (reader.ready()) {
-                return readNonEofChar(reader)
-            }
             var timeout = initialTimeout
             while (timeout > 0L) {
+                if (reader.ready()) {
+                    return readNonEofChar(reader)
+                }
+                if (!isProcessAlive()) {
+                    throw EOFException("CLI process exited unexpectedly")
+                }
                 val startedAt = System.currentTimeMillis()
                 try {
-                    sleep(100L)
-                    if (reader.ready()) {
-                        return readNonEofChar(reader)
-                    }
+                    sleep(50L)
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()
                     throw IOException("Interactive runner interrupted", e)

@@ -153,9 +153,18 @@ class DatabaseHandler(context: Context?) :
 
     fun deleteTask(id: Long): Int {
         val db = writableDatabase
-        val selection = Task.COLUMN_NAME_ID + " = ?"
-        val selectionArgs = arrayOf(id.toString())
-        return db.delete(Task.TABLE_NAME, selection, selectionArgs)
+        val taskSelection = Task.COLUMN_NAME_ID + " = ?"
+        val taskArgs = arrayOf(id.toString())
+        val triggerSelection = Trigger.COLUMN_NAME_TARGET + " = ?"
+        db.beginTransaction()
+        return try {
+            db.delete(Trigger.TABLE_NAME, triggerSelection, taskArgs)
+            val deleted = db.delete(Task.TABLE_NAME, taskSelection, taskArgs)
+            db.setTransactionSuccessful()
+            deleted
+        } finally {
+            db.endTransaction()
+        }
     }
 
     private fun getTaskContentValues(task: Task): ContentValues {
@@ -347,11 +356,25 @@ class DatabaseHandler(context: Context?) :
     }
 
     fun purgePlaintextFromDisk() {
+        val db = try {
+            writableDatabase
+        } catch (e: Exception) {
+            android.util.Log.w("DatabaseHandler", "Could not open DB to purge plaintext", e)
+            return
+        }
         try {
-            val db = writableDatabase
-            db.execSQL("PRAGMA wal_checkpoint(TRUNCATE)")
+            db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    // Drain checkpoint result row so SQLite completes truncation.
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("DatabaseHandler", "WAL checkpoint failed during purge", e)
+        }
+        try {
             db.execSQL("VACUUM")
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.w("DatabaseHandler", "VACUUM failed during purge", e)
         }
     }
 

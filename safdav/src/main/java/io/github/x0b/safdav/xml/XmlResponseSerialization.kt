@@ -23,7 +23,7 @@ class XmlResponseSerialization {
             resolvedBaseUrl += "/"
         }
         val clampedDepth = depth.coerceIn(0, 1)
-        writeResponseElement(b, item, clampedDepth, resolvedBaseUrl, item.isCollection, logger)
+        writeResponseElement(b, item, clampedDepth, resolvedBaseUrl, isRoot = true, logger = logger)
         logger.addSplit("onAfterWriteCollection")
         b.append("</D:multistatus>")
         logger.dumpToLog()
@@ -35,13 +35,13 @@ class XmlResponseSerialization {
         child: SafItem,
         depth: Int,
         baseUrl: String,
-        flattenUrl: Boolean,
+        isRoot: Boolean,
         logger: TimingLogger
     ) {
         if (child.isCollection) {
-            writeCollection(sb, child, depth, baseUrl, flattenUrl, logger)
+            writeCollection(sb, child, depth, baseUrl, isRoot, logger)
         } else {
-            writeElement(sb, child, baseUrl, logger)
+            writeElement(sb, child, baseUrl, isRoot, logger)
         }
     }
 
@@ -50,13 +50,13 @@ class XmlResponseSerialization {
         child: SafItem,
         depth: Int,
         baseUrl: String,
-        flattenUrl: Boolean,
+        isRoot: Boolean,
         logger: TimingLogger
     ) {
         logger.addSplit("writing collection")
         sb.append("<D:response><D:href>")
             .append(xmlEscape(baseUrl))
-            .append(if (flattenUrl && depth == 1) "" else xmlEscape(child.link))
+            .append(if (isRoot) "" else xmlEscape(child.link))
             .append("</D:href><D:propstat><D:status>")
             .append(child.status)
             .append("</D:status><D:prop><D:getcontenttype/><D:getlastmodified>")
@@ -72,16 +72,22 @@ class XmlResponseSerialization {
         if (depth >= 1 && child.isCollection) {
             logger.addSplit("writing child")
             for (grandChild in child.children) {
-                writeResponseElement(sb, grandChild, depth - 1, baseUrl, flattenUrl, logger)
+                writeResponseElement(sb, grandChild, depth - 1, baseUrl, isRoot = false, logger = logger)
             }
         }
     }
 
-    private fun writeElement(sb: StringBuilder, child: SafItem, baseUrl: String, logger: TimingLogger) {
+    private fun writeElement(
+        sb: StringBuilder,
+        child: SafItem,
+        baseUrl: String,
+        isRoot: Boolean,
+        logger: TimingLogger
+    ) {
         logger.addSplit("start:child")
         sb.append("<D:response><D:href>")
             .append(xmlEscape(baseUrl))
-            .append(xmlEscape(child.link))
+            .append(if (isRoot) "" else xmlEscape(child.link))
             .append("</D:href><D:propstat><D:status>")
             .append(child.status)
             .append("</D:status><D:prop><D:getcontenttype>")

@@ -84,6 +84,11 @@ class VirtualContentProviderTest {
         )
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun getNoRootId_rejectsInvalidPrefix() {
+        VirtualContentProvider.getNoRootId("invalid/prefix/remote:/item")
+    }
+
     @Test
     fun getRootedDocumentId() {
         assertEquals(

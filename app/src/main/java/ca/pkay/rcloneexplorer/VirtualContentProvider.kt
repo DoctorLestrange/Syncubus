@@ -83,8 +83,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             val binder = service as RcdService.RcdBinder
             val svc = binder.service
             rcdService = svc
-            rcd = svc.getLocalRcd()
-            rcdAvailable = true
+            val localRcd = svc.getLocalRcd()
+            rcd = localRcd
+            rcdAvailable = (localRcd != null)
             asyncExc?.execute { reloadRemotesIfRequired() }
         }
 
@@ -101,6 +102,16 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
         if (!prefs.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false)) return false
         if (rcdAvailable && rcd?.isAlive == true) return true
+
+        val existingSvc = rcdService
+        if (existingSvc != null && !existingSvc.isShutdown) {
+            val refreshed = existingSvc.getLocalRcd()
+            if (refreshed != null && refreshed.isAlive) {
+                rcd = refreshed
+                rcdAvailable = true
+                return true
+            }
+        }
 
         FLog.d(TAG, "acquireRcdService: connecting to RcdService")
         val appCtx = ctx.applicationContext
@@ -370,6 +381,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                     FLog.d(TAG, "queryChildDocuments: notifying %s", targetUri)
                     contentResolver.notifyChange(targetUri, null)
                 }
+                return ExtrasMatrixCursor(cols, bundle).apply {
+                    setNotificationUri(contentResolver, targetUri)
+                }
             }
         } catch (e: RcloneRcd.RcdOpException) {
             extraInfo = e.error
@@ -410,9 +424,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         val dir = if (sortOrder.endsWith(" DESC")) -1 else 1
         return when (column) {
             COLUMN_DISPLAY_NAME -> Comparator { a, b ->
-                val an = a.name
-                val bn = b.name
-                if (an != null && bn != null) dir * an.compareTo(bn) else 0
+                val an = a.name.orEmpty()
+                val bn = b.name.orEmpty()
+                dir * an.compareTo(bn)
             }
             COLUMN_LAST_MODIFIED -> Comparator { a, b -> dir * a.lastModified.compareTo(b.lastModified) }
             COLUMN_SIZE -> Comparator { a, b -> dir * a.size.compareTo(b.size) }
@@ -558,15 +572,17 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
 
         val resultRef = java.util.concurrent.atomic.AtomicReference<RcloneRcd.JobStatusResponse?>()
         val latch = java.util.concurrent.CountDownLatch(1)
-        val listener = RcloneRcd.JobStatusHandler { resp ->
-            FLog.v(TAG, "rename finished with: %s at %d", resp.success, resp.endTime)
-            resultRef.set(resp)
-            latch.countDown()
+        val listener = object : RcloneRcd.DirectJobStatusHandler {
+            override fun handleJobStatus(resp: RcloneRcd.JobStatusResponse) {
+                FLog.v(TAG, "rename finished with: %s at %d", resp.success, resp.endTime)
+                resultRef.set(resp)
+                latch.countDown()
+            }
         }
         return try {
             activeRcd.moveFile(remoteName, srcPath, remoteName, dstPath, listener)
             val completed = try {
-                latch.await(5000, java.util.concurrent.TimeUnit.MILLISECONDS)
+                latch.await(30_000, java.util.concurrent.TimeUnit.MILLISECONDS)
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw FileNotFoundException("Rename interrupted")
@@ -606,10 +622,12 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
 
         val resultRef = java.util.concurrent.atomic.AtomicReference<RcloneRcd.JobStatusResponse?>()
         val latch = java.util.concurrent.CountDownLatch(1)
-        val listener = RcloneRcd.JobStatusHandler { resp ->
-            FLog.v(TAG, "deleteDocument/onFinish(): success=%s", resp.success)
-            resultRef.set(resp)
-            latch.countDown()
+        val listener = object : RcloneRcd.DirectJobStatusHandler {
+            override fun handleJobStatus(resp: RcloneRcd.JobStatusResponse) {
+                FLog.v(TAG, "deleteDocument/onFinish(): success=%s", resp.success)
+                resultRef.set(resp)
+                latch.countDown()
+            }
         }
 
         try {
@@ -619,7 +637,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 activeRcd.deleteFile(remoteName, document.path.orEmpty(), listener)
             }
             val completed = try {
-                latch.await(5000, java.util.concurrent.TimeUnit.MILLISECONDS)
+                latch.await(30_000, java.util.concurrent.TimeUnit.MILLISECONDS)
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw FileNotFoundException("Delete interrupted")
@@ -660,10 +678,12 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
 
         val resultRef = java.util.concurrent.atomic.AtomicReference<RcloneRcd.JobStatusResponse?>()
         val latch = java.util.concurrent.CountDownLatch(1)
-        val listener = RcloneRcd.JobStatusHandler { resp ->
-            FLog.v(TAG, "copyDocument/onFinish(): success=%s", resp.success)
-            resultRef.set(resp)
-            latch.countDown()
+        val listener = object : RcloneRcd.DirectJobStatusHandler {
+            override fun handleJobStatus(resp: RcloneRcd.JobStatusResponse) {
+                FLog.v(TAG, "copyDocument/onFinish(): success=%s", resp.success)
+                resultRef.set(resp)
+                latch.countDown()
+            }
         }
 
         return try {
@@ -673,7 +693,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 activeRcd.copyFile(srcRemoteName, document.path.orEmpty(), dstRemoteName, dstPath, listener)
             }
             val completed = try {
-                latch.await(5000, java.util.concurrent.TimeUnit.MILLISECONDS)
+                latch.await(30_000, java.util.concurrent.TimeUnit.MILLISECONDS)
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw FileNotFoundException("Copy interrupted")
@@ -711,10 +731,12 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
 
         val resultRef = java.util.concurrent.atomic.AtomicReference<RcloneRcd.JobStatusResponse?>()
         val latch = java.util.concurrent.CountDownLatch(1)
-        val listener = RcloneRcd.JobStatusHandler { resp ->
-            FLog.v(TAG, "move finished with: %s at %d", resp.success, resp.endTime)
-            resultRef.set(resp)
-            latch.countDown()
+        val listener = object : RcloneRcd.DirectJobStatusHandler {
+            override fun handleJobStatus(resp: RcloneRcd.JobStatusResponse) {
+                FLog.v(TAG, "move finished with: %s at %d", resp.success, resp.endTime)
+                resultRef.set(resp)
+                latch.countDown()
+            }
         }
 
         return try {
@@ -730,7 +752,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 )
             }
             val completed = try {
-                latch.await(5000, java.util.concurrent.TimeUnit.MILLISECONDS)
+                latch.await(30_000, java.util.concurrent.TimeUnit.MILLISECONDS)
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw FileNotFoundException("Move interrupted")
@@ -758,6 +780,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
 
     @Throws(FileNotFoundException::class)
     override fun getDocumentType(documentId: String): String {
+        val ctx = context ?: throw FileNotFoundException()
+        if (VaultManager.isLocked(ctx) || !preferences.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false)) {
+            throw FileNotFoundException("Provider locked or disabled")
+        }
         val item = getFileItem(getNoRootId(documentId)) ?: throw FileNotFoundException()
         return item.mimeType ?: "application/octet-stream"
     }
@@ -790,7 +816,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             FLog.v(TAG, "getFileItem: refresh meta for %s", documentId)
             val remote = documentId.substring(0, colon)
             getRemoteItem(remote)
-            val idx = documentId.indexOf("/")
+            val idx = documentId.indexOf("/", colon)
             val ldx = documentId.lastIndexOf("/")
             val dirPath = if (idx != -1 && ldx > idx) documentId.substring(idx + 1, ldx) else ""
             val name = documentId.substring(ldx + 1)
@@ -882,6 +908,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         if (document == null || document.isDir) throw FileNotFoundException()
         val signal = rawSignal ?: CancellationSignal()
         val len = document.size
+        val rcloneFullPath = getRcloneFullPath(documentId)
         when (mode) {
             "r" -> {
                 val descriptors = try {
@@ -892,15 +919,23 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 val consumer = descriptors[0]
                 val producer = descriptors[1]
                 try {
-                    val input = rclone.downloadToPipe(documentId)
+                    val pipe = rclone.downloadToPipeHandle(rcloneFullPath)
                     val thread = PipeTransferThread(
-                        input,
-                        ParcelFileDescriptor.AutoCloseOutputStream(producer),
-                        signal,
-                        len,
-                        errorProducer = producer
+                        input = pipe.inputStream,
+                        output = ParcelFileDescriptor.AutoCloseOutputStream(producer),
+                        cancellationSignal = signal,
+                        streamLength = len,
+                        errorProducer = producer,
+                        onCancel = { pipe.destroy() },
+                        verifyProcessExit = {
+                            val exit = pipe.awaitExit()
+                            if (exit != 0) pipe.errorText().ifEmpty { "rclone cat failed (exit $exit)" } else null
+                        }
                     )
-                    signal.setOnCancelListener { thread.interrupt() }
+                    signal.setOnCancelListener {
+                        thread.interrupt()
+                        pipe.destroy()
+                    }
                     thread.start()
                     return consumer
                 } catch (e: IOException) {
@@ -918,14 +953,32 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 val consumer = descriptors[0]
                 val producer = descriptors[1]
                 try {
-                    val output = rclone.uploadFromPipe(documentId)
+                    val pipe = rclone.uploadFromPipeHandle(rcloneFullPath)
                     val thread = PipeTransferThread(
-                        ParcelFileDescriptor.AutoCloseInputStream(consumer),
-                        output,
-                        signal,
-                        len
+                        input = ParcelFileDescriptor.AutoCloseInputStream(consumer),
+                        output = pipe.outputStream,
+                        cancellationSignal = signal,
+                        streamLength = len,
+                        onCancel = { pipe.destroy() },
+                        onFinish = {
+                            val exit = pipe.awaitExit()
+                            if (exit == 0) {
+                                // Clear sticky placeholder once real remote object is written.
+                                val current = remoteState.get(documentId).item
+                                if (current != null) {
+                                    remoteState.put(documentId, current, FsStateNode.CACHED)
+                                    fsCache?.put(documentId, current)
+                                }
+                            } else {
+                                FLog.w(TAG, "openDocument upload failed (exit %d): %s", exit, pipe.errorText())
+                            }
+                            notifyChange(documentId)
+                        }
                     )
-                    signal.setOnCancelListener { thread.interrupt() }
+                    signal.setOnCancelListener {
+                        thread.interrupt()
+                        pipe.destroy()
+                    }
                     thread.start()
                     return producer
                 } catch (e: IOException) {
@@ -958,7 +1011,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
     override fun onCreate(): Boolean {
         val ctx = context ?: return false
         val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
-        if (prefs.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false)) {
+        if (prefs.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false) && !VaultManager.isLocked(ctx)) {
             FLog.d(TAG, "onCreate: initiating service connection")
             val appCtx = ctx.applicationContext
             appCtx.bindService(Intent(appCtx, RcdService::class.java), connection, Context.BIND_AUTO_CREATE)
@@ -1086,7 +1139,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         private val cancellationSignal: CancellationSignal,
         private val streamLength: Long,
         private val checkOverrun: Boolean = false,
-        private val errorProducer: ParcelFileDescriptor? = null
+        private val errorProducer: ParcelFileDescriptor? = null,
+        private val onCancel: (() -> Unit)? = null,
+        private val verifyProcessExit: (() -> String?)? = null,
+        private val onFinish: (() -> Unit)? = null
     ) : Thread() {
 
         override fun run() {
@@ -1105,13 +1161,29 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                     }
                     if (cancellationSignal.isCanceled) {
                         FLog.d(TAG, "run: stopping transfer, cancelled")
+                        onCancel?.invoke()
                         break
                     }
                 }
                 FLog.v(TAG, "Stopping Pipe Transfer, cancelled=${cancellationSignal.isCanceled}")
                 output.flush()
+                if (!cancellationSignal.isCanceled && !isInterrupted) {
+                    val processErr = verifyProcessExit?.invoke()
+                    if (processErr != null) {
+                        failed = true
+                        errorProducer?.let { pfd ->
+                            try {
+                                pfd.closeWithError(processErr)
+                            } catch (_: IOException) {
+                            }
+                        }
+                    }
+                } else {
+                    onCancel?.invoke()
+                }
             } catch (e: IOException) {
                 failed = true
+                onCancel?.invoke()
                 val cause = e.cause
                 if (cause is ErrnoException && cause.errno == OsConstants.EPIPE) {
                     FLog.v(TAG, "Pipe closed unexpectedly, Pipe Transfer stopped")
@@ -1135,6 +1207,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                     } catch (_: IOException) {
                     }
                 }
+                onFinish?.invoke()
             }
         }
     }
@@ -1252,10 +1325,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
 
         @VisibleForTesting
         internal fun getNoRootId(rootedDocumentId: String): String {
-            if (rootedDocumentId.length < ROOT_DOC_ID.length + 1) {
-                throw IllegalArgumentException("Invalid document id")
+            if (!rootedDocumentId.startsWith(ROOT_DOC_PREFIX)) {
+                throw IllegalArgumentException("Invalid document id: $rootedDocumentId")
             }
-            return rootedDocumentId.substring(ROOT_DOC_ID.length + 1)
+            return rootedDocumentId.substring(ROOT_DOC_PREFIX.length)
         }
 
         @VisibleForTesting

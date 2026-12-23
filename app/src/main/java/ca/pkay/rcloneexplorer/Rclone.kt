@@ -452,10 +452,16 @@ class Rclone(private val context: Context) {
                     if (target.isBlank() || (!target.contains(":") && !target.startsWith("/"))) {
                         return null
                     }
-                    return if (target.startsWith("/")) {
+                    return if (target.startsWith("/") || target.startsWith(":local:")) {
                         remoteItem.setType("local")
                         remoteItem.setIsPathAlias(true)
                         remoteItem
+                    } else if (target.startsWith(":")) {
+                        val inlineType = target.substring(1).substringBefore(':')
+                        if (inlineType.isBlank()) null else {
+                            remoteItem.setType(inlineType)
+                            remoteItem
+                        }
                     } else {
                         target = target.substring(0, target.indexOf(':'))
                         getRemoteType(remotesJSON, remoteItem, target, maxDepth - 1)
@@ -569,7 +575,8 @@ class Rclone(private val context: Context) {
             process.waitFor()
             try {
                 errDrainer.join(500)
-            } catch (ignored: InterruptedException) {
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
             VaultManager.syncRcloneConfToVault(context)
         } catch (e: IOException) {
@@ -577,6 +584,7 @@ class Rclone(private val context: Context) {
             FLog.e(TAG, "deleteRemote: error starting rclone", e)
         } catch (e: InterruptedException) {
             process?.destroy()
+            Thread.currentThread().interrupt()
             FLog.e(TAG, "deleteRemote: error starting rclone", e)
         }
     }
@@ -597,7 +605,8 @@ class Rclone(private val context: Context) {
             process.waitFor()
             try {
                 errDrainer.join(500)
-            } catch (ignored: InterruptedException) {
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
             if (process.exitValue() != 0) null else result
         } catch (e: IOException) {
@@ -606,8 +615,20 @@ class Rclone(private val context: Context) {
             null
         } catch (e: InterruptedException) {
             process?.destroy()
+            Thread.currentThread().interrupt()
             FLog.e(TAG, "obscure: error starting rclone", e)
             null
+        }
+    }
+
+    private fun ensureSafServerStarted(remote: RemoteItem) {
+        @Suppress("DEPRECATION")
+        if (remote.isRemoteType(RemoteItem.SAFW)) {
+            try {
+                safDAVServer = SafAccessProvider.getServer(context)
+            } catch (e: IOException) {
+                FLog.e(TAG, "ensureSafServerStarted: failed to start SAF server", e)
+            }
         }
     }
 
@@ -623,6 +644,7 @@ class Rclone(private val context: Context) {
         baseUrl: String? = null,
         optimizeForStreaming: Boolean = false
     ): Process? {
+        ensureSafServerStarted(remote)
         val remoteName = remote.name
         val safeServePath = servePath.orEmpty()
         val localRemotePath = if (isRawLocal(remote)) "${getLocalRemotePathPrefix(remote, context)}/" else ""
@@ -732,6 +754,7 @@ class Rclone(private val context: Context) {
     }
 
     fun downloadFile(remote: RemoteItem, downloadItem: FileItem, downloadPath: String): Process? {
+        ensureSafServerStarted(remote)
         var remoteFilePath = "${remote.name}:"
         if (isRawLocal(remote)) {
             remoteFilePath += "${getLocalRemotePathPrefix(remote, context)}/"
@@ -754,11 +777,13 @@ class Rclone(private val context: Context) {
     }
 
     fun uploadFile(remote: RemoteItem, uploadPath: String, uploadFile: String): Process? {
+        ensureSafServerStarted(remote)
         val remoteName = remote.name
         val localRemotePath = if (isRawLocal(remote)) "${getLocalRemotePathPrefix(remote, context)}/" else ""
-        val file = File(uploadFile)
+        val trimmedUploadFile = uploadFile.trimEnd('/')
+        val file = File(trimmedUploadFile)
         val path = if (file.isDirectory) {
-            val dirName = uploadFile.substring(uploadFile.lastIndexOf('/') + 1)
+            val dirName = trimmedUploadFile.substring(trimmedUploadFile.lastIndexOf('/') + 1)
             if (uploadPath == "//$remoteName") {
                 "$remoteName:$localRemotePath$dirName"
             } else {
@@ -773,7 +798,7 @@ class Rclone(private val context: Context) {
         }
 
         val command = createCommandWithOptions(
-            "copy", uploadFile, path,
+            "copy", trimmedUploadFile, path,
             "--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log"
         )
         return try {
@@ -788,6 +813,7 @@ class Rclone(private val context: Context) {
         if (localFilePath.indexOf('\u0000') < 0) localFilePath else localFilePath.replace('\u0000', '\u2400')
 
     fun deleteItems(remote: RemoteItem, deleteItem: FileItem): Process? {
+        ensureSafServerStarted(remote)
         val localRemotePath = if (isRawLocal(remote)) "${getLocalRemotePathPrefix(remote, context)}/" else ""
         val filePath = "${remote.name}:$localRemotePath${deleteItem.path}"
         val command = if (deleteItem.isDir) {
@@ -804,6 +830,7 @@ class Rclone(private val context: Context) {
     }
 
     fun makeDirectory(remote: RemoteItem, path: String): Boolean {
+        ensureSafServerStarted(remote)
         val localRemotePath = if (isRawLocal(remote)) "${getLocalRemotePathPrefix(remote, context)}/" else ""
         val command = createCommandWithOptions("mkdir", "${remote.name}:$localRemotePath$path")
         val errOutput = StringBuffer()
@@ -845,6 +872,7 @@ class Rclone(private val context: Context) {
     }
 
     fun moveTo(remote: RemoteItem, moveItem: FileItem, newLocation: String): Process? {
+        ensureSafServerStarted(remote)
         val remoteName = remote.name
         val localRemotePath = if (isRawLocal(remote)) "${getLocalRemotePathPrefix(remote, context)}/" else ""
         val oldFilePath = "$remoteName:$localRemotePath${moveItem.path}"
@@ -865,6 +893,7 @@ class Rclone(private val context: Context) {
     }
 
     fun moveTo(remote: RemoteItem, oldFile: String, newFile: String): Boolean {
+        ensureSafServerStarted(remote)
         val remoteName = remote.name
         val localRemotePath = if (isRawLocal(remote)) "${getLocalRemotePathPrefix(remote, context)}/" else ""
         val oldFilePath = "$remoteName:$localRemotePath$oldFile"
@@ -907,72 +936,115 @@ class Rclone(private val context: Context) {
         }
     }
 
-    @Throws(IOException::class)
-    fun downloadToPipe(rclonePath: String): InputStream {
-        val process = getRuntimeProcess(createCommandWithOptions("cat", rclonePath), getRcloneEnv())
-        val errOutput = StringBuffer()
-        val errDrainer = startStderrDrainer(process, errOutput)
-        Thread({
+    class DownloadPipeHandle(
+        val inputStream: InputStream,
+        val process: Process,
+        private val errOutput: StringBuffer,
+        private val errDrainer: Thread
+    ) {
+        fun destroy() {
             try {
-                process.waitFor()
+                inputStream.close()
+            } catch (_: IOException) {
+            }
+            process.destroy()
+        }
+
+        fun awaitExit(): Int {
+            return try {
+                val exit = process.waitFor()
                 try {
                     errDrainer.join(500)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 }
-                val errText = errOutput.toString().trim()
-                val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-                if (process.exitValue() != 0 && errText.isNotEmpty() &&
-                    prefs.getBoolean(context.getString(R.string.pref_key_logs), false)
-                ) {
-                    log2File.log(errText)
-                }
-            } catch (e: InterruptedException) {
+                exit
+            } catch (_: InterruptedException) {
                 process.destroy()
                 Thread.currentThread().interrupt()
-                FLog.e(TAG, "downloadToPipe: error waiting for process", e)
+                -1
             }
-        }, "rclone-cat-wait").apply {
-            isDaemon = true
-            start()
         }
-        return process.inputStream
+
+        fun errorText(): String = errOutput.toString().trim()
+    }
+
+    class UploadPipeHandle(
+        val outputStream: OutputStream,
+        val process: Process,
+        private val errOutput: StringBuffer,
+        private val errDrainer: Thread
+    ) {
+        fun destroy() {
+            try {
+                outputStream.close()
+            } catch (_: IOException) {
+            }
+            process.destroy()
+        }
+
+        fun awaitExit(): Int {
+            return try {
+                val exit = process.waitFor()
+                try {
+                    errDrainer.join(500)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+                exit
+            } catch (_: InterruptedException) {
+                process.destroy()
+                Thread.currentThread().interrupt()
+                -1
+            }
+        }
+
+        fun errorText(): String = errOutput.toString().trim()
     }
 
     @Throws(IOException::class)
-    fun uploadFromPipe(rclonePath: String): OutputStream {
+    fun downloadToPipeHandle(rclonePath: String): DownloadPipeHandle {
+        val process = getRuntimeProcess(createCommandWithOptions("cat", rclonePath), getRcloneEnv())
+        try {
+            process.outputStream.close()
+        } catch (_: IOException) {
+        }
+        val errOutput = StringBuffer()
+        val errDrainer = startStderrDrainer(process, errOutput)
+        return DownloadPipeHandle(process.inputStream, process, errOutput, errDrainer)
+    }
+
+    @Throws(IOException::class)
+    fun uploadFromPipeHandle(rclonePath: String): UploadPipeHandle {
         val process = getRuntimeProcess(
             createCommandWithOptions("rcat", rclonePath, "--streaming-upload-cutoff", "500K"),
             getRcloneEnv()
         )
-        val errOutput = StringBuffer()
-        val errDrainer = startStderrDrainer(process, errOutput)
-        Thread({
+        val stdoutDrainer = Thread({
             try {
-                process.waitFor()
-                try {
-                    errDrainer.join(500)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
+                process.inputStream.use { s ->
+                    val buf = ByteArray(1024)
+                    while (s.read(buf) != -1) {
+                    }
                 }
-                val errText = errOutput.toString().trim()
-                val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-                if (process.exitValue() != 0 && errText.isNotEmpty() &&
-                    prefs.getBoolean(context.getString(R.string.pref_key_logs), false)
-                ) {
-                    log2File.log(errText)
-                }
-            } catch (e: InterruptedException) {
-                process.destroy()
-                Thread.currentThread().interrupt()
-                FLog.e(TAG, "uploadFromPipe: error waiting for process", e)
+            } catch (_: IOException) {
             }
-        }, "rclone-rcat-wait").apply {
+        }, "rclone-rcat-out").apply {
             isDaemon = true
             start()
         }
-        return process.outputStream
+        val errOutput = StringBuffer()
+        val errDrainer = startStderrDrainer(process, errOutput)
+        // Ensure stdoutDrainer runs cleanly as daemon
+        stdoutDrainer.priority = Thread.MIN_PRIORITY
+        return UploadPipeHandle(process.outputStream, process, errOutput, errDrainer)
     }
+
+    @Throws(IOException::class)
+    fun downloadToPipe(rclonePath: String): InputStream = downloadToPipeHandle(rclonePath).inputStream
+
+    @Throws(IOException::class)
+    fun uploadFromPipe(rclonePath: String): OutputStream = uploadFromPipeHandle(rclonePath).outputStream
 
     fun emptyTrashCan(remote: String): Boolean {
         val command = createCommandWithOptions("cleanup", "$remote:")
@@ -988,7 +1060,8 @@ class Rclone(private val context: Context) {
             process.waitFor()
             try {
                 errDrainer.join(500)
-            } catch (ignored: InterruptedException) {
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
             process.exitValue() == 0
         } catch (e: IOException) {
@@ -997,6 +1070,7 @@ class Rclone(private val context: Context) {
             false
         } catch (e: InterruptedException) {
             process?.destroy()
+            Thread.currentThread().interrupt()
             FLog.e(TAG, "emptyTrashCan: error running rclone", e)
             false
         }
@@ -1022,7 +1096,8 @@ class Rclone(private val context: Context) {
             process.waitFor()
             try {
                 errDrainer.join(500)
-            } catch (ignored: InterruptedException) {
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
             if (process.exitValue() != 0) {
                 FLog.e(TAG, "link: exit %d: %s", process.exitValue(), errOutput.toString().trim())
@@ -1036,12 +1111,14 @@ class Rclone(private val context: Context) {
             null
         } catch (e: InterruptedException) {
             process?.destroy()
+            Thread.currentThread().interrupt()
             FLog.e(TAG, "link: error running rclone", e)
             null
         }
     }
 
     private fun calculateHash(remote: RemoteItem, fileItem: FileItem, hashCommand: String): String {
+        ensureSafServerStarted(remote)
         val localRemotePath = if (isRawLocal(remote)) "${getLocalRemotePathPrefix(remote, context)}/" else ""
         val remoteAndPath = "${remote.name}:$localRemotePath${fileItem.path}"
         val command = createCommandWithOptions(hashCommand, remoteAndPath)
@@ -1059,7 +1136,8 @@ class Rclone(private val context: Context) {
             process.waitFor()
             try {
                 errDrainer.join(500)
-            } catch (ignored: InterruptedException) {
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
             if (process.exitValue() != 0) {
                 FLog.e(TAG, "%s: exit %d: %s", hashCommand, process.exitValue(), errOutput.toString().trim())
@@ -1080,6 +1158,7 @@ class Rclone(private val context: Context) {
             context.getString(R.string.hash_error)
         } catch (e: InterruptedException) {
             process?.destroy()
+            Thread.currentThread().interrupt()
             FLog.e(TAG, "%s: error running rclone", e, hashCommand)
             context.getString(R.string.hash_error)
         }
@@ -1095,8 +1174,9 @@ class Rclone(private val context: Context) {
         val command = createCommand("--version")
         val result = ArrayList<String>()
         val errOutput = StringBuffer()
+        var process: Process? = null
         try {
-            val process = getRuntimeProcess(command, getRcloneEnv())
+            process = getRuntimeProcess(command, getRcloneEnv())
             val errDrainer = startStderrDrainer(process, errOutput)
             BufferedReader(InputStreamReader(process.inputStream, StandardCharsets.UTF_8)).use { reader ->
                 var line: String?
@@ -1107,16 +1187,20 @@ class Rclone(private val context: Context) {
             process.waitFor()
             try {
                 errDrainer.join(500)
-            } catch (ignored: InterruptedException) {
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
             if (process.exitValue() != 0) {
                 FLog.e(TAG, "getRcloneVersion: exit %d: %s", process.exitValue(), errOutput.toString().trim())
                 return "-1"
             }
         } catch (e: IOException) {
+            process?.destroy()
             FLog.e(TAG, "getRcloneVersion: error running rclone", e)
             return "-1"
         } catch (e: InterruptedException) {
+            process?.destroy()
+            Thread.currentThread().interrupt()
             FLog.e(TAG, "getRcloneVersion: error running rclone", e)
             return "-1"
         }
@@ -1239,33 +1323,37 @@ class Rclone(private val context: Context) {
         if (!isConfigFileCreated()) return false
         val command = createCommand("--ask-password=false", "listremotes")
         val errOutput = StringBuffer()
-        val process = try {
-            getRuntimeProcess(command, getRcloneEnv()).also { proc ->
-                val errDrainer = startStderrDrainer(proc, errOutput)
-                BufferedReader(InputStreamReader(proc.inputStream, StandardCharsets.UTF_8)).use { reader ->
-                    while (reader.readLine() != null) {
-                    }
-                }
-                proc.waitFor()
-                try {
-                    errDrainer.join(500)
-                } catch (ignored: InterruptedException) {
+        var proc: Process? = null
+        return try {
+            proc = getRuntimeProcess(command, getRcloneEnv())
+            val errDrainer = startStderrDrainer(proc, errOutput)
+            BufferedReader(InputStreamReader(proc.inputStream, StandardCharsets.UTF_8)).use { reader ->
+                while (reader.readLine() != null) {
                 }
             }
+            proc.waitFor()
+            try {
+                errDrainer.join(500)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            if (proc.exitValue() == 0) return false
+            val err = errOutput.toString().lowercase(Locale.ROOT)
+            if (err.contains("password") || err.contains("decrypt") || err.contains("encrypted")) {
+                return true
+            }
+            FLog.w(TAG, "isConfigEncrypted: non-zero exit (%d) without encryption marker: %s", proc.exitValue(), errOutput.toString().trim())
+            false
         } catch (e: IOException) {
+            proc?.destroy()
             FLog.e(TAG, "Error running rclone %s", e, Arrays.toString(command))
-            return false
+            false
         } catch (e: InterruptedException) {
+            proc?.destroy()
+            Thread.currentThread().interrupt()
             FLog.e(TAG, "Error running rclone %s", e, Arrays.toString(command))
-            return false
+            false
         }
-        if (process.exitValue() == 0) return false
-        val err = errOutput.toString().lowercase(Locale.ROOT)
-        if (err.contains("password") || err.contains("decrypt") || err.contains("encrypted")) {
-            return true
-        }
-        FLog.w(TAG, "isConfigEncrypted: non-zero exit (%d) without encryption marker: %s", process.exitValue(), errOutput.toString().trim())
-        return false
     }
 
     fun decryptConfig(password: String): Boolean {
@@ -1289,6 +1377,7 @@ class Rclone(private val context: Context) {
                 }
             }
         } catch (e: IOException) {
+            process.destroy()
             FLog.e(TAG, "decryptConfig: error copying rclone stdout", e)
             return false
         }
@@ -1297,6 +1386,8 @@ class Rclone(private val context: Context) {
             process.waitFor()
             errDrainer.join(500)
         } catch (e: InterruptedException) {
+            process.destroy()
+            Thread.currentThread().interrupt()
             FLog.e(TAG, "decryptConfig: error waiting for rclone", e)
             return false
         }
@@ -1306,9 +1397,9 @@ class Rclone(private val context: Context) {
             return false
         }
 
-        val appsFileDir = context.filesDir.path
+        val appsFileDir = context.filesDir
         val file = File(appsFileDir, "rclone.conf")
-        val tempFile = File(appsFileDir, "rclone.conf-tmp")
+        val tempFile = File.createTempFile("rclone.conf-", ".tmp", appsFileDir)
         try {
             FileOutputStream(tempFile).use { fos ->
                 OutputStreamWriter(fos, StandardCharsets.UTF_8).use { writer ->
@@ -1320,19 +1411,16 @@ class Rclone(private val context: Context) {
                     fos.fd.sync()
                 }
             }
-        } catch (e: IOException) {
-            FLog.e(TAG, "decryptConfig: error writing decrypted config", e)
-            tempFile.delete()
-            return false
-        }
-
-        return try {
             replaceFileAtomically(tempFile, file)
             VaultManager.syncRcloneConfToVault(context)
-            true
+            return true
         } catch (e: IOException) {
-            FLog.e(TAG, "decryptConfig: error replacing config file", e)
-            false
+            FLog.e(TAG, "decryptConfig: error writing/replacing decrypted config", e)
+            return false
+        } finally {
+            if (tempFile.exists()) {
+                VaultCrypto.secureDelete(tempFile)
+            }
         }
     }
 
@@ -1446,46 +1534,57 @@ class Rclone(private val context: Context) {
 
     @Throws(Exception::class)
     fun copyConfigFileFromZip(uri: Uri): Boolean {
-        val appsFileDir = context.filesDir.path
-        val tempFile = File(appsFileDir, "rclone.conf-tmp")
+        val appsFileDir = context.filesDir
+        val tempFile = File.createTempFile("rclone.conf-", ".tmp", appsFileDir)
         val configFile = File(appsFileDir, "rclone.conf")
-        val extracted = getFileFromZip(uri, "rclone.conf", tempFile) ?: return false
-        if (isValidConfig(extracted.absolutePath)) {
-            replaceFileAtomically(extracted, configFile)
-            VaultManager.syncRcloneConfToVault(context)
-            return true
+        return try {
+            val extracted = getFileFromZip(uri, "rclone.conf", tempFile) ?: return false
+            if (isValidConfig(extracted.absolutePath)) {
+                replaceFileAtomically(extracted, configFile)
+                VaultManager.syncRcloneConfToVault(context)
+                true
+            } else {
+                false
+            }
+        } finally {
+            if (tempFile.exists()) {
+                VaultCrypto.secureDelete(tempFile)
+            }
         }
-        extracted.delete()
-        return false
     }
 
     @Throws(IOException::class)
     fun copyConfigFile(uri: Uri): Boolean {
-        val appsFileDir = context.filesDir.path
-        val tempFile = File(appsFileDir, "rclone.conf-tmp")
+        val appsFileDir = context.filesDir
+        val tempFile = File.createTempFile("rclone.conf-", ".tmp", appsFileDir)
         val configFile = File(appsFileDir, "rclone.conf")
-        try {
-            val inputStream = context.contentResolver.openInputStream(uri)
-                ?: throw IOException("Could not open selected config file")
-            inputStream.use { input ->
-                FileOutputStream(tempFile).use { out ->
-                    input.copyTo(out, 4096)
-                    out.flush()
-                    out.fd.sync()
+        return try {
+            try {
+                val inputStream = context.contentResolver.openInputStream(uri)
+                    ?: throw IOException("Could not open selected config file")
+                inputStream.use { input ->
+                    FileOutputStream(tempFile).use { out ->
+                        input.copyTo(out, 4096)
+                        out.flush()
+                        out.fd.sync()
+                    }
                 }
+            } catch (e: NullPointerException) {
+                throw IOException(e)
             }
-        } catch (e: NullPointerException) {
-            tempFile.delete()
-            throw IOException(e)
-        }
 
-        if (isValidConfig(tempFile.absolutePath)) {
-            replaceFileAtomically(tempFile, configFile)
-            VaultManager.syncRcloneConfToVault(context)
-            return true
+            if (isValidConfig(tempFile.absolutePath)) {
+                replaceFileAtomically(tempFile, configFile)
+                VaultManager.syncRcloneConfToVault(context)
+                true
+            } else {
+                false
+            }
+        } finally {
+            if (tempFile.exists()) {
+                VaultCrypto.secureDelete(tempFile)
+            }
         }
-        tempFile.delete()
-        return false
     }
 
     fun isValidConfig(path: String): Boolean {
@@ -1644,14 +1743,20 @@ class Rclone(private val context: Context) {
             }
 
             try {
-                val tmp = File(file.parentFile, "${file.name}.tmp")
-                val jsonBytes = remotesJSON.toString(4).toByteArray(StandardCharsets.UTF_8)
-                FileOutputStream(tmp).use { fos ->
-                    fos.write(jsonBytes)
-                    fos.flush()
-                    fos.fd.sync()
+                val tmp = File.createTempFile(file.name, ".tmp", file.parentFile)
+                try {
+                    val jsonBytes = remotesJSON.toString(4).toByteArray(StandardCharsets.UTF_8)
+                    FileOutputStream(tmp).use { fos ->
+                        fos.write(jsonBytes)
+                        fos.flush()
+                        fos.fd.sync()
+                    }
+                    replaceFileAtomically(tmp, file)
+                } finally {
+                    if (tmp.exists()) {
+                        tmp.delete()
+                    }
                 }
-                replaceFileAtomically(tmp, file)
             } catch (e: IOException) {
                 if (Looper.myLooper() == Looper.getMainLooper()) {
                     Toasty.error(context, context.getString(R.string.error_getting_remotes), Toast.LENGTH_SHORT, true).show()

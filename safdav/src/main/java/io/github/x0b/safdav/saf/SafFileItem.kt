@@ -17,7 +17,7 @@ class SafFileItem : SafItem {
             timeZone = TimeZone.getTimeZone("GMT")
         }
     private val rfc3339: SimpleDateFormat =
-        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.getDefault()).apply {
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
 

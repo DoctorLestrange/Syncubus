@@ -30,10 +30,10 @@ object SafAccessProvider {
     fun getServer(context: Context): SafDAVServer {
         val appCtx = context.applicationContext
         var server = davServer
-        if (server == null) {
+        if (server == null || !server.isAlive) {
             initAuth(appCtx)
             server = SafDAVServer(SafConstants.SAF_REMOTE_PORT, user ?: "dav", password ?: "", appCtx)
-            server.start()
+            server.start(60_000, true)
             davServer = server
         }
         return server

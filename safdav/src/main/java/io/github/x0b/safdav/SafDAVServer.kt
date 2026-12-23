@@ -16,7 +16,9 @@ import io.github.x0b.safdav.saf.DocumentsContractAccess
 import io.github.x0b.safdav.saf.ProviderPaths
 import io.github.x0b.safdav.saf.SafFastItem
 import io.github.x0b.safdav.xml.XmlResponseSerialization
+import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.UUID
 
 class SafDAVServer : NanoHTTPD {
     private val itemAccess: ItemAccess<SafFastItem>
@@ -139,17 +141,28 @@ class SafDAVServer : NanoHTTPD {
             itemAccess.readMeta(uri)
         } catch (e: ItemNotFoundException) {
             return notFound("onGet")
+        } catch (e: IllegalArgumentException) {
+            return badRequest("onGet")
         } catch (e: SafException) {
             return internalError("onGet")
         }
+        if (file.isCollection) {
+            return forbidden("onGet")
+        }
         if (session.method == Method.HEAD) {
             return newFixedLengthResponse(Response.Status.OK, file.contentType, "").apply {
-                addHeader("Content-Length", file.length.toString())
+                if (file.length >= 0L) {
+                    addHeader("Content-Length", file.length.toString())
+                }
             }
         }
         val stream = itemAccess.readFile(file)
         return if (stream != null) {
-            newFixedLengthResponse(Response.Status.OK, file.contentType, stream, file.length)
+            if (file.length < 0L) {
+                newChunkedResponse(Response.Status.OK, file.contentType, stream)
+            } else {
+                newFixedLengthResponse(Response.Status.OK, file.contentType, stream, file.length)
+            }
         } else {
             badRequest("onGet")
         }
@@ -178,17 +191,31 @@ class SafDAVServer : NanoHTTPD {
                 itemAccess.readMeta(uri)
             } catch (e: ItemNotFoundException) {
                 return notFound("onPropFind")
-            } catch (e: FileAccessError) {
+            } catch (e: IllegalArgumentException) {
+                return badRequest("onPropFind")
+            } catch (e: SafException) {
                 return internalError("onPropFind")
             }
         }
-        var requestUri = session.uri
-        if (!requestUri.contains(SafConstants.SAF_REMOTE_URL)) {
-            requestUri = SafConstants.SAF_REMOTE_URL + requestUri.removePrefix("/")
+        val encodedPath = percentEncodePath(session.uri)
+        val requestUri = if (!encodedPath.contains(SafConstants.SAF_REMOTE_URL)) {
+            SafConstants.SAF_REMOTE_URL + encodedPath.removePrefix("/")
+        } else {
+            encodedPath
         }
 
         val responseXml = respSerializer.propFindSerialize(directory, requestUri, depth)
         return okXml(responseXml, "onPropFind")
+    }
+
+    private fun percentEncodePath(rawPath: String): String {
+        val trailingSlash = rawPath.endsWith("/") && rawPath.length > 1
+        val segments = rawPath.split('/').filter { it.isNotEmpty() }
+        if (segments.isEmpty()) return "/"
+        val encoded = segments.joinToString("/") { seg ->
+            URLEncoder.encode(seg, "UTF-8").replace("+", "%20")
+        }
+        return if (trailingSlash) "/$encoded/" else "/$encoded"
     }
 
     protected fun onPropPatch(session: IHTTPSession): Response? =
@@ -201,6 +228,8 @@ class SafDAVServer : NanoHTTPD {
             paths.getUriByMappedPath(path)
         } catch (e: ItemNotFoundException) {
             return forbidden("onMkCol")
+        } catch (e: IllegalArgumentException) {
+            return badRequest("onMkCol")
         }
         try {
             itemAccess.createDirectory(uri)
@@ -212,6 +241,8 @@ class SafDAVServer : NanoHTTPD {
             return forbidden("onMkCol")
         } catch (e: IllegalStateException) {
             return forbidden("onMkCol")
+        } catch (e: SafException) {
+            return internalError("onMkCol")
         }
         return created("onMkCol")
     }
@@ -223,54 +254,66 @@ class SafDAVServer : NanoHTTPD {
             paths.getUriByMappedPath(path)
         } catch (e: ItemNotFoundException) {
             return forbidden("onDelete")
+        } catch (e: IllegalArgumentException) {
+            return badRequest("onDelete")
         }
         try {
             itemAccess.deleteItem(uri)
-        } catch (e: FileAccessError) {
-            return internalError("onDelete")
         } catch (e: ItemNotFoundException) {
             return notFound("onDelete")
+        } catch (e: SafException) {
+            return internalError("onDelete")
         }
         return noContent("onDelete")
     }
 
     protected fun onPut(session: IHTTPSession): Response {
         val path = session.uri
-        var mime = session.headers["content-type"]
+        val rawMime = session.headers["content-type"]
+        val mime = rawMime?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "application/octet-stream"
         val lengthValue = session.headers["content-length"]
-        Log.d(TAG, "onPut: PUT $path; $mime; $lengthValue byte")
+        val isChunked = session.headers["transfer-encoding"]?.equals("chunked", ignoreCase = true) == true
+        Log.d(TAG, "onPut: PUT $path; $mime; $lengthValue byte (chunked=$isChunked)")
         val inputStream = session.inputStream
-        val length = try {
-            lengthValue?.toLong() ?: throw NumberFormatException("Missing content-length")
-        } catch (e: NumberFormatException) {
-            return badRequest("onPut")
-        }
-        if (mime == null) {
-            mime = "application/octet-stream"
+        val length = when {
+            lengthValue != null -> lengthValue.toLongOrNull() ?: return badRequest("onPut")
+            isChunked -> -1L
+            else -> return badRequest("onPut")
         }
 
         val uri = try {
             paths.getUriByMappedPath(path)
         } catch (e: ItemNotFoundException) {
             return forbidden("onPut")
+        } catch (e: IllegalArgumentException) {
+            return badRequest("onPut")
         }
 
-        var item: SafItem
-        try {
+        return try {
             val name = path.substring(path.lastIndexOf('/') + 1)
-            try {
-                item = itemAccess.readMeta(uri)
+            val exists = try {
+                itemAccess.readMeta(uri)
+                true
+            } catch (_: ItemNotFoundException) {
+                false
+            }
+            if (exists) {
                 itemAccess.writeFile(uri, inputStream, length)
                 val updated = itemAccess.readMeta(uri)
                 val etag = "\"${updated.eTag}\""
-                return noContent("onPut").apply { addHeader("etag", etag) }
-            } catch (e: ItemNotFoundException) {
-                item = itemAccess.createFile(uri, name, mime, inputStream, length)
-                val etag = "\"${item.eTag}\""
-                return created("onPut").apply { addHeader("etag", etag) }
+                noContent("onPut").apply { addHeader("etag", etag) }
+            } else {
+                val createdItem = itemAccess.createFile(uri, name, mime, inputStream, length)
+                val etag = "\"${createdItem.eTag}\""
+                created("onPut").apply { addHeader("etag", etag) }
             }
+        } catch (e: ItemNotFoundException) {
+            notFound("onPut")
+        } catch (e: IllegalArgumentException) {
+            badRequest("onPut")
         } catch (e: SafException) {
-            return internalError("onPut")
+            internalError("onPut")
         }
     }
 
@@ -297,6 +340,14 @@ class SafDAVServer : NanoHTTPD {
             return badRequest("onMove")
         }
 
+        if (src == dst) {
+            return noContent("onMove")
+        }
+        val srcPrefix = path.trimEnd('/') + "/"
+        if (dstPath.trimEnd('/').startsWith(srcPrefix)) {
+            return forbidden("onMove")
+        }
+
         val exists = try {
             itemAccess.readMeta(dst)
             true
@@ -309,14 +360,33 @@ class SafDAVServer : NanoHTTPD {
             return preconditionFailed("onMove")
         }
 
+        var backupUri: Uri? = null
         try {
             if (exists) {
-                itemAccess.deleteItem(dst)
+                // Move existing destination aside first so a failed moveItem never destroys dst.
+                val backupName = ".syncubus_move_bak_${UUID.randomUUID()}"
+                val dstParent = dstPath.substringBeforeLast('/', "")
+                val backupPath = if (dstParent.isEmpty()) "/$backupName" else "$dstParent/$backupName"
+                val candidateBackup = paths.getUriByMappedPath(backupPath)
+                itemAccess.moveItem(dst, candidateBackup)
+                backupUri = candidateBackup
             }
             itemAccess.moveItem(src, dst)
+            backupUri?.let {
+                try {
+                    itemAccess.deleteItem(it)
+                } catch (delErr: Exception) {
+                    Log.w(TAG, "onMove: failed deleting temporary backup", delErr)
+                }
+            }
         } catch (e: ItemNotFoundException) {
+            backupUri?.let { try { itemAccess.moveItem(it, dst) } catch (_: Exception) {} }
             return notFound("onMove")
+        } catch (e: IllegalArgumentException) {
+            backupUri?.let { try { itemAccess.moveItem(it, dst) } catch (_: Exception) {} }
+            return badRequest("onMove")
         } catch (e: SafException) {
+            backupUri?.let { try { itemAccess.moveItem(it, dst) } catch (_: Exception) {} }
             return internalError("onMove")
         }
 

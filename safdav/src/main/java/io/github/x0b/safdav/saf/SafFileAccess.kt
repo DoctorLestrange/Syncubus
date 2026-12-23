@@ -53,16 +53,25 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
         try {
             val os = context.contentResolver.openOutputStream(documentUri, "wt") ?: throw FileAccessError()
             os.use { out ->
-                if (len <= 0L) {
+                if (len == 0L) {
                     return
                 }
-                val buffer = ByteArray(4096)
+                val buffer = ByteArray(8192)
+                if (len < 0L) {
+                    // Chunked / unknown length upload: drain stream until EOF.
+                    while (true) {
+                        val blen = stream.read(buffer)
+                        if (blen == -1) break
+                        out.write(buffer, 0, blen)
+                    }
+                    return
+                }
                 var remaining = len
                 while (remaining > 0L) {
                     val toRead = min(buffer.size.toLong(), remaining).toInt()
                     val blen = stream.read(buffer, 0, toRead)
                     if (blen == -1) {
-                        break
+                        throw IOException("Premature EOF while writing file ($remaining bytes remaining)")
                     }
                     out.write(buffer, 0, blen)
                     remaining -= blen
@@ -89,7 +98,15 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
         len: Long
     ): SafFileItem {
         val item = createFile(uri, name, mimeType)
-        writeFile(item.file.uri, content, len)
+        try {
+            writeFile(item.file.uri, content, len)
+        } catch (e: Exception) {
+            try {
+                item.file.delete()
+            } catch (_: Exception) {
+            }
+            throw e
+        }
         return item
     }
 
@@ -121,6 +138,9 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
     }
 
     override fun moveItem(item: Uri, target: Uri) {
+        if (item == target) {
+            return
+        }
         val srcFile = treeWalk(item, false)
         val dstDir = treeWalk(target, true)
         if (srcFile == null || dstDir == null) {
@@ -145,6 +165,16 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
 
     private fun buildRoot(uri: Uri): DocumentFile? {
         val path = uri.path ?: return null
+        val uriStr = uri.toString().replace("%3A", ":")
+        val persisted = context.contentResolver.persistedUriPermissions
+            .map { it.uri }
+            .firstOrNull { permUri ->
+                val permStr = permUri.toString().replace("%3A", ":")
+                uriStr == permStr || uriStr.startsWith("$permStr/") || (permStr.endsWith(":") && uriStr.startsWith(permStr))
+            }
+        if (persisted != null) {
+            return DocumentFile.fromTreeUri(context, persisted)
+        }
         val colon = path.indexOf(':')
         if (colon < 0) return DocumentFile.fromTreeUri(context, uri)
         val root = Uri.Builder()

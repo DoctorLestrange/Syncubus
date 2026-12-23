@@ -6,7 +6,7 @@ import android.os.Environment
 import android.util.Log
 import io.github.x0b.safdav.file.ItemNotFoundException
 import io.github.x0b.safdav.file.SafItem
-import java.util.UUID
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 class ProviderPaths(private val context: Context) {
@@ -30,16 +30,28 @@ class ProviderPaths(private val context: Context) {
         if (requestUri == "/") {
             throw IllegalArgumentException("Cannot resolve root path as a single permission URI")
         }
+        val decodedSegments = requestUri.split('/').filter { it.isNotEmpty() }.map { Uri.decode(it) }
+        if (decodedSegments.any { it == ".." || it == "." }) {
+            throw IllegalArgumentException("Path traversal segments are not allowed: $requestUri")
+        }
+        // Lazily populate caches from persistedUriPermissions on cache miss (e.g. cold restart).
+        val firstSegment = decodedSegments.firstOrNull() ?: throw IllegalArgumentException("Empty path: $requestUri")
+        if (!permissionsByPath.containsKey(firstSegment)) {
+            val permissions = context.contentResolver.persistedUriPermissions
+            for (perm in permissions) {
+                getPathForUri(perm.uri)
+            }
+        }
         val thirdParty = getUriThirdParty(requestUri)
         if (thirdParty != null) {
             return thirdParty
         }
 
-        var path = requestUri.substring(1)
+        var path = firstSegment
         val idx = requestUri.indexOf('/', 1)
         var pathExtra = ""
         if (idx != -1) {
-            path = requestUri.substring(1, idx)
+            path = Uri.decode(requestUri.substring(1, idx))
             if (idx < requestUri.length - 1) {
                 pathExtra = requestUri.substring(idx)
             }
@@ -48,10 +60,11 @@ class ProviderPaths(private val context: Context) {
         val storedUri = permissionsByPath[path]
         if (storedUri != null) {
             val basePath = storedUri.path ?: ""
-            val joinedExtra = if (basePath.endsWith(":") && pathExtra.startsWith("/")) {
-                pathExtra.substring(1)
+            val decodedExtra = Uri.decode(pathExtra)
+            val joinedExtra = if (basePath.endsWith(":") && decodedExtra.startsWith("/")) {
+                decodedExtra.substring(1)
             } else {
-                pathExtra
+                decodedExtra
             }
             return Uri.Builder()
                 .scheme("content")
@@ -177,13 +190,20 @@ class ProviderPaths(private val context: Context) {
             }
         }
 
+        private fun deterministicIdForUri(uri: Uri): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(uri.toString().toByteArray(Charsets.UTF_8))
+            val shortHex = digest.take(6).joinToString("") { "%02x".format(it) }
+            return "${uri.authority} ($shortHex)"
+        }
+
         private fun mapUriThirdParty(uri: Uri): String {
             initUriMaps()
             val ids = idsByUri!!
             val uris = urisById!!
             synchronized(ids) {
                 if (!ids.containsKey(uri)) {
-                    val uriId = "${uri.authority} (${UUID.randomUUID()})"
+                    val uriId = deterministicIdForUri(uri)
                     ids[uri] = uriId
                     uris[uriId] = uri
                 }
@@ -196,18 +216,22 @@ class ProviderPaths(private val context: Context) {
             if (segmentEnd == -1 && requestUri.length >= 2) {
                 segmentEnd = requestUri.length
             }
-            val permissionId = requestUri.substring(1, segmentEnd)
+            val permissionId = Uri.decode(requestUri.substring(1, segmentEnd))
             initUriMaps()
             val ids = idsByUri!!
             val uris = urisById!!
             synchronized(ids) {
                 if (uris.containsKey(permissionId)) {
                     val uri = uris[permissionId] ?: return null
-                    return if (segmentEnd + 1 < requestUri.length) {
-                        uri.buildUpon().appendEncodedPath(requestUri.substring(segmentEnd + 1)).build()
-                    } else {
-                        uri
+                    if (segmentEnd + 1 < requestUri.length) {
+                        val builder = uri.buildUpon()
+                        requestUri.substring(segmentEnd + 1)
+                            .split('/')
+                            .filter { it.isNotEmpty() }
+                            .forEach { builder.appendPath(Uri.decode(it)) }
+                        return builder.build()
                     }
+                    return uri
                 }
                 return null
             }

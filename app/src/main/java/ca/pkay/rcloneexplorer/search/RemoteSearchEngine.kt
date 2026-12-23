@@ -144,32 +144,41 @@ class RemoteSearchEngine(private val context: Context) {
         val runCancelled = AtomicBoolean(false)
         val poolSize = targets.size.coerceIn(1, 3)
         val pool = Executors.newFixedThreadPool(poolSize)
-        synchronized(this) {
-            activeCancelToken = runCancelled
-            executor = pool
-        }
-
         val totalMatches = AtomicInteger(0)
         val remaining = AtomicInteger(targets.size)
 
-        targets.forEach { (remote, basePath, startAtRoot) ->
-            pool.execute {
+        synchronized(this) {
+            activeCancelToken = runCancelled
+            executor = pool
+            targets.forEach { (remote, basePath, startAtRoot) ->
                 try {
-                    val outcome = searchSingleTarget(
-                        remote = remote,
-                        basePath = basePath,
-                        startAtRoot = startAtRoot,
-                        normalizedQuery = normalizedQuery,
-                        options = options,
-                        totalMatches = totalMatches,
-                        runCancelled = runCancelled,
-                        callback = callback
-                    )
-                    callback.onRemoteComplete(outcome)
-                } finally {
+                    pool.execute {
+                        try {
+                            val outcome = searchSingleTarget(
+                                remote = remote,
+                                basePath = basePath,
+                                startAtRoot = startAtRoot,
+                                normalizedQuery = normalizedQuery,
+                                options = options,
+                                totalMatches = totalMatches,
+                                runCancelled = runCancelled,
+                                callback = callback
+                            )
+                            callback.onRemoteComplete(outcome)
+                        } finally {
+                            if (remaining.decrementAndGet() == 0) {
+                                try {
+                                    callback.onAllComplete(totalMatches.get(), runCancelled.get())
+                                } finally {
+                                    pool.shutdown()
+                                }
+                            }
+                        }
+                    }
+                } catch (_: java.util.concurrent.RejectedExecutionException) {
                     if (remaining.decrementAndGet() == 0) {
                         try {
-                            callback.onAllComplete(totalMatches.get(), runCancelled.get())
+                            callback.onAllComplete(totalMatches.get(), true)
                         } finally {
                             pool.shutdown()
                         }
@@ -253,7 +262,7 @@ class RemoteSearchEngine(private val context: Context) {
             BufferedInputStream(process.inputStream, 32 * 1024).use { stream ->
                 jsonFactory.createParser(stream).use { parser ->
                     if (parser.nextToken() == JsonToken.START_ARRAY) {
-                        while (!runCancelled.get() && parser.nextToken() == JsonToken.START_OBJECT) {
+                        while (!runCancelled.get() && totalMatches.get() < options.maxTotalResults && parser.nextToken() == JsonToken.START_OBJECT) {
                             var entryPath = ""
                             var entryName = ""
                             var entrySize = 0L
@@ -315,6 +324,11 @@ class RemoteSearchEngine(private val context: Context) {
             }
             if (!truncated && !runCancelled.get()) {
                 process.waitFor()
+                try {
+                    stderrDrainer.join(500)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
                 val exit = process.exitValue()
                 // Exit code 6 on local/alias remotes represents unreadable system folders (.android_secure)
                 @Suppress("DEPRECATION")
