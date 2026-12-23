@@ -2,10 +2,12 @@ package ca.pkay.rcloneexplorer.Services
 
 import android.app.Service
 import android.content.Intent
+import android.os.BadParcelableException
 import android.os.IBinder
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
+import java.util.concurrent.Executors
 
 /**
  * This service is only meant to provide other apps
@@ -18,26 +20,40 @@ class SyncService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent != null && !VaultManager.isLocked(applicationContext)) {
             val action = intent.action
-            @Suppress("DEPRECATION")
-            val taskId = when (val raw = intent.extras?.get("task")) {
-                is Int -> raw.toLong()
-                is Long -> raw
-                else -> -1L
+            val taskId = try {
+                val longVal = intent.getLongExtra("task", -1L)
+                if (longVal != -1L) longVal else intent.getIntExtra("task", -1).toLong()
+            } catch (_: BadParcelableException) {
+                -1L
+            } catch (_: RuntimeException) {
+                -1L
             }
             if ("START_TASK" == action && taskId != -1L) {
                 val appCtx = applicationContext
-                val db = DatabaseHandler(appCtx)
-                val task = try {
-                    db.getTask(taskId)
-                } finally {
-                    db.close()
+                executor.execute {
+                    try {
+                        if (VaultManager.isLocked(appCtx)) return@execute
+                        val db = DatabaseHandler(appCtx)
+                        val task = try {
+                            db.getTask(taskId)
+                        } finally {
+                            db.close()
+                        }
+                        if (task != null) {
+                            SyncManager(appCtx).queue(task)
+                        }
+                    } finally {
+                        stopSelf(startId)
+                    }
                 }
-                if (task != null) {
-                    SyncManager(appCtx).queue(task)
-                }
+                return START_NOT_STICKY
             }
         }
         stopSelf(startId)
         return START_NOT_STICKY
+    }
+
+    companion object {
+        private val executor = Executors.newSingleThreadExecutor()
     }
 }

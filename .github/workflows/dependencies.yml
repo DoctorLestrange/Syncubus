@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
       - name: Verify build files changed
         id: changeDetection
         run: |
@@ -22,7 +22,16 @@ jobs:
             echo "should-run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "")
+          BEFORE="${{ github.event.before }}"
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE" 2>/dev/null; then
+            CHANGED=$(git diff --name-only "$BEFORE" HEAD 2>/dev/null || echo "")
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "")
+          else
+            echo "Could not determine diff base; running full dependency verification"
+            echo "should-run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           for file in $CHANGED; do
             case "$file" in
               *build.gradle|gradle.properties|gradle/wrapper/gradle-wrapper.properties)

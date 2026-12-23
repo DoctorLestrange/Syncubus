@@ -25,10 +25,12 @@ class ClearReportBroadcastReciever: BroadcastReceiver() {
         val pendingResult = goAsync()
         Thread {
             try {
-                runBlocking {
-                    appContext.dataStore.edit { settings ->
-                        settings[prefKey] = ""
-                        settings[countKey] = 0
+                synchronized(ReportNotifications.reportLock) {
+                    runBlocking {
+                        appContext.dataStore.edit { settings ->
+                            settings[prefKey] = ""
+                            settings[countKey] = 0
+                        }
                     }
                 }
             } finally {

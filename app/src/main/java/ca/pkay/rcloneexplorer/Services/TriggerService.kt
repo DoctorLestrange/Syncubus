@@ -36,7 +36,12 @@ class TriggerService() : Service() {
     }
 
     fun queueTrigger() {
-        for (t in dbHandler.allTrigger) {
+        val triggers = try {
+            dbHandler.allTrigger
+        } finally {
+            dbHandler.close()
+        }
+        for (t in triggers) {
             queueSingleTrigger(t)
         }
     }
@@ -73,7 +78,7 @@ class TriggerService() : Service() {
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(serviceContext)
         val allowWhileIdle = sharedPreferences.getBoolean(
             serviceContext.getString(R.string.shared_preferences_allow_sync_trigger_while_idle),
-            false
+            true
         )
 
         if (PermissionManager(serviceContext).grantedAlarms()) {

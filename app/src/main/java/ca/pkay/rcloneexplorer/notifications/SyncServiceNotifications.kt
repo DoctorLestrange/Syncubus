@@ -60,13 +60,8 @@ class SyncServiceNotifications(var mContext: Context) {
             showFailedNotification(content, notificationId, taskid)
             return
         }
-        if(mReportManager.getFailures() == 0) {
+        mReportManager.recordFailureAndNotify(title, content, notificationId) {
             showFailedNotification(content, notificationId, taskid)
-            mReportManager.lastFailedNotification(notificationId)
-            mReportManager.addToFailureReport(title, content)
-        } else {
-            mReportManager.cancelLastFailedNotification()
-            mReportManager.showFailReport(title, content)
         }
     }
 
@@ -110,14 +105,9 @@ class SyncServiceNotifications(var mContext: Context) {
             showCancelledNotification(content, notificationId, taskid)
             return
         }
-        var title = mContext.getString(R.string.operation_failed_cancelled)
-        if(mReportManager.getFailures() == 0) {
+        val title = mContext.getString(R.string.operation_failed_cancelled)
+        mReportManager.recordFailureAndNotify(title, content, notificationId) {
             showCancelledNotification(content, notificationId, taskid)
-            mReportManager.lastFailedNotification(notificationId)
-            mReportManager.addToFailureReport(title, content)
-        } else {
-            mReportManager.cancelLastFailedNotification()
-            mReportManager.showFailReport(title, content)
         }
     }
 
@@ -164,13 +154,8 @@ class SyncServiceNotifications(var mContext: Context) {
             return
         }
 
-        if(mReportManager.getSucesses() == 0) {
+        mReportManager.recordSuccessAndNotify(title, content, notificationId) {
             showSuccessNotification(title, content, notificationId)
-            mReportManager.lastSuccededNotification(notificationId)
-            mReportManager.addToSuccessReport(title, content)
-        } else {
-            mReportManager.cancelLastSuccededNotification()
-            mReportManager.showSuccessReport(title, content)
         }
     }
     fun showSuccessNotification(title: String, content: String, notificationId: Int) {

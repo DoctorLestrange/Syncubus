@@ -144,10 +144,10 @@ jobs:
             ${{ steps.signing.outputs.signed == 'false' && '> **Warning:** These release APKs are **unsigned** because repository signing secrets (`SYNCUBUS_KEYSTORE_BASE64`, `SYNCUBUS_STORE_PASSWORD`, `SYNCUBUS_KEY_PASSWORD`) were not configured during this build. Android requires APKs to be signed before installation.' || '' }}
 
             ## Downloads
-            - **Most devices (ARM64):** `syncubus_v${{ env.APP_VERSION }}-oss-arm64-v8a-release.apk`
-            - **Older 32-bit ARM:** `syncubus_v${{ env.APP_VERSION }}-oss-armeabi-v7a-release.apk`
-            - **x86 / x86_64:** `syncubus_v${{ env.APP_VERSION }}-oss-x86-release.apk` / `syncubus_v${{ env.APP_VERSION }}-oss-x86_64-release.apk`
-            - **Universal (all ABIs):** `syncubus_v${{ env.APP_VERSION }}-oss-universal-release.apk`
+            - **Most devices (ARM64):** `syncubus_v${{ env.APP_VERSION }}-oss-arm64-v8a-release${{ steps.signing.outputs.signed == 'false' && '-unsigned' || '' }}.apk`
+            - **Older 32-bit ARM:** `syncubus_v${{ env.APP_VERSION }}-oss-armeabi-v7a-release${{ steps.signing.outputs.signed == 'false' && '-unsigned' || '' }}.apk`
+            - **x86 / x86_64:** `syncubus_v${{ env.APP_VERSION }}-oss-x86-release${{ steps.signing.outputs.signed == 'false' && '-unsigned' || '' }}.apk` / `syncubus_v${{ env.APP_VERSION }}-oss-x86_64-release${{ steps.signing.outputs.signed == 'false' && '-unsigned' || '' }}.apk`
+            - **Universal (all ABIs):** `syncubus_v${{ env.APP_VERSION }}-oss-universal-release${{ steps.signing.outputs.signed == 'false' && '-unsigned' || '' }}.apk`
             - **Checksums:** `SHA256SUMS.txt`
           files: |
             app/build/outputs/apk/oss/release/syncubus_v${{ env.APP_VERSION }}-oss-armeabi-v7a-release*.apk

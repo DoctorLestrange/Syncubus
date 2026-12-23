@@ -66,14 +66,21 @@ class ThumbnailsLoadingService : Service() {
                 if (sessionSeq.get() == mySession) stopSelf(startId)
                 return@Thread
             }
-            if (destroyed || sessionSeq.get() != mySession || VaultManager.isLocked(applicationContext)) {
+            val accepted = synchronized(processLock) {
+                if (destroyed || sessionSeq.get() != mySession || VaultManager.isLocked(applicationContext)) {
+                    false
+                } else {
+                    activeProcessRef.set(started)
+                    true
+                }
+            }
+            if (!accepted) {
                 try {
                     started.destroy()
                 } catch (_: Exception) {
                 }
                 return@Thread
             }
-            activeProcessRef.set(started)
             Thread({
                 val buf = ByteArray(4096)
                 try {
@@ -137,10 +144,13 @@ class ThumbnailsLoadingService : Service() {
         const val HIDDEN_PATH = "ca.pkay.rcexplorer.ThumbnailsLoadingService.HIDDEN_PATH"
         const val SERVER_PORT = "ca.pkay.rcexplorer.ThumbnailsLoadingService.PORT"
 
+        private val processLock = Any()
         private val activeProcessRef = AtomicReference<Process?>(null)
 
         fun stopActiveProcess() {
-            val existing = activeProcessRef.getAndSet(null) ?: return
+            val existing = synchronized(processLock) {
+                activeProcessRef.getAndSet(null)
+            } ?: return
             try {
                 existing.destroy()
             } catch (_: Exception) {

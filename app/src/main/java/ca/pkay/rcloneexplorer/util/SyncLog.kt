@@ -27,6 +27,8 @@ object SyncLog {
     const val TYPE_INFO = 1
 
     private const val MAX_LOG_BYTES = 1024L * 1024L // 1 MiB cap
+    private const val MAX_ENTRY_CHARS = 16 * 1024
+    private const val RETAIN_TARGET_BYTES = 512L * 1024L
     private val fileLock = Any()
 
     @JvmStatic
@@ -56,11 +58,18 @@ object SyncLog {
         val log = File(c.filesDir.path, "sync.log")
         try {
             if (log.exists() && log.length() > MAX_LOG_BYTES) {
-                val tailLines = log.readLines(StandardCharsets.UTF_8)
-                    .filter { it.isNotBlank() }
-                    .takeLast(200)
+                val lines = log.readLines(StandardCharsets.UTF_8).filter { it.isNotBlank() }
+                val kept = ArrayDeque<String>()
+                var bytes = 0L
+                for (i in lines.indices.reversed()) {
+                    val line = lines[i]
+                    val lineBytes = line.toByteArray(StandardCharsets.UTF_8).size + 1L
+                    if (bytes + lineBytes > RETAIN_TARGET_BYTES && kept.isNotEmpty()) break
+                    kept.addFirst(line)
+                    bytes += lineBytes
+                }
                 BufferedWriter(OutputStreamWriter(FileOutputStream(log, false), StandardCharsets.UTF_8)).use { writer ->
-                    for (line in tailLines) {
+                    for (line in kept) {
                         writer.write(line)
                         writer.newLine()
                     }
@@ -81,8 +90,8 @@ object SyncLog {
         val now = System.currentTimeMillis()
         try {
             json.put(TIMESTAMP, now)
-            json.put(CONTENT, content)
-            json.put(TITLE, title)
+            json.put(CONTENT, if (content.length > MAX_ENTRY_CHARS) content.substring(0, MAX_ENTRY_CHARS) else content)
+            json.put(TITLE, if (title.length > 512) title.substring(0, 512) else title)
             json.put(TYPE, type)
         } catch (_: JSONException) {
         }

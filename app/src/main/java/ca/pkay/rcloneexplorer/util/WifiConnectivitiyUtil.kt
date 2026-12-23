@@ -46,9 +46,10 @@ class WifiConnectivitiyUtil {
                     val capabilities = connMgr.getNetworkCapabilities(activeNetwork)
                     capabilities ?: return Connection.DISCONNECTED
 
-                    if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-                    ) {
+                    if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        return Connection.DISCONNECTED
+                    }
+                    if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
                         return Connection.CONNECTED
                     }
 

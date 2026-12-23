@@ -24,6 +24,7 @@ import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.FlagsUtil
 import ca.pkay.rcloneexplorer.util.NotificationUtils
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
 
@@ -50,17 +51,10 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
     }
 
     override fun onRcdJobsUpdate(status: SparseArray<RcloneRcd.JobStatusResponse>) {
-        onNotifyUse()
-        if (isShutdown) {
-            FLog.w(TAG, "Unexpected jobs update after service shutdown, reviving service")
-            try {
-                showNotification()
-                isShutdown = false
-            } catch (e: IllegalStateException) {
-                FLog.e(TAG, "Cannot revive RcdService foreground notification from background", e)
-                return
-            }
+        if (isShutdown || rcloneRcd == null || VaultManager.isLocked(applicationContext)) {
+            return
         }
+        onNotifyUse()
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
         val foregroundIntent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(this, 0, foregroundIntent, flags)
@@ -129,6 +123,7 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
         initNanosTimestamp = System.nanoTime()
         FLog.d(TAG, "onCreate: service is being created")
         isShutdown = false
+        activeInstanceRef.set(this)
         notificationManager = NotificationManagerCompat.from(applicationContext)
         setNotificationChannel()
     }
@@ -136,6 +131,12 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         FLog.d(TAG, "onStartCommand: service onStart()")
         if (intent == null || VaultManager.isLocked(applicationContext)) {
+            try {
+                // Satisfy startForegroundService() contract before stopping self.
+                showNotification()
+            } catch (e: IllegalStateException) {
+                FLog.w(TAG, "Could not promote RcdService before immediate stop", e)
+            }
             shutdown()
             @Suppress("DEPRECATION")
             stopForeground(true)
@@ -241,6 +242,7 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
 
     private fun shutdown() {
         FLog.d(TAG, "Service shutting down")
+        activeInstanceRef.compareAndSet(this, null)
         synchronized(availableLock) {
             rcloneRcd?.stopRcd()
             rcloneRcd = null
@@ -306,28 +308,29 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
         return available
     }
 
-    @Synchronized
     fun getLocalRcd(): RcloneRcd? {
-        if (VaultManager.isLocked(applicationContext)) {
-            return null
+        synchronized(availableLock) {
+            if (isShutdown || VaultManager.isLocked(applicationContext)) {
+                return null
+            }
+            var current = rcloneRcd
+            if (current == null || !current.isAlive) {
+                available = false
+                current?.stopRcd()
+                FLog.d(TAG, "Creating rcd process")
+                current = RcloneRcd(applicationContext, this)
+                current.startRcd()
+                rcloneRcd = current
+            } else if (current.hasCrashed()) {
+                available = false
+                current.stopRcd()
+                FLog.d(TAG, "Reviving rclone")
+                current = RcloneRcd(applicationContext, this)
+                current.startRcd()
+                rcloneRcd = current
+            }
+            return current
         }
-        var current = rcloneRcd
-        if (current == null || !current.isAlive) {
-            synchronized(availableLock) { available = false }
-            current?.stopRcd()
-            FLog.d(TAG, "Creating rcd process")
-            current = RcloneRcd(applicationContext, this)
-            current.startRcd()
-            rcloneRcd = current
-        } else if (current.hasCrashed()) {
-            synchronized(availableLock) { available = false }
-            current.stopRcd()
-            FLog.d(TAG, "Reviving rclone")
-            current = RcloneRcd(applicationContext, this)
-            current.startRcd()
-            rcloneRcd = current
-        }
-        return current
     }
 
     private fun setNotificationChannel() {
@@ -357,6 +360,8 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
                         context.startService(stopIntent)
                     } catch (e: IllegalStateException) {
                         FLog.w(TAG, "Unable to send stop intent to RcdService from background", e)
+                        stopActiveProcess()
+                        NotificationManagerCompat.from(context).cancel(PERSISTENT_NOTIFICATION_ID)
                     }
                 }
                 ACTION_PAUSE -> FLog.w(TAG, "Pause not implemented")
@@ -379,5 +384,11 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
         const val ACTION_STOP_FOREGROUND = "ca.pkay.rcloneexplorer.RcdService.StopForeground"
         private const val ALIVE_SECONDS_LOW = 60
         private const val ALIVE_SECONDS_CRITICAL = 30
+        private val activeInstanceRef = AtomicReference<RcdService?>(null)
+
+        @JvmStatic
+        fun stopActiveProcess() {
+            activeInstanceRef.getAndSet(null)?.shutdown()
+        }
     }
 }

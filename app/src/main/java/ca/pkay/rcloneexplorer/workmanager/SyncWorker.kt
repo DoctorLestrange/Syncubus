@@ -38,6 +38,7 @@ import java.io.IOException
 import java.io.InputStreamReader
 import java.io.InterruptedIOException
 import java.util.Random
+import java.util.concurrent.atomic.AtomicInteger
 
 class SyncWorker (private var mContext: Context, workerParams: WorkerParameters): Worker(mContext, workerParams) {
 
@@ -45,6 +46,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         const val TASK_ID = "TASK_ID"
         const val TASK_EPHEMERAL = "TASK_EPHEMERAL"
         private const val TAG = "SyncWorker"
+        private val completionNotificationSeq = AtomicInteger(100_000)
 
         //those Extras do not follow the above schema, because they are exposed to external applications
         //That means shorter values make it easier to use. There is no other technical reason
@@ -64,7 +66,6 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
     // Objects
     private var mRclone = Rclone(mContext)
-    private var mDatabase = DatabaseHandler(mContext)
     private var mNotificationManager = SyncServiceNotifications(mContext)
     private val mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext)
 
@@ -122,9 +123,14 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
         var ephemeralTask: Task? = null
 
-        if(inputData.keyValueMap.containsKey(TASK_ID)){
+        if (inputData.keyValueMap.containsKey(TASK_ID)) {
             val id = inputData.getLong(TASK_ID, -1)
-            ephemeralTask = mDatabase.getTask(id)
+            val db = DatabaseHandler(mContext)
+            ephemeralTask = try {
+                db.getTask(id)
+            } finally {
+                db.close()
+            }
         }
 
         if(inputData.keyValueMap.containsKey(TASK_EPHEMERAL)){
@@ -150,6 +156,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                 Result.failure()
             }
         } finally {
+            mNotificationManager.cancelSyncNotification(ongoingNotificationID)
             unregisterConnectivityReceiver()
         }
     }
@@ -190,14 +197,24 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         if (mTask.title == "") {
             mTitle = mTask.remotePath
         }
-        if(arePreconditionsMet()) {
-            sRcloneProcess = mRclone.sync(
+        if (arePreconditionsMet()) {
+            if (isStopped || failureReason == FAILURE_REASON.CANCELLED) {
+                failureReason = FAILURE_REASON.CANCELLED
+                return
+            }
+            val proc = mRclone.sync(
                 remoteItem,
                 mTask.localPath,
                 mTask.remotePath,
                 mTask.direction,
                 mTask.md5sum
             )
+            sRcloneProcess = proc
+            if (isStopped || failureReason == FAILURE_REASON.CANCELLED) {
+                proc?.destroy()
+                failureReason = FAILURE_REASON.CANCELLED
+                return
+            }
             handleSync(mTitle)
             if (failureReason == FAILURE_REASON.NO_FAILURE) {
                 sendUploadFinishedBroadcast(remoteItem.name, mTask.remotePath)
@@ -288,7 +305,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             return
         }
 
-        val notificationId = System.currentTimeMillis().toInt()
+        val notificationId = completionNotificationSeq.getAndIncrement()
 
         var content = mContext.getString(R.string.operation_failed_unknown, mTitle)
         when (failureReason) {
@@ -462,13 +479,17 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     private fun updateForegroundNotification(notification: Notification?) {
         notification?.let {
             if (!foregroundPromoted) {
-                foregroundPromoted = true
                 val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
                 } else {
                     ForegroundInfo(ongoingNotificationID, it)
                 }
-                setForegroundAsync(info)
+                try {
+                    setForegroundAsync(info).get()
+                    foregroundPromoted = true
+                } catch (e: Exception) {
+                    FLog.w(TAG, "Failed promoting SyncWorker to foreground", e)
+                }
             } else {
                 ca.pkay.rcloneexplorer.util.NotificationUtils.createNotification(mContext, ongoingNotificationID, it)
             }

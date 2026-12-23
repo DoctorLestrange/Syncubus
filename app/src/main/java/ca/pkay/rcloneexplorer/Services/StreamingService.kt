@@ -136,14 +136,21 @@ class StreamingService : Service() {
                 return@Thread
             }
             // Guard against a newer session or onDestroy() racing while rclone.serve() was spawning.
-            if (globalSessionSeq.get() != myGlobalSession) {
+            val accepted = synchronized(processLock) {
+                if (globalSessionSeq.get() != myGlobalSession || VaultManager.isLocked(applicationContext)) {
+                    false
+                } else {
+                    activeProcessRef.set(proc)
+                    true
+                }
+            }
+            if (!accepted) {
                 try {
                     proc.destroy()
                 } catch (_: Exception) {
                 }
                 return@Thread
             }
-            activeProcessRef.set(proc)
             drainStream(proc.inputStream)
             val errTail = StringBuffer()
             val errThread = drainErrorStream(proc.errorStream, errTail)
@@ -219,6 +226,7 @@ class StreamingService : Service() {
         private const val CHANNEL_NAME = "Streaming service"
         private const val PERSISTENT_NOTIFICATION_ID = 179
 
+        private val processLock = Any()
         private val activeProcessRef = AtomicReference<Process?>(null)
         private val lastFailureRef = AtomicReference<FailureInfo?>(null)
         private val globalSessionSeq = AtomicInteger(0)
@@ -229,7 +237,10 @@ class StreamingService : Service() {
         }
 
         fun stopActiveProcess() {
-            val existing = activeProcessRef.getAndSet(null) ?: return
+            val existing = synchronized(processLock) {
+                globalSessionSeq.incrementAndGet()
+                activeProcessRef.getAndSet(null)
+            } ?: return
             try {
                 existing.destroy()
             } catch (_: Exception) {

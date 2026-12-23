@@ -8,7 +8,15 @@ import ca.pkay.rcloneexplorer.Services.TriggerService
 class BootReciever : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent != null && intent.action == Intent.ACTION_BOOT_COMPLETED) {
-            TriggerService(context).queueTrigger()
+            val appCtx = context.applicationContext
+            val pendingResult = goAsync()
+            Thread {
+                try {
+                    TriggerService(appCtx).queueTrigger()
+                } finally {
+                    pendingResult.finish()
+                }
+            }.start()
         }
     }
 }

@@ -37,7 +37,21 @@ class ReportNotifications(var mContext: Context) {
         val NOTIFICATION_LAST_FAIL_ID_PREFERENCE = intPreferencesKey("NOTIFICATION_LAST_FAIL_ID")
         val NOTIFICATION_COUNT_SUCCESS_PREFERENCE = intPreferencesKey("NOTIFICATION_COUNT_SUCCESS")
         val NOTIFICATION_COUNT_FAIL_PREFERENCE = intPreferencesKey("NOTIFICATION_COUNT_FAIL")
-        private val reportLock = Any()
+        private const val MAX_REPORT_LINES = 20
+        private const val MAX_REPORT_CHARS = 4096
+        internal val reportLock = Any()
+    }
+
+    private fun prependBounded(entry: String, existing: String): String {
+        val combinedLines = (entry + existing).lineSequence()
+            .filter { it.isNotBlank() }
+            .take(MAX_REPORT_LINES)
+            .joinToString("\n")
+        return if (combinedLines.length > MAX_REPORT_CHARS) {
+            combinedLines.substring(0, MAX_REPORT_CHARS)
+        } else {
+            combinedLines
+        }
     }
 
     fun lastSuccededNotification(id: Int) {
@@ -56,18 +70,56 @@ class ReportNotifications(var mContext: Context) {
 
     fun addToSuccessReport(title: String, line: String): Pair<String, Int> = synchronized(reportLock) {
         val content = "$title: $line\n"
-        var updated = content
+        var updated = content.trimEnd()
         var count = 1
         runBlocking {
             mContext.dataStore.edit { settings ->
                 val current = settings[NOTIFICATION_CACHE_SUCCESS_PREFERENCE] ?: ""
-                updated = content + current
+                updated = prependBounded(content, current)
                 count = (settings[NOTIFICATION_COUNT_SUCCESS_PREFERENCE] ?: 0) + 1
                 settings[NOTIFICATION_CACHE_SUCCESS_PREFERENCE] = updated
                 settings[NOTIFICATION_COUNT_SUCCESS_PREFERENCE] = count
             }
         }
         Pair(updated, count)
+    }
+
+    fun recordSuccessAndNotify(
+        title: String,
+        line: String,
+        notificationId: Int,
+        showSingle: () -> Unit
+    ) = synchronized(reportLock) {
+        val prefMap = runBlocking { mContext.dataStore.data.first() }
+        val existingCount = prefMap[NOTIFICATION_COUNT_SUCCESS_PREFERENCE]
+            ?: (prefMap[NOTIFICATION_CACHE_SUCCESS_PREFERENCE] ?: "").lines().count { it.isNotBlank() }
+        if (existingCount == 0) {
+            showSingle()
+            lastSuccededNotification(notificationId)
+            addToSuccessReport(title, line)
+        } else {
+            cancelLastSuccededNotification()
+            showSuccessReport(title, line)
+        }
+    }
+
+    fun recordFailureAndNotify(
+        title: String,
+        line: String,
+        notificationId: Int,
+        showSingle: () -> Unit
+    ) = synchronized(reportLock) {
+        val prefMap = runBlocking { mContext.dataStore.data.first() }
+        val existingCount = prefMap[NOTIFICATION_COUNT_FAIL_PREFERENCE]
+            ?: (prefMap[NOTIFICATION_CACHE_FAIL_PREFERENCE] ?: "").lines().count { it.isNotBlank() }
+        if (existingCount == 0) {
+            showSingle()
+            lastFailedNotification(notificationId)
+            addToFailureReport(title, line)
+        } else {
+            cancelLastFailedNotification()
+            showFailReport(title, line)
+        }
     }
 
     fun showSuccessReport(title: String, line: String) {
@@ -102,12 +154,12 @@ class ReportNotifications(var mContext: Context) {
 
     fun addToFailureReport(title: String, line: String): Pair<String, Int> = synchronized(reportLock) {
         val content = "$title: $line\n"
-        var updated = content
+        var updated = content.trimEnd()
         var count = 1
         runBlocking {
             mContext.dataStore.edit { settings ->
                 val current = settings[NOTIFICATION_CACHE_FAIL_PREFERENCE] ?: ""
-                updated = content + current
+                updated = prependBounded(content, current)
                 count = (settings[NOTIFICATION_COUNT_FAIL_PREFERENCE] ?: 0) + 1
                 settings[NOTIFICATION_CACHE_FAIL_PREFERENCE] = updated
                 settings[NOTIFICATION_COUNT_FAIL_PREFERENCE] = count

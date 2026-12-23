@@ -10,14 +10,22 @@ import java.util.concurrent.TimeUnit
 class StatusObject(var mContext: Context){
 
     private val TAG = "StatusObject"
+    private val MAX_ERROR_LIST_SIZE = 50
+    private val MAX_ERROR_TEXT_CHARS = 4096
+
+    @Volatile
     var notificationPercent: Int = 0
+    @Volatile
     var notificationContent: String = ""
+    @Volatile
     var notificationBigText = ArrayList<String>()
     var mErrorList = ArrayList<ErrorObject>()
     var mStats = JSONObject()
     var mLogline = JSONObject()
 
+    @Volatile
     var estimatedAverageSpeed = 0L
+    @Volatile
     var lastItemAverageSpeed = 0L
 
     fun getSpeed(): String {
@@ -79,13 +87,16 @@ class StatusObject(var mContext: Context){
         return ""
     }
 
+    @Synchronized
     fun parseLoglineToStatusObject(logLine: JSONObject) {
         if (logLine.optString("level") == "error") {
             mLogline = logLine
 
             val error = ErrorObject(getErrorObject(), getErrorMessage())
             Log.e(TAG, error.mErrorObject + " - " + error.mErrorMessage)
-            mErrorList.add(error)
+            if (mErrorList.size < MAX_ERROR_LIST_SIZE) {
+                mErrorList.add(error)
+            }
         }
 
         if(logLine.has("stats")) {
@@ -213,6 +224,7 @@ class StatusObject(var mContext: Context){
         }
     }
 
+    @Synchronized
     fun clearObject() {
         notificationPercent = 0
         notificationContent = ""
@@ -220,21 +232,26 @@ class StatusObject(var mContext: Context){
         mLogline = JSONObject()
     }
 
+    @Synchronized
     fun printErrors(){
         mErrorList.forEach {
             Log.e(TAG, it.mErrorObject + " - " + it.mErrorMessage)
         }
     }
 
-    fun getAllErrorMessages(): String{
-        var all = ""
-        mErrorList.forEach {
-            all += it.mErrorMessage + "\n"
-            all += mContext.getString(R.string.status_offendingfile) + it.mErrorObject + "\n"
+    @Synchronized
+    fun getAllErrorMessages(): String {
+        val sb = StringBuilder()
+        val prefix = mContext.getString(R.string.status_offendingfile)
+        for (it in mErrorList) {
+            if (sb.length >= MAX_ERROR_TEXT_CHARS) break
+            sb.append(it.mErrorMessage).append('\n')
+                .append(prefix).append(it.mErrorObject).append('\n')
         }
-        return all
+        return if (sb.length > MAX_ERROR_TEXT_CHARS) sb.substring(0, MAX_ERROR_TEXT_CHARS) else sb.toString()
     }
 
+    @Synchronized
     override fun toString(): String {
         return "StatusObject(getPercentage=${getPercentage()}, getSpeed=${getSpeed()}, getEstimatedAverageSpeed=${getEstimatedAverageSpeed()}, getLastItemAverageSpeed=${getLastItemAverageSpeed()}, getSize=${getSize()}, getTotalSize=${getTotalSize()}, getTransfers=${getTransfers()}, getTotalTransfers=${getTotalTransfers()}, getErrorMessage=${getErrorMessage()}, getDeletions=${getDeletions()})"
     }
