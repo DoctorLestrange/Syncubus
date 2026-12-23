@@ -34,6 +34,8 @@ class GlobalSearchActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_OPEN_REMOTE_NAME = "ca.pkay.rcloneexplorer.GLOBAL_SEARCH_OPEN_REMOTE"
         const val EXTRA_OPEN_REMOTE_PATH = "ca.pkay.rcloneexplorer.GLOBAL_SEARCH_OPEN_PATH"
+        private const val SAVED_FILTER = "saved_search_filter"
+        private const val SAVED_REMOTE = "saved_search_remote"
         private const val DEBOUNCE_MS = 450L
     }
 
@@ -100,6 +102,23 @@ class GlobalSearchActivity : AppCompatActivity() {
         recyclerView.layoutManager = LinearLayoutManager(this)
         recyclerView.adapter = adapter
 
+        if (savedInstanceState != null) {
+            val savedFilterName = savedInstanceState.getString(SAVED_FILTER)
+            if (savedFilterName != null) {
+                currentFilter = try {
+                    RemoteSearchEngine.ItemFilter.valueOf(savedFilterName)
+                } catch (_: IllegalArgumentException) {
+                    RemoteSearchEngine.ItemFilter.BOTH
+                }
+            }
+            selectedRemoteName = savedInstanceState.getString(SAVED_REMOTE)
+            when (currentFilter) {
+                RemoteSearchEngine.ItemFilter.FILES_ONLY -> typeChipGroup.check(R.id.chip_filter_files)
+                RemoteSearchEngine.ItemFilter.FOLDERS_ONLY -> typeChipGroup.check(R.id.chip_filter_folders)
+                RemoteSearchEngine.ItemFilter.BOTH -> typeChipGroup.check(R.id.chip_filter_both)
+            }
+        }
+
         loadRemotes()
         setupListeners()
 
@@ -125,23 +144,33 @@ class GlobalSearchActivity : AppCompatActivity() {
                     id = View.generateViewId()
                     text = getString(R.string.global_search_filter_all)
                     isCheckable = true
-                    isChecked = true
+                    isChecked = selectedRemoteName == null
                     tag = null
                 }
                 remoteChipGroup.addView(allChip)
 
+                var matchedSavedRemote = false
                 allRemotes.forEach { remote ->
+                    val isSelected = remote.name == selectedRemoteName
+                    if (isSelected) matchedSavedRemote = true
                     val chip = Chip(this).apply {
                         id = View.generateViewId()
                         text = remote.displayName
                         isCheckable = true
+                        isChecked = isSelected
                         tag = remote.name
                     }
                     remoteChipGroup.addView(chip)
                 }
+                if (selectedRemoteName != null && !matchedSavedRemote) {
+                    selectedRemoteName = null
+                    allChip.isChecked = true
+                }
 
                 if (allRemotes.isEmpty()) {
                     statusText.setText(R.string.global_search_no_remotes)
+                } else if (searchInput.text.toString().trim().isNotEmpty()) {
+                    triggerSearchNow(searchInput.text.toString())
                 }
             }
         }.start()
@@ -311,6 +340,12 @@ class GlobalSearchActivity : AppCompatActivity() {
         pendingSearch = null
         searchEngine.cancel()
         progressBar.visibility = View.INVISIBLE
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(SAVED_FILTER, currentFilter.name)
+        selectedRemoteName?.let { outState.putString(SAVED_REMOTE, it) }
     }
 
     override fun onDestroy() {

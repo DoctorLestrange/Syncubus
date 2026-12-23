@@ -37,25 +37,29 @@ object ActivityHelper {
     @JvmStatic
     @SuppressLint("CheckResult")
     @Suppress("DEPRECATION")
-    fun tryStartActivityForResult(fragment: Fragment, intent: Intent, requestCode: Int) {
-        try {
+    fun tryStartActivityForResult(fragment: Fragment, intent: Intent, requestCode: Int): Boolean {
+        return try {
             if (!fragment.isAdded) {
                 FLog.w(TAG, "tryStartActivityForResult: fragment is not attached, can't start")
-                return
+                return false
             }
             fragment.startActivityForResult(intent, requestCode)
+            true
         } catch (e: ActivityNotFoundException) {
             fragment.context?.let { showErrorToast(it, intent) }
+            false
         }
     }
 
     @JvmStatic
     @Suppress("DEPRECATION")
-    fun tryStartActivityForResult(activity: Activity, intent: Intent, requestCode: Int) {
-        try {
+    fun tryStartActivityForResult(activity: Activity, intent: Intent, requestCode: Int): Boolean {
+        return try {
             activity.startActivityForResult(intent, requestCode)
+            true
         } catch (e: ActivityNotFoundException) {
             showErrorToast(activity, intent)
+            false
         }
     }
 

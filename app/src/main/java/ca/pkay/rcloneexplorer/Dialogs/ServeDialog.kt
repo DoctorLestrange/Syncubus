@@ -45,6 +45,19 @@ class ServeDialog : DialogFragment() {
             allowRemoteAccess.isChecked = pref.getBoolean(prefKey, false)
         }
 
+        if (savedInstanceState != null) {
+            allowRemoteAccess.isChecked = savedInstanceState.getBoolean("allowRemoteAccess", allowRemoteAccess.isChecked)
+            savedInstanceState.getString("user")?.let { user.setText(it) }
+            val savedProtocol = savedInstanceState.getInt("protocol", -1)
+            if (savedProtocol == R.id.radio_http ||
+                savedProtocol == R.id.radio_dlna ||
+                savedProtocol == R.id.radio_webdav ||
+                savedProtocol == R.id.radio_ftp
+            ) {
+                protocol.check(savedProtocol)
+            }
+        }
+
         view.findViewById<TextInputLayout>(R.id.text_input_layout_user).hint = "Username"
         view.findViewById<TextInputLayout>(R.id.text_input_layout_password).hint = "Password"
 
@@ -72,26 +85,6 @@ class ServeDialog : DialogFragment() {
             outState.putBoolean("allowRemoteAccess", allowRemoteAccess.isChecked)
             val u = user.text.toString()
             if (u.isNotBlank()) outState.putString("user", u)
-            val p = password.text.toString()
-            if (p.isNotBlank()) outState.putString("password", p)
-        }
-    }
-
-    override fun onViewStateRestored(savedInstanceState: Bundle?) {
-        super.onViewStateRestored(savedInstanceState)
-        if (savedInstanceState == null || !::protocol.isInitialized) return
-
-        allowRemoteAccess.isChecked = savedInstanceState.getBoolean("allowRemoteAccess", false)
-        savedInstanceState.getString("user")?.let { user.setText(it) }
-        savedInstanceState.getString("password")?.let { password.setText(it) }
-
-        val savedProtocol = savedInstanceState.getInt("protocol", -1)
-        if (savedProtocol == R.id.radio_http ||
-            savedProtocol == R.id.radio_dlna ||
-            savedProtocol == R.id.radio_webdav ||
-            savedProtocol == R.id.radio_ftp
-        ) {
-            protocol.check(savedProtocol)
         }
     }
 

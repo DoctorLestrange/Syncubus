@@ -40,6 +40,9 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
         private const val SLIDE_ID_ALARMS = "SLIDE_ID_ALARMS"
         private const val SLIDE_ID_SUCCESS = "SLIDE_ID_SUCCESS"
         private const val SLIDE_ID_UPDATECHECK = "SLIDE_ID_UPDATECHECK"
+        private const val SAVED_ALARMS_REQUESTED = "saved_alarms_requested"
+        private const val SAVED_OPT_REQUESTED = "saved_opt_requested"
+        private const val SAVED_NOTIF_REQUESTED = "saved_notif_requested"
 
         fun completedIntro(context: Context): Boolean {
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
@@ -54,7 +57,6 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
     private var color = R.color.intro_color1
 
     override fun onResume() {
-        enableEdgeToEdge()
         super.onResume()
         setImmersiveMode()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -64,7 +66,13 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            mAlarmsRequested = savedInstanceState.getBoolean(SAVED_ALARMS_REQUESTED, false)
+            mOptimizationRequested = savedInstanceState.getBoolean(SAVED_OPT_REQUESTED, false)
+            mNotificationsRequested = savedInstanceState.getBoolean(SAVED_NOTIF_REQUESTED, false)
+        }
         setImmersiveMode()
         showStatusBar(true)
 
@@ -219,6 +227,13 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
     private var mAlarmsRequested = false
     private var mOptimizationRequested = false
     private var mNotificationsRequested = false
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(SAVED_ALARMS_REQUESTED, mAlarmsRequested)
+        outState.putBoolean(SAVED_OPT_REQUESTED, mOptimizationRequested)
+        outState.putBoolean(SAVED_NOTIF_REQUESTED, mNotificationsRequested)
+    }
 
     override fun allowSlideLeave(id: String): Boolean {
         return when(id) {

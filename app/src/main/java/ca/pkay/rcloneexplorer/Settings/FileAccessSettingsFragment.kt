@@ -78,6 +78,7 @@ class FileAccessSettingsFragment : Fragment() {
     }
 
     override fun onDestroy() {
+        safToggleExecutor.shutdown()
         super.onDestroy()
         hostContext = null
     }
@@ -129,24 +130,32 @@ class FileAccessSettingsFragment : Fragment() {
         vcpGrantAllSwitch.setOnCheckedChangeListener { _, isChecked -> setGrantAllEnabled(ctx, isChecked) }
     }
 
+    private val safToggleExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
     private fun setSafEnabled(ctx: Context, isChecked: Boolean) {
         val appContext = ctx.applicationContext
+        val key = getString(R.string.pref_key_enable_saf)
+        PreferenceManager.getDefaultSharedPreferences(appContext)
+            .edit()
+            .putBoolean(key, isChecked)
+            .apply()
         if (isChecked) {
             listView.visibility = View.VISIBLE
             addButtonContainer.visibility = View.VISIBLE
-            Thread { RemoteConfigHelper.enableSaf(appContext) }.start()
         } else {
             listView.visibility = View.GONE
             addButtonContainer.visibility = View.GONE
-            Thread {
+        }
+        safToggleExecutor.execute {
+            val stillEnabled = PreferenceManager.getDefaultSharedPreferences(appContext)
+                .getBoolean(key, false)
+            if (stillEnabled) {
+                RemoteConfigHelper.enableSaf(appContext)
+            } else {
                 rclone?.deleteRemote(SafConstants.SAF_REMOTE_NAME)
                 VaultManager.syncRcloneConfToVault(appContext)
-            }.start()
+            }
         }
-        PreferenceManager.getDefaultSharedPreferences(ctx)
-            .edit()
-            .putBoolean(getString(R.string.pref_key_enable_saf), isChecked)
-            .apply()
     }
 
     private fun setRefreshLa(ctx: Context, isChecked: Boolean) {

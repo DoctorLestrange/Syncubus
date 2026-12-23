@@ -88,17 +88,24 @@ class SharingActivity :
             return
         }
 
+        if (finishIfUnconfigured(rclone)) {
+            return
+        }
         startCopyFromIntent(incoming)
+        startRemotesFragment()
+    }
 
+    private fun finishIfUnconfigured(rclone: Rclone): Boolean {
         if (rclone.isConfigEncrypted() || !rclone.isConfigFileCreated() || rclone.getRemotes().isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle(R.string.app_not_configured)
                 .setMessage(R.string.open_app_to_configure)
                 .setPositiveButton(R.string.ok) { _, _ -> finish() }
+                .setOnCancelListener { finish() }
                 .show()
-        } else {
-            startRemotesFragment()
+            return true
         }
+        return false
     }
 
     private fun startCopyFromIntent(incoming: Intent?) {
@@ -122,17 +129,22 @@ class SharingActivity :
         val toCopy = pendingShareIntent
         if (toCopy != null && !copyStarted) {
             pendingShareIntent = null
+            val rclone = Rclone(this)
+            if (finishIfUnconfigured(rclone)) {
+                return
+            }
             startCopyFromIntent(toCopy)
         }
         if (fragment == null && !isFinishing) {
             val rclone = Rclone(this)
-            if (!rclone.isConfigEncrypted() && rclone.isConfigFileCreated() && rclone.getRemotes().isNotEmpty()) {
+            if (!finishIfUnconfigured(rclone)) {
                 startRemotesFragment()
             }
         }
     }
 
     private fun startRemotesFragment() {
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return
         val remotesFragment = ShareRemotesFragment.newInstance()
         fragment = remotesFragment
         val fm = supportFragmentManager
@@ -229,7 +241,7 @@ class SharingActivity :
                 val baseSafeName = sanitizeFileName(fileName)
                 var outFile = File(cacheDir, baseSafeName)
                 var suffix = 1
-                while (outFile.exists() && synchronized(uploadList) { uploadList.contains(outFile.absolutePath) }) {
+                while (outFile.exists()) {
                     val dot = baseSafeName.lastIndexOf('.')
                     val uniqueName = if (dot > 0) {
                         "${baseSafeName.substring(0, dot)} (${suffix++})${baseSafeName.substring(dot)}"
@@ -282,8 +294,15 @@ class SharingActivity :
 
             mainHandler.post {
                 if (!success) {
+                    synchronized(uploadList) {
+                        for (path in uploadList) {
+                            File(path).delete()
+                        }
+                        uploadList.clear()
+                    }
                     Toasty.error(this, getString(R.string.error_retrieving_files), Toast.LENGTH_LONG, true).show()
                     finish()
+                    return@post
                 }
                 isDataReady = true
             }

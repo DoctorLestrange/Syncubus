@@ -48,6 +48,9 @@ class DynamicRemoteConfigFragment() : Fragment() {
     companion object {
         private const val ARG_PROVIDER_TITLE = "arg_provider_title"
         private const val ARG_OPTION_MAP = "arg_option_map"
+        private const val STATE_OPTION_MAP = "state_option_map"
+        private const val STATE_SHOW_ADVANCED = "state_show_advanced"
+        private const val STATE_OPTION_FILTER = "state_option_filter"
 
         fun newInstance(providerTitle: String, optionMap: HashMap<String, String>? = null): DynamicRemoteConfigFragment {
             return DynamicRemoteConfigFragment().apply {
@@ -67,6 +70,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
     private var rclone: Rclone? = null
 
     private var mFormView: ViewGroup? = null
+    private var mFormContent: LinearLayout? = null
     private var mTitleLabel: TextView? = null
     private var mAuthView: View? = null
     private var mCancelAuthButton: Button? = null
@@ -103,6 +107,15 @@ class DynamicRemoteConfigFragment() : Fragment() {
             mIsEditTask = true
             mOptionMap = HashMap(argMap)
         }
+        if (savedInstanceState != null) {
+            @Suppress("DEPRECATION", "UNCHECKED_CAST")
+            val savedMap = savedInstanceState.getSerializable(STATE_OPTION_MAP) as? HashMap<String, String>
+            if (savedMap != null) {
+                mOptionMap = HashMap(savedMap)
+            }
+            mShowAdvanced = savedInstanceState.getBoolean(STATE_SHOW_ADVANCED, false)
+            mOptionFilter = savedInstanceState.getString(STATE_OPTION_FILTER, "")
+        }
         setHasOptionsMenu(true)
         mContext = context as Context
 
@@ -136,6 +149,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
     ): View? {
         val view = inflater.inflate(R.layout.remote_config_form, container, false)
         mFormView = view.findViewById(R.id.form)
+        mFormContent = view.findViewById(R.id.form_content)
         mTitleLabel = view.findViewById(R.id.labelTitle)
         mAuthView = view.findViewById(R.id.auth_screen)
 
@@ -174,6 +188,13 @@ class DynamicRemoteConfigFragment() : Fragment() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putSerializable(STATE_OPTION_MAP, HashMap(mOptionMap))
+        outState.putBoolean(STATE_SHOW_ADVANCED, mShowAdvanced)
+        outState.putString(STATE_OPTION_FILTER, mOptionFilter)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         mAuthTask?.cancel(true)
@@ -200,14 +221,16 @@ class DynamicRemoteConfigFragment() : Fragment() {
     // Todo: required attribute is not honored (also apply to title!)
     // Todo: hidden attribute is not applied
     private fun setUpForm() {
+        val formContent = mFormContent ?: return
+        if (formContent.size > 1) {
+            formContent.removeViews(1, formContent.size - 1)
+        }
 
-        mFormView?.let { it.removeViews(1, it.size-1) }
-
-
-        (mFormView?.findViewById(R.id.titleCardView) as CardView).visibility = View.VISIBLE
-        if(mOptionFilter.isNotBlank()) {
-            if(!getText(R.string.remote_properties_remote_name).contains(mOptionFilter, true)) {
-                (mFormView?.findViewById(R.id.titleCardView) as CardView).visibility = View.GONE
+        val titleCard = formContent.findViewById<CardView>(R.id.titleCardView)
+        titleCard?.visibility = View.VISIBLE
+        if (mOptionFilter.isNotBlank()) {
+            if (!getText(R.string.remote_properties_remote_name).contains(mOptionFilter, true)) {
+                titleCard?.visibility = View.GONE
             }
         }
 
@@ -304,7 +327,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
 
             val cardContainer = getCard()
             cardContainer.addView(layout)
-            mFormView?.addView(cardContainer)
+            formContent.addView(cardContainer)
         }
     }
     
@@ -350,7 +373,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
     private fun createSpinnerFromExample(option: ProviderOption, hint: String, layout: LinearLayout): View {
 
         val padding = resources.getDimensionPixelOffset(R.dimen.cardPadding)
-        val textinput = TextInputLayout(ContextThemeWrapper(activity, R.style.Widget_MaterialComponents_TextInputLayout_OutlinedBox_ExposedDropdownMenu))
+        val textinput = TextInputLayout(ContextThemeWrapper(mContext, R.style.Widget_MaterialComponents_TextInputLayout_OutlinedBox_ExposedDropdownMenu))
         textinput.hint = hint
         textinput.boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
         textinput.setPadding(0, padding, 0, 0)
@@ -415,7 +438,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
 
 
         // Suffix Container
-        val suffixContainer = TextInputLayout(ContextThemeWrapper(activity, R.style.Widget_MaterialComponents_TextInputLayout_OutlinedBox_ExposedDropdownMenu))
+        val suffixContainer = TextInputLayout(ContextThemeWrapper(mContext, R.style.Widget_MaterialComponents_TextInputLayout_OutlinedBox_ExposedDropdownMenu))
         suffixContainer.boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
         suffixContainer.setPadding(padding, padding, 0, 0)
         suffixContainer.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, 1.3f)
@@ -531,15 +554,19 @@ class DynamicRemoteConfigFragment() : Fragment() {
     }
 
     private fun setUpRemote() {
+        val name: String = mRemoteName?.text?.toString()?.trim().orEmpty()
+        if (name.isEmpty()) {
+            mRemoteName?.error = getString(R.string.remote_name_hint)
+            mRemoteName?.requestFocus()
+            return
+        }
 
         val options = java.util.ArrayList<String>()
-        val name: String = mRemoteName?.text.toString()
         options.add(name)
         options.add(mProviderTitle)
 
-
-        if(mIsEditTask) {
-            if(mUseOauth) {
+        if (mIsEditTask) {
+            if (mUseOauth) {
                 options.add("config_refresh_token")
                 options.add("false")
             }
@@ -556,11 +583,26 @@ class DynamicRemoteConfigFragment() : Fragment() {
             val appCtx = requireContext().applicationContext
             mFinishButton?.isEnabled = false
             Thread({
-                RemoteConfigHelper.updateAndWait(appCtx, options)
+                val ok = RemoteConfigHelper.updateAndWait(appCtx, options)
                 activity?.runOnUiThread {
-                    if (isAdded) {
+                    if (!isAdded) return@runOnUiThread
+                    if (ok) {
+                        es.dmoral.toasty.Toasty.success(
+                            appCtx,
+                            appCtx.getString(R.string.remote_creation_success),
+                            Toast.LENGTH_SHORT,
+                            true
+                        ).show()
                         requireActivity().setResult(android.app.Activity.RESULT_OK)
                         requireActivity().finish()
+                    } else {
+                        mFinishButton?.isEnabled = true
+                        es.dmoral.toasty.Toasty.error(
+                            appCtx,
+                            appCtx.getString(R.string.error_creating_remote),
+                            Toast.LENGTH_SHORT,
+                            true
+                        ).show()
                     }
                 }
             }, "rclone-config-update").start()
@@ -568,19 +610,37 @@ class DynamicRemoteConfigFragment() : Fragment() {
         }
 
         if (mUseOauth) {
+            val form = mFormView ?: return
+            val auth = mAuthView ?: return
+            val rc = rclone ?: return
             mAuthTask = ConfigCreate(
-                options, mFormView!!, mAuthView!!,
-                requireContext(), rclone!!
+                options, form, auth,
+                requireContext(), rc
             ).execute()
         } else {
             val appCtx = requireContext().applicationContext
             mFinishButton?.isEnabled = false
             Thread({
-                RemoteConfigHelper.setupAndWait(appCtx, options)
+                val ok = RemoteConfigHelper.setupAndWait(appCtx, options)
                 activity?.runOnUiThread {
-                    if (isAdded) {
+                    if (!isAdded) return@runOnUiThread
+                    if (ok) {
+                        es.dmoral.toasty.Toasty.success(
+                            appCtx,
+                            appCtx.getString(R.string.remote_creation_success),
+                            Toast.LENGTH_SHORT,
+                            true
+                        ).show()
                         requireActivity().setResult(android.app.Activity.RESULT_OK)
                         requireActivity().finish()
+                    } else {
+                        mFinishButton?.isEnabled = true
+                        es.dmoral.toasty.Toasty.error(
+                            appCtx,
+                            appCtx.getString(R.string.error_creating_remote),
+                            Toast.LENGTH_SHORT,
+                            true
+                        ).show()
                     }
                 }
             }, "rclone-config-create").start()

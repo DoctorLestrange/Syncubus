@@ -59,11 +59,13 @@ class SettingsFragment : Fragment() {
     private fun getImportIntent(): Intent =
         Intent(context, MainActivity::class.java).apply {
             action = MainActivity.MAIN_ACTIVITY_START_IMPORT
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
 
     private fun getExportIntent(): Intent =
         Intent(context, MainActivity::class.java).apply {
             action = MainActivity.MAIN_ACTIVITY_START_EXPORT
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
 
     companion object {

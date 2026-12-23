@@ -260,7 +260,7 @@ class MainActivity : AppCompatActivity(),
             startRemotesFragment()
         }
 
-        if (savedInstanceState == null && intent != null) {
+        if (intent != null) {
             if (bundle != null && bundle.containsKey(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
                 handleOpenRemoteFromSearch(intent)
                 intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)
@@ -294,10 +294,28 @@ class MainActivity : AppCompatActivity(),
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (!VaultManager.isLocked(this) && intent.hasExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
+        if (VaultManager.isLocked(this)) {
+            return
+        }
+        if (intent.hasExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
             handleOpenRemoteFromSearch(intent)
             intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)
             intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_PATH)
+        }
+        when (intent.action) {
+            MAIN_ACTIVITY_START_LOG -> {
+                startLogFragment()
+                navigationView.setCheckedItem(R.id.nav_logs)
+                intent.action = null
+            }
+            MAIN_ACTIVITY_START_IMPORT -> {
+                startConfigImportFlow()
+                intent.action = null
+            }
+            MAIN_ACTIVITY_START_EXPORT -> {
+                startConfigExportFlow()
+                intent.action = null
+            }
         }
     }
 
@@ -346,6 +364,7 @@ class MainActivity : AppCompatActivity(),
         if (MAIN_ACTIVITY_START_LOG == intent?.action) {
             startLogFragment()
             navigationView.setCheckedItem(R.id.nav_logs)
+            intent.action = null
         }
     }
 
@@ -542,11 +561,13 @@ class MainActivity : AppCompatActivity(),
         fragment = fragmentToStart
         val fragmentManager = supportFragmentManager
 
-        repeat(fragmentManager.backStackEntryCount) {
-            fragmentManager.popBackStack()
+        if (!fragmentManager.isStateSaved && !isDestroyed) {
+            repeat(fragmentManager.backStackEntryCount) {
+                fragmentManager.popBackStack()
+            }
         }
 
-        if (!isFinishing) {
+        if (!isFinishing && !isDestroyed) {
             fragmentManager.beginTransaction().replace(R.id.flFragment, fragmentToStart).commitAllowingStateLoss()
         }
     }
@@ -586,11 +607,13 @@ class MainActivity : AppCompatActivity(),
         fragment = remotesFragment
         val fragmentManager = supportFragmentManager
 
-        repeat(fragmentManager.backStackEntryCount) {
-            fragmentManager.popBackStack()
+        if (!fragmentManager.isStateSaved && !isDestroyed) {
+            repeat(fragmentManager.backStackEntryCount) {
+                fragmentManager.popBackStack()
+            }
         }
 
-        if (!isFinishing) {
+        if (!isFinishing && !isDestroyed) {
             fragmentManager.beginTransaction().replace(R.id.flFragment, remotesFragment).commitAllowingStateLoss()
         }
         navigationView.setCheckedItem(R.id.nav_remotes)
@@ -630,6 +653,12 @@ class MainActivity : AppCompatActivity(),
 
     private fun askForConfigPassword() {
         findViewById<View>(R.id.locked_config).visibility = View.VISIBLE
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) {
+            return
+        }
+        if (supportFragmentManager.findFragmentByTag("input dialog") != null) {
+            return
+        }
         InputDialog()
             .setTitle(R.string.config_password_protected)
             .setMessage(R.string.please_enter_password)
@@ -652,7 +681,9 @@ class MainActivity : AppCompatActivity(),
             type = "*/*"
         }
         VaultManager.isExternalFlowActive = true
-        tryStartActivityForResult(this, intent, READ_REQUEST_CODE)
+        if (!tryStartActivityForResult(this, intent, READ_REQUEST_CODE)) {
+            VaultManager.isExternalFlowActive = false
+        }
     }
 
     fun exportConfigFile() {
@@ -660,11 +691,13 @@ class MainActivity : AppCompatActivity(),
         val localTime = date.format(Calendar.getInstance().time)
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "text/*"
+            type = "application/zip"
             putExtra(Intent.EXTRA_TITLE, "${getString(R.string.app_name)}-backup-$localTime.zip")
         }
         VaultManager.isExternalFlowActive = true
-        tryStartActivityForResult(this, intent, WRITE_REQUEST_CODE)
+        if (!tryStartActivityForResult(this, intent, WRITE_REQUEST_CODE)) {
+            VaultManager.isExternalFlowActive = false
+        }
     }
 
     fun requestPermissions() {
@@ -715,8 +748,10 @@ class MainActivity : AppCompatActivity(),
             if (fragmentManager.backStackEntryCount == 0) {
                 startRemote(remoteItem, false)
             } else {
-                repeat(fragmentManager.backStackEntryCount) {
-                    fragmentManager.popBackStack()
+                if (!fragmentManager.isStateSaved && !isDestroyed) {
+                    repeat(fragmentManager.backStackEntryCount) {
+                        fragmentManager.popBackStack()
+                    }
                 }
                 startRemote(remoteItem, true)
             }
@@ -778,8 +813,9 @@ class MainActivity : AppCompatActivity(),
                 try {
                     dbJson = rclone.readDatabaseJson(uri)
                     prefsJson = rclone.readSharedPrefs(uri)
-                    // Parse/validate JSON entries BEFORE overwriting rclone.conf.
-                    JSONObject(dbJson)
+                    // Fully parse/validate DB triggers, tasks, and prefs JSON BEFORE overwriting rclone.conf.
+                    Importer.createTriggerlist(dbJson)
+                    Importer.createTasklist(dbJson)
                     JSONObject(prefsJson)
                     val validRclone = try {
                         rclone.copyConfigFileFromZip(uri)
@@ -958,7 +994,7 @@ class MainActivity : AppCompatActivity(),
                     }
                     AppShortcutsHelper.removeAllAppShortcuts(context)
                     AppShortcutsHelper.populateAppShortcuts(context, rclone.getRemotes().toMutableList())
-                    pinRemotesToDrawer()
+                    refreshPinnedDrawer()
                     if (fragment is RemotesFragment) {
                         startRemotesFragment()
                     }

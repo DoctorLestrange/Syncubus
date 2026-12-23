@@ -45,7 +45,7 @@ class LoadingDialog : DialogFragment() {
                 onNegativeListener?.onNegative()
             }
         } else if (negativeTextId > 0) {
-            builder.setNeutralButton(negativeTextId) { _, _ ->
+            builder.setNegativeButton(negativeTextId) { _, _ ->
                 onNegativeListener?.onNegative()
             }
         }

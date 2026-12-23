@@ -37,6 +37,8 @@ class RemotePropertiesDialog : DialogFragment() {
     private lateinit var hostContext: Context
     private val mainHandler = Handler(Looper.getMainLooper())
     private var authProgressDialog: AlertDialog? = null
+    private var authOptionsDialog: AlertDialog? = null
+    private var manualTokenDialog: AlertDialog? = null
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         arguments?.let {
@@ -65,9 +67,13 @@ class RemotePropertiesDialog : DialogFragment() {
 
         val storageContainer = view.findViewById<View>(R.id.remote_storage_container)
         remoteStorageStats = view.findViewById(R.id.remote_storage_stats)
-        @Suppress("DEPRECATION")
-        if (currentRemote != null && RemoteItem.LOCAL == currentRemote.type) {
-            updateStorageUsage()
+        if (savedInstanceState != null && (storageUsed > 0L || storageTotal > 0L || storageFree > 0L)) {
+            showStorageMetrics()
+        } else {
+            @Suppress("DEPRECATION")
+            if (currentRemote != null && RemoteItem.LOCAL == currentRemote.type) {
+                updateStorageUsage()
+            }
         }
         storageContainer.setOnClickListener { updateStorageUsage() }
 
@@ -141,7 +147,8 @@ class RemotePropertiesDialog : DialogFragment() {
             getString(R.string.remote_auth_option_browser),
             getString(R.string.remote_auth_option_manual)
         )
-        MaterialAlertDialogBuilder(ctx, R.style.RoundedCornersDialog)
+        authOptionsDialog?.dismiss()
+        authOptionsDialog = MaterialAlertDialogBuilder(ctx, R.style.RoundedCornersDialog)
             .setTitle(R.string.remote_auth_dialog_title)
             .setItems(options) { _, which ->
                 when (which) {
@@ -167,7 +174,8 @@ class RemotePropertiesDialog : DialogFragment() {
         }
         container.addView(input)
 
-        MaterialAlertDialogBuilder(ctx, R.style.RoundedCornersDialog)
+        manualTokenDialog?.dismiss()
+        manualTokenDialog = MaterialAlertDialogBuilder(ctx, R.style.RoundedCornersDialog)
             .setTitle(R.string.remote_auth_manual_title)
             .setMessage(R.string.remote_auth_manual_message)
             .setView(container)
@@ -186,7 +194,7 @@ class RemotePropertiesDialog : DialogFragment() {
     private fun startReconnectFlow(remoteItem: RemoteItem, useBrowser: Boolean, manualToken: String?) {
         val ctx = context ?: hostContext
         val appContext = ctx.applicationContext
-        var capturedAuthUrl: String? = null
+        val authUrlRef = java.util.concurrent.atomic.AtomicReference<String?>(null)
 
         remoteAuthStatus?.setText(R.string.remote_auth_starting)
         val progress = MaterialAlertDialogBuilder(ctx, R.style.RoundedCornersDialog)
@@ -209,14 +217,14 @@ class RemotePropertiesDialog : DialogFragment() {
             progress.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
                 isEnabled = false
                 setOnClickListener {
-                    val url = capturedAuthUrl ?: return@setOnClickListener
+                    val url = authUrlRef.get() ?: return@setOnClickListener
                     OauthHelper.launchBrowser(ctx, url)
                 }
             }
             progress.getButton(AlertDialog.BUTTON_NEUTRAL)?.apply {
                 isEnabled = false
                 setOnClickListener {
-                    val url = capturedAuthUrl ?: return@setOnClickListener
+                    val url = authUrlRef.get() ?: return@setOnClickListener
                     OauthHelper.copyAuthUrlToClipboard(ctx, url)
                 }
             }
@@ -227,12 +235,12 @@ class RemotePropertiesDialog : DialogFragment() {
             OauthHelper.reconnectWithOauth(
                 rclone = Rclone(appContext),
                 remoteItem = remoteItem,
-                context = ctx,
+                context = appContext,
                 useBrowser = useBrowser,
                 manualToken = manualToken,
                 callback = object : OauthHelper.ReconnectCallback {
                     override fun onAuthUrl(url: String) {
-                        capturedAuthUrl = url
+                        authUrlRef.set(url)
                         mainHandler.post {
                             if (progress.isShowing) {
                                 progress.setMessage(appContext.getString(R.string.remote_auth_waiting))
@@ -285,11 +293,19 @@ class RemotePropertiesDialog : DialogFragment() {
 
     override fun onDestroyView() {
         try {
-            if (authProgressDialog?.isShowing == true) {
-                authProgressDialog?.dismiss()
-            }
+            if (authOptionsDialog?.isShowing == true) authOptionsDialog?.dismiss()
         } catch (_: Exception) {
         }
+        try {
+            if (manualTokenDialog?.isShowing == true) manualTokenDialog?.dismiss()
+        } catch (_: Exception) {
+        }
+        try {
+            if (authProgressDialog?.isShowing == true) authProgressDialog?.dismiss()
+        } catch (_: Exception) {
+        }
+        authOptionsDialog = null
+        manualTokenDialog = null
         authProgressDialog = null
         super.onDestroyView()
     }

@@ -88,9 +88,13 @@ class TriggerRecyclerViewAdapter(
     }
 
     private fun setIconListener(trigger: Trigger, button: ImageButton) {
-        val db = DatabaseHandler(context)
         trigger.isEnabled = !trigger.isEnabled
-        db.updateTrigger(trigger)
+        val db = DatabaseHandler(context)
+        try {
+            db.updateTrigger(trigger)
+        } finally {
+            db.close()
+        }
         VaultManager.syncTasksToVault(context)
         updateStatusIcon(trigger, button)
 
@@ -138,7 +142,12 @@ class TriggerRecyclerViewAdapter(
 
     fun deleteTrigger(trigger: Trigger) {
         TriggerService(context).cancelTrigger(trigger.id)
-        DatabaseHandler(context).deleteTrigger(trigger.id)
+        val db = DatabaseHandler(context)
+        try {
+            db.deleteTrigger(trigger.id)
+        } finally {
+            db.close()
+        }
         VaultManager.syncTasksToVault(context)
         val index = triggers.indexOf(trigger)
         if (index >= 0) {

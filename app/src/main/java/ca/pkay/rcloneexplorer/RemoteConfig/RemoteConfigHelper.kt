@@ -37,25 +37,25 @@ object RemoteConfigHelper {
     }
 
     @JvmStatic
-    fun updateAndWait(context: Context, options: ArrayList<String>) {
+    fun updateAndWait(context: Context, options: ArrayList<String>): Boolean {
         val rclone = Rclone(context)
         val process = rclone.configUpdate(options)
-        rcloneRun(process, context)
+        return rcloneRun(process, context)
     }
 
     @JvmStatic
-    fun setupAndWait(context: Context, options: ArrayList<String>) {
+    fun setupAndWait(context: Context, options: ArrayList<String>): Boolean {
         val rclone = Rclone(context)
         val process = rclone.configCreate(options)
-        rcloneRun(process, context)
+        return rcloneRun(process, context)
     }
 
-    private fun rcloneRun(process: Process?, context: Context) {
+    private fun rcloneRun(process: Process?, context: Context): Boolean {
         if (process == null) {
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 Toasty.error(context, context.getString(R.string.error_creating_remote), Toast.LENGTH_SHORT, true).show()
             }
-            return
+            return false
         }
         val errDrainer = Thread {
             try {
@@ -92,11 +92,13 @@ object RemoteConfigHelper {
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 Toasty.error(context, context.getString(R.string.error_creating_remote), Toast.LENGTH_SHORT, true).show()
             }
+            return false
         } else {
             VaultManager.syncRcloneConfToVault(context)
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 Toasty.success(context, context.getString(R.string.remote_creation_success), Toast.LENGTH_SHORT, true).show()
             }
+            return true
         }
     }
 

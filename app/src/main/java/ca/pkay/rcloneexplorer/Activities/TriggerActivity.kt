@@ -30,6 +30,7 @@ class TriggerActivity : AppCompatActivity() {
 
     companion object {
         const val ID_EXTRA = "TRIGGER_EDIT_ID"
+        private const val SAVED_TRIGGER_JSON = "saved_trigger_json"
     }
 
     private lateinit var mTrigger: Trigger
@@ -104,7 +105,17 @@ class TriggerActivity : AppCompatActivity() {
                 }
             }
         }
-        mTrigger = loadedTrigger ?: Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)
+        mTrigger = if (savedInstanceState != null) {
+            savedInstanceState.getString(SAVED_TRIGGER_JSON)?.let {
+                try {
+                    Trigger.fromString(it)
+                } catch (_: Exception) {
+                    null
+                }
+            } ?: loadedTrigger ?: Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)
+        } else {
+            loadedTrigger ?: Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)
+        }
         
         val saveButton = findViewById<FloatingActionButton>(R.id.saveButton)
         saveButton.setOnClickListener { saveTrigger() }
@@ -207,6 +218,20 @@ class TriggerActivity : AppCompatActivity() {
         updateUiFromTrigger()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::mTrigger.isInitialized) {
+            outState.putString(SAVED_TRIGGER_JSON, mTrigger.toString())
+        }
+    }
+
+    override fun onDestroy() {
+        if (::dbHandler.isInitialized) {
+            dbHandler.close()
+        }
+        super.onDestroy()
+    }
+
     override fun onSupportNavigateUp(): Boolean {
         finish()
         return true
@@ -265,11 +290,11 @@ class TriggerActivity : AppCompatActivity() {
                 }
             }
 
-            //Todo properly populate the fields
-            for (task in mTaskList) {
-                if (task.id == mTrigger.triggerTarget) {
-                    mTargetDropdown.setSelection(mTaskList.indexOf(task))
-                }
+            val matchingIndex = mTaskList.indexOfFirst { it.id == mTrigger.triggerTarget }
+            if (matchingIndex >= 0) {
+                mTargetDropdown.setSelection(matchingIndex)
+            } else {
+                mTargetDropdown.setSelection(AdapterView.INVALID_POSITION)
             }
         } finally {
             isUpdatingUi = false
@@ -291,9 +316,18 @@ class TriggerActivity : AppCompatActivity() {
             return
         }
 
-        // check if target task is set
+        // check if target task is set and still exists
         if (!checkTaskExistence()) {
             return
+        }
+        if (mTaskList.none { it.id == mTrigger.triggerTarget }) {
+            val selectedPos = mTargetDropdown.selectedItemPosition
+            if (selectedPos in mTaskList.indices) {
+                mTrigger.triggerTarget = mTaskList[selectedPos].id
+            } else {
+                Toasty.error(this, this.resources.getString(R.string.trigger_save_notasks)).show()
+                return
+            }
         }
         if (mTrigger.id == Trigger.TRIGGER_ID_DOESNTEXIST) {
             mTrigger = dbHandler.createTrigger(mTrigger)

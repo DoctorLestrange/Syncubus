@@ -258,8 +258,6 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
             }
             true
         }
-        popupMenu.show()
-
         popupMenu.menu.findItem(R.id.action_pin).setTitle(
             if (remoteItem.isPinned) R.string.unpin_from_the_top else R.string.pin_to_the_top
         )
@@ -269,6 +267,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
         popupMenu.menu.findItem(R.id.action_favorite).setTitle(
             if (remoteItem.isDrawerPinned) R.string.unpin_from_drawer else R.string.pin_to_drawer
         )
+        popupMenu.show()
     }
 
     private fun refreshRemotes() {
@@ -295,7 +294,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
 
     private fun showRemotePropertiesDialog(remoteItem: RemoteItem) {
         val ctx = activity ?: return
-        if (!isAdded) return
+        if (!isAdded || childFragmentManager.isStateSaved) return
         val dialog = RemotePropertiesDialog.newInstance(remoteItem, ActivityHelper.isDarkTheme(ctx))
         dialog.show(childFragmentManager, "remote properties")
     }
@@ -412,7 +411,8 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
             .setView(remoteNameEdit)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.select) { _, _ ->
-                val displayName = remoteNameEdit.text.toString()
+                val displayName = remoteNameEdit.text.toString().trim()
+                if (displayName.isEmpty()) return@setPositiveButton
                 val renamedRemotes = HashSet(
                     pref.getStringSet(getString(R.string.pref_key_renamed_remotes), emptySet()).orEmpty()
                 )
@@ -422,6 +422,9 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
                     .putStringSet(getString(R.string.pref_key_renamed_remotes), renamedRemotes)
                     .apply()
                 remoteItem.displayName = displayName
+                if (remoteItem.isDrawerPinned) {
+                    pinToDrawerListener?.addRemoteToNavDrawer()
+                }
                 refreshRemotes()
             }
             .show()
@@ -462,8 +465,9 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
                             pinToDrawerListener?.removeRemoteFromNavDrawer()
                         }
 
+                        remotes.remove(remoteItem)
                         recyclerViewAdapter?.removeItem(remoteItem)
-                        if (rclone.getRemotes().isEmpty()) {
+                        if (isAdded && rclone.getRemotes().isEmpty()) {
                             refreshFragment()
                         }
                     }

@@ -49,6 +49,7 @@ import java.util.Collections
 import java.util.Stack
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicInteger
 
 class RemoteFolderPickerFragment :
     Fragment(),
@@ -88,6 +89,7 @@ class RemoteFolderPickerFragment :
 
     private var mSelectedFolderCallback: FolderSelectorCallback? = null
     private var mInitialPath: String = ""
+    private val fetchGeneration = AtomicInteger(0)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val backgroundTaskBroadcastReceiver = object : BroadcastReceiver() {
@@ -133,9 +135,10 @@ class RemoteFolderPickerFragment :
 
         remote = argsRemote
         remoteName = argsRemote.name
+        mInitialPath = arguments?.getString(ARG_INITIAL_PATH).orEmpty()
 
         if (savedInstanceState == null) {
-            directoryObject.setPath("//$remoteName")
+            directoryObject.setPath(if (mInitialPath.isNotEmpty() && mInitialPath != "/") mInitialPath else "//$remoteName")
         } else {
             val path = savedInstanceState.getString(SAVED_PATH) ?: return
             directoryObject.setPath(path)
@@ -217,18 +220,23 @@ class RemoteFolderPickerFragment :
         }
 
         val fab = view.findViewById<FloatingActionButton>(R.id.selectFloatingButton)
-        val activityRef = ctx as FragmentActivity
-        originalToolbarTitle = activityRef.title.toString()
+        val activityRef = activity
+        originalToolbarTitle = activityRef?.title?.toString().orEmpty()
         setTitle()
-        breadcrumbView = activityRef.findViewById<BreadcrumbView>(R.id.breadcrumb_view)?.apply {
+        breadcrumbView = activityRef?.findViewById<BreadcrumbView>(R.id.breadcrumb_view)?.apply {
             setOnClickListener(this@RemoteFolderPickerFragment)
             visibility = View.VISIBLE
             clearCrumbs()
-            if (mInitialPath.isNotEmpty()) {
-                directoryObject.setPath(mInitialPath)
+            if (mInitialPath.isNotEmpty() && mInitialPath != "/") {
+                if (savedInstanceState == null) {
+                    directoryObject.setPath(mInitialPath)
+                }
                 buildBreadCrumbsFromPath(currentRemote.displayName + directoryObject.currentPath)
             } else {
-                addCrumb(currentRemote.displayName, "//")
+                addCrumb(currentRemote.displayName, "//$remoteName")
+                if (savedInstanceState != null && directoryObject.currentPath != "//$remoteName") {
+                    buildBreadCrumbsFromPath(directoryObject.currentPath)
+                }
             }
         }
 
@@ -237,18 +245,18 @@ class RemoteFolderPickerFragment :
             searchClicked()
         }
 
-        mSelectedFolderCallback?.let { cb ->
-            fab.setOnClickListener {
-                val rootPrefix = "//$remoteName"
-                val cur = directoryObject.currentPath
-                val target = when {
-                    cur.isEmpty() || cur == rootPrefix -> "/"
-                    cur.startsWith("$rootPrefix/") -> "/${cur.removePrefix("$rootPrefix/")}"
-                    else -> "/${cur.trimStart('/')}"
-                }
-                cb.selectFolder(target)
-                exitFragment()
+        fab.setOnClickListener {
+            val rootPrefix = "//$remoteName"
+            val cur = directoryObject.currentPath
+            val target = when {
+                cur.isEmpty() || cur == rootPrefix -> "/"
+                cur.startsWith("$rootPrefix/") -> "/${cur.removePrefix("$rootPrefix/")}"
+                else -> "/${cur.trimStart('/')}"
             }
+            val result = Bundle().apply { putString(RESULT_PATH, target) }
+            parentFragmentManager.setFragmentResult(REQUEST_KEY_PICK_FOLDER, result)
+            mSelectedFolderCallback?.selectFolder(target)
+            exitFragment()
         }
         return view
     }
@@ -291,10 +299,21 @@ class RemoteFolderPickerFragment :
         if (root == path) return
         pathStack.clear()
         pathStack.push(root)
-        var index = 0
-        while (path.indexOf("/", index).also { index = it } > 0) {
-            pathStack.push(path.substring(0, index))
-            index++
+        val trimmed = path.trimEnd('/')
+        var index = when {
+            trimmed.startsWith("$root/") -> root.length + 1
+            trimmed.startsWith("//") -> 2
+            trimmed.startsWith("/") -> 1
+            else -> 0
+        }
+        while (index < trimmed.length) {
+            val slash = trimmed.indexOf("/", index)
+            if (slash < 0) break
+            val segment = trimmed.substring(0, slash)
+            if (segment != "/" && segment != "//" && segment != root) {
+                pathStack.push(segment)
+            }
+            index = slash + 1
         }
     }
 
@@ -343,8 +362,11 @@ class RemoteFolderPickerFragment :
 
     private fun exitFragment() {
         breadcrumbView?.clearCrumbs()
+        breadcrumbView?.visibility = View.GONE
         (hostContext as? FragmentActivity)?.title = originalToolbarTitle
-        activity?.supportFragmentManager?.beginTransaction()?.remove(this)?.commit()
+        if (!parentFragmentManager.isStateSaved) {
+            parentFragmentManager.popBackStack()
+        }
     }
 
     private fun showSFTPgoToDialog() {
@@ -427,13 +449,27 @@ class RemoteFolderPickerFragment :
 
     override fun onPositive(tag: String?, input: String) {
         val currentRemote = remote ?: return
-        if (input.isBlank()) return
+        if (!::rclone.isInitialized) return
+        val trimmed = input.trim()
+        if (trimmed.isEmpty() || trimmed == "." || trimmed == "..") return
         val newDir = if (directoryObject.currentPath == "//${currentRemote.name}") {
-            input
+            trimmed
         } else {
-            "${directoryObject.currentPath}/$input"
+            "${directoryObject.currentPath}/$trimmed"
         }
-        executor.execute { rclone.makeDirectory(currentRemote, newDir) }
+        executor.execute {
+            val ok = rclone.makeDirectory(currentRemote, newDir)
+            mainHandler.post {
+                val ctx = context ?: return@post
+                if (ok) {
+                    Toasty.success(ctx, getString(R.string.make_directory_success), Toast.LENGTH_SHORT, true).show()
+                    fetchDirectoryFuture?.cancel(true)
+                    fetchDirectoryContent(true)
+                } else {
+                    Toasty.error(ctx, getString(R.string.error_mkdir), Toast.LENGTH_SHORT, true).show()
+                }
+            }
+        }
     }
 
     override fun onPositiveButtonClick(sortById: Int, sortOrderId: Int) {
@@ -536,10 +572,17 @@ class RemoteFolderPickerFragment :
 
     override fun onDetach() {
         super.onDetach()
+        fetchGeneration.incrementAndGet()
         fetchDirectoryFuture?.cancel(true)
         (hostContext as? FragmentActivity)?.title = originalToolbarTitle
         breadcrumbView?.clearCrumbs()
         breadcrumbView?.visibility = View.GONE
+        val ctx = hostContext
+        val listener = prefChangeListener
+        if (listener != null && ctx != null) {
+            PreferenceManager.getDefaultSharedPreferences(ctx)
+                .unregisterOnSharedPreferenceChangeListener(listener)
+        }
         prefChangeListener = null
         hostContext = null
     }
@@ -657,12 +700,17 @@ class RemoteFolderPickerFragment :
 
     private fun fetchDirectoryContent(silentFetch: Boolean) {
         val currentRemote = remote ?: return
+        if (!::rclone.isInitialized) return
         val path = directoryObject.currentPath
         val rootFlag = startAtRoot
+        val gen = fetchGeneration.incrementAndGet()
         swipeRefreshLayout?.isRefreshing = true
         fetchDirectoryFuture = executor.submit {
             val fileItems = rclone.getDirectoryContent(currentRemote, path, rootFlag)
             mainHandler.post {
+                if (gen != fetchGeneration.get() || !isAdded || view == null) {
+                    return@post
+                }
                 swipeRefreshLayout?.isRefreshing = false
                 val ctx = context ?: run {
                     FLog.w(TAG, "FetchDirectoryContent/onPostExecute: discarding refresh")
@@ -696,6 +744,9 @@ class RemoteFolderPickerFragment :
     companion object {
         private const val TAG = "FileExplorerFragment"
         private const val ARG_REMOTE = "remote_param"
+        private const val ARG_INITIAL_PATH = "initial_path_param"
+        const val REQUEST_KEY_PICK_FOLDER = "syncubus_pick_folder"
+        const val RESULT_PATH = "picked_path"
         private const val SHARED_PREFS_SORT_ORDER = "ca.pkay.rcexplorer.sort_order"
         private const val SAVED_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_PATH"
         private const val SAVED_CONTENT = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_CONTENT"
@@ -712,7 +763,10 @@ class RemoteFolderPickerFragment :
             initialPath: String
         ): RemoteFolderPickerFragment =
             RemoteFolderPickerFragment().apply {
-                arguments = Bundle().apply { putParcelable(ARG_REMOTE, remoteItem) }
+                arguments = Bundle().apply {
+                    putParcelable(ARG_REMOTE, remoteItem)
+                    putString(ARG_INITIAL_PATH, initialPath)
+                }
                 setSelectedFolderCallback(fsc)
                 setInitialPath(initialPath)
             }

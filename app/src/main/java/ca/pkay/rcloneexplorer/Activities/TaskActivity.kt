@@ -44,6 +44,8 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
 
     private var existingTask: Task? = null
     private var remotePathHolder = ""
+    private var lastSelectedRemotePos = -1
+    private var isRestoringState = false
 
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -129,13 +131,43 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
             }
         }
 
+        isRestoringState = savedInstanceState != null
+        supportFragmentManager.setFragmentResultListener(
+            RemoteFolderPickerFragment.REQUEST_KEY_PICK_FOLDER,
+            this
+        ) { _, bundle ->
+            bundle.getString(RemoteFolderPickerFragment.RESULT_PATH)?.let { picked ->
+                selectFolder(picked)
+            }
+        }
+        supportFragmentManager.addOnBackStackChangedListener {
+            val pickerOpen = supportFragmentManager.findFragmentByTag("FILE_EXPLORER_FRAGMENT_TAG") != null
+            fab.visibility = if (pickerOpen) View.GONE else View.VISIBLE
+        }
+        if (supportFragmentManager.findFragmentByTag("FILE_EXPLORER_FRAGMENT_TAG") != null) {
+            fab.visibility = View.GONE
+        }
+
         findViewById<TextView>(R.id.task_title_textfield).text = existingTask?.title
         switchWifi.isChecked = existingTask?.wifionly ?: false
         switchMD5sum.isChecked = existingTask?.md5sum ?: false
         prepareSyncDirectionDropdown()
         prepareLocal()
-        prepareRemote()
+        prepareRemote(savedInstanceState)
 
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(SAVED_REMOTE_PATH_HOLDER, remotePathHolder)
+        outState.putInt(SAVED_REMOTE_SPINNER_POS, remoteDropdown.selectedItemPosition)
+    }
+
+    override fun onDestroy() {
+        if (::dbHandler.isInitialized) {
+            dbHandler.close()
+        }
+        super.onDestroy()
     }
 
     private val remoteItems: Array<String?>
@@ -244,14 +276,22 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
                 }
             }
     }
-    private fun prepareRemote() {
+    private fun prepareRemote(savedInstanceState: Bundle?) {
 
-        remotePathHolder = existingTask?.remotePath ?: ""
+        remotePathHolder = savedInstanceState?.getString(SAVED_REMOTE_PATH_HOLDER)
+            ?: existingTask?.remotePath.orEmpty()
         remoteDropdown.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, remoteItems)
 
-        if (existingTask != null) {
+        if (savedInstanceState != null) {
+            val savedPos = savedInstanceState.getInt(SAVED_REMOTE_SPINNER_POS, -1)
+            if (savedPos in remoteItems.indices) {
+                lastSelectedRemotePos = savedPos
+                remoteDropdown.setSelection(savedPos)
+            }
+        } else if (existingTask != null) {
             for ((i, remote) in remoteItems.withIndex()) {
                 if (remote == existingTask!!.remoteId) {
+                    lastSelectedRemotePos = i
                     remoteDropdown.setSelection(i)
                 }
             }
@@ -259,12 +299,22 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
 
         remoteDropdown.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parentView: AdapterView<*>?, selectedItemView: View?, position: Int, id: Long) {
-                remotePath.setText("")
-                val remotename = remoteDropdown.selectedItem?.toString() ?: return
-                if(existingTask?.remoteId.equals(remotename)) {
-                    remotePath.setText(remotePathHolder)
+                if (isRestoringState && position == lastSelectedRemotePos) {
+                    isRestoringState = false
+                    if (remotePathHolder.isNotEmpty() && remotePath.text.isEmpty()) {
+                        remotePath.setText(remotePathHolder)
+                    }
+                    return
                 }
-
+                isRestoringState = false
+                if (lastSelectedRemotePos == -1 || position != lastSelectedRemotePos) {
+                    lastSelectedRemotePos = position
+                    remotePath.setText("")
+                    val remotename = remoteDropdown.selectedItem?.toString() ?: return
+                    if (existingTask?.remoteId == remotename) {
+                        remotePath.setText(remotePathHolder)
+                    }
+                }
             }
 
             override fun onNothingSelected(parentView: AdapterView<*>?) {}
@@ -279,7 +329,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
             val selectedName = remoteDropdown.selectedItem?.toString()
             val remoteItem = selectedName?.let { rcloneInstance.getRemoteItemFromName(it) }
             if (remoteItem != null) {
-                startRemotePicker(remoteItem, "/")
+                startRemotePicker(remoteItem, "//${remoteItem.name}")
             } else {
                 Toasty.error(this, getString(R.string.remote_not_found)).show()
             }
@@ -328,6 +378,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
         const val ID_EXTRA = "TASK_EDIT_ID"
         const val REQUEST_CODE_FP_LOCAL = 500
         const val REQUEST_CODE_FP_REMOTE = 444
-
+        private const val SAVED_REMOTE_PATH_HOLDER = "saved_remote_path_holder"
+        private const val SAVED_REMOTE_SPINNER_POS = "saved_remote_spinner_pos"
     }
 }

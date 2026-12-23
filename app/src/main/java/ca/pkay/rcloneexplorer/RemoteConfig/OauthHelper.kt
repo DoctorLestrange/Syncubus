@@ -117,9 +117,24 @@ object OauthHelper {
         oauthProcessToken.acquire(runner)
     }
 
+    private val activeExternalFlows = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private fun enterExternalFlow() {
+        activeExternalFlows.incrementAndGet()
+        VaultManager.isExternalFlowActive = true
+    }
+
+    private fun leaveExternalFlow() {
+        if (activeExternalFlows.decrementAndGet() <= 0) {
+            activeExternalFlows.set(0)
+            VaultManager.isExternalFlowActive = false
+        }
+    }
+
     @JvmStatic
     fun cancelPending() {
         oauthProcessToken.forceRelease()
+        activeExternalFlows.set(0)
         VaultManager.isExternalFlowActive = false
     }
 
@@ -139,7 +154,7 @@ object OauthHelper {
     @JvmStatic
     fun createOptionsWithOauth(options: ArrayList<String>, rclone: Rclone, context: Context): Boolean {
         oauthProcessToken.forceRelease()
-        VaultManager.isExternalFlowActive = true
+        enterExternalFlow()
 
         return try {
             val process = rclone.configCreate(options) ?: return false
@@ -159,7 +174,7 @@ object OauthHelper {
             }
             ok
         } finally {
-            VaultManager.isExternalFlowActive = false
+            leaveExternalFlow()
         }
     }
 
@@ -178,7 +193,7 @@ object OauthHelper {
     ) {
         val appCtx = context.applicationContext
         oauthProcessToken.forceRelease()
-        VaultManager.isExternalFlowActive = true
+        enterExternalFlow()
 
         val process = try {
             rclone.reconnectRemoteOauth(remoteItem, useBrowser, manualToken)
@@ -187,7 +202,7 @@ object OauthHelper {
             null
         }
         if (process == null) {
-            VaultManager.isExternalFlowActive = false
+            leaveExternalFlow()
             callback.onComplete(false, "Could not start rclone reconnect")
             return
         }
@@ -377,7 +392,7 @@ object OauthHelper {
                 stdin.close()
             } catch (_: Exception) {
             }
-            VaultManager.isExternalFlowActive = false
+            leaveExternalFlow()
         }
 
         val errMsg = synchronized(errorLock) {

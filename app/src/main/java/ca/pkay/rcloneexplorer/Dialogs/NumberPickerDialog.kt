@@ -51,6 +51,12 @@ class NumberPickerDialog : DialogFragment() {
         val adapter = ArrayAdapter(hostContext, R.layout.spinner_dropdown_item, options)
         adapter.setDropDownViewResource(R.layout.spinner_dropdown_item)
         spinner.adapter = adapter
+        if (savedInstanceState != null) {
+            val savedPos = savedInstanceState.getInt(SAVED_UNIT_POS, 0)
+            if (savedPos in options.indices) {
+                spinner.setSelection(savedPos)
+            }
+        }
 
         builder.setPositiveButton(R.string.select) { _, _ -> valueSelected() }
         builder.setTitle(titleId)
@@ -64,6 +70,9 @@ class NumberPickerDialog : DialogFragment() {
         outState.putInt(SAVED_OPTION_UNITS, optionUnits)
         if (::numberPicker.isInitialized) {
             outState.putInt(SAVED_SET_VALUE, numberPicker.value)
+        }
+        if (::spinner.isInitialized) {
+            outState.putInt(SAVED_UNIT_POS, spinner.selectedItemPosition)
         }
     }
 
@@ -113,5 +122,6 @@ class NumberPickerDialog : DialogFragment() {
         private const val SAVED_TITLE = "ca.pkay.rcexplorer.NumberPickerDialog.TITLE"
         private const val SAVED_OPTION_UNITS = "ca.pkay.rcexplorer.NumberPickerDialog.OPTION_UNITS"
         private const val SAVED_SET_VALUE = "ca.pkay.rcexplorer.NumberPickerDialog.SET_VALUE"
+        private const val SAVED_UNIT_POS = "ca.pkay.rcexplorer.NumberPickerDialog.UNIT_POS"
     }
 }

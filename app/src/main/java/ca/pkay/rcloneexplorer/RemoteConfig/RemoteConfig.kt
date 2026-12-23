@@ -26,7 +26,9 @@ import org.json.JSONException
 class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
 
     private val OUTSTATE_TITLE = "ca.pkay.rcexplorer.remoteConfig.TITLE"
+    private val OUTSTATE_PROVIDER = "ca.pkay.rcexplorer.remoteConfig.PROVIDER"
     private var mFragment: Fragment? = null
+    private var mCurrentProviderName: String? = null
     private lateinit var mSearchBar: SearchView
     private var mSearchIcon: MenuItem? = null
 
@@ -69,6 +71,7 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
             if (title != null) {
                 supportActionBar?.title = title
             }
+            mCurrentProviderName = savedInstanceState.getString(OUTSTATE_PROVIDER)
         } else {
             val shouldEdit = intent.getStringExtra(CONFIG_EDIT_TARGET)
             var startedEdit = false
@@ -80,6 +83,7 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
                         val type = config["type"]
                         val provider = if (type != null) rclone.getProvider(type) else null
                         if (provider != null) {
+                            mCurrentProviderName = provider.name
                             mFragment = DynamicRemoteConfigFragment.newInstance(provider.name, config)
                             fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "new config")
                             fragmentTransaction.commit()
@@ -89,7 +93,7 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
                             Toasty.error(this, getString(R.string.dynamic_config_unknown_error), Toast.LENGTH_LONG, true).show()
                         }
                     } catch (e: JSONException) {
-                        throw RuntimeException(e)
+                        Toasty.error(this, getString(R.string.dynamic_config_unknown_error), Toast.LENGTH_LONG, true).show()
                     }
                 }
             }
@@ -138,6 +142,8 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
             mSearchBar.requestFocusFromTouch()
             mSearchIcon?.isVisible = false
         } else {
+            mSearchBar.setQuery("", false)
+            mSearchBar.clearFocus()
             mSearchBar.visibility = View.GONE
             mSearchIcon?.isVisible = true
         }
@@ -162,6 +168,7 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
                 outState.putString(OUTSTATE_TITLE, title.toString())
             }
         }
+        mCurrentProviderName?.let { outState.putString(OUTSTATE_PROVIDER, it) }
     }
     override fun onSupportNavigateUp(): Boolean {
         handleBackAction()
@@ -180,11 +187,7 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
             if ((mFragment as DynamicRemoteConfigFragment).isEditConfig()) {
                 finish()
             } else {
-                var title: String? = null
-                if (supportActionBar != null) {
-                    title = supportActionBar!!.title.toString()
-                }
-                startProviderlist(title)
+                startProviderlist(mCurrentProviderName)
             }
         } else {
             startProviderlist()
@@ -193,6 +196,7 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
 
     override fun onProviderSelected(provider: Provider) {
         toggleSearch(false)
+        mCurrentProviderName = provider.name
         mFragment = DynamicRemoteConfigFragment.newInstance(provider.name)
         startConfig(provider)
     }

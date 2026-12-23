@@ -26,6 +26,7 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import ca.pkay.rcloneexplorer.workmanager.SyncWorker.Companion.EXTRA_TASK_ID
@@ -163,7 +164,18 @@ class TasksRecyclerViewAdapter(
                 R.id.action_edit_task -> editTask(task)
                 R.id.action_copy_task -> copyTask(task)
                 R.id.action_delete_task -> {
-                    DatabaseHandler(context).deleteTask(task.id)
+                    val db = DatabaseHandler(context)
+                    val triggerIds = try {
+                        val matching = db.allTrigger.filter { it.triggerTarget == task.id }.map { it.id }
+                        db.deleteTask(task.id)
+                        matching
+                    } finally {
+                        db.close()
+                    }
+                    val triggerService = TriggerService(context)
+                    for (tid in triggerIds) {
+                        triggerService.cancelTrigger(tid)
+                    }
                     VaultManager.syncTasksToVault(context)
                     removeItem(task)
                 }

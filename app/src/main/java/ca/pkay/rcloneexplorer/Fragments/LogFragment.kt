@@ -38,6 +38,11 @@ class LogFragment : Fragment() {
         fragmentView?.let { populateLogs(it) }
     }
 
+    override fun onDestroyView() {
+        fragmentView = null
+        super.onDestroyView()
+    }
+
     private fun populateLogs(v: View) {
         val c = v.context
         val recyclerView = v.findViewById<RecyclerView>(R.id.log_list)

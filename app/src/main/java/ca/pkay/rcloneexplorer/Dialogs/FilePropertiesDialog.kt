@@ -112,7 +112,6 @@ class FilePropertiesDialog : DialogFragment() {
         outState.putBoolean(SAVED_SHOW_HASH, showHash)
         md5String?.let { outState.putString(SAVED_MD5, it) }
         sha1String?.let { outState.putString(SAVED_SHA1, it) }
-        cancelTasks()
     }
 
     fun setFile(fileItem: FileItem?): FilePropertiesDialog {

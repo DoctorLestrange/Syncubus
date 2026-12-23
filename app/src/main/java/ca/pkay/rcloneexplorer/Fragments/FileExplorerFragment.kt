@@ -37,6 +37,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -66,6 +67,7 @@ import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FileExplorerRecyclerViewAdapt
 import ca.pkay.rcloneexplorer.Services.StreamingService
 import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
 import ca.pkay.rcloneexplorer.search.RemoteSearchEngine
+import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivityForResult
@@ -438,11 +440,12 @@ class FileExplorerFragment : Fragment(),
                 .create()
         )
 
-        val fragmentActivity = viewContext as? FragmentActivity
+        val fragmentActivity = activity
         breadcrumbView = fragmentActivity?.findViewById(R.id.breadcrumb_view)
         breadcrumbView?.apply {
             setOnClickListener(this@FileExplorerFragment)
             visibility = View.VISIBLE
+            clearCrumbs()
             val crumbTitle = currentRemote.displayName ?: remoteName
             addCrumb(crumbTitle, "//$remoteName")
             if (savedInstanceState != null && dir.currentPath != "//$remoteName") {
@@ -582,6 +585,8 @@ class FileExplorerFragment : Fragment(),
                 title = getString(R.string.select_destination)
                 findViewById<View>(R.id.move_bar)?.visibility = View.VISIBLE
             }
+            showCancelButtonInToolbar()
+            setOptionsMenuVisibility(false)
             fab?.hide()
             fab?.visibility = View.INVISIBLE
             setFabBehaviour(false)
@@ -621,17 +626,23 @@ class FileExplorerFragment : Fragment(),
         pathStack.clear()
         pathStack.push(root)
 
-        var index = if (path.startsWith("/")) 1 else 0
-        while (index < path.length) {
-            index = path.indexOf("/", index)
-            if (index < 0) break
-            if (index > 0) {
-                val segment = path.substring(0, index)
-                if (segment != "/") {
+        val trimmed = path.trimEnd('/')
+        var index = when {
+            trimmed.startsWith("$root/") -> root.length + 1
+            trimmed.startsWith("//") -> 2
+            trimmed.startsWith("/") -> 1
+            else -> 0
+        }
+        while (index < trimmed.length) {
+            val slash = trimmed.indexOf("/", index)
+            if (slash < 0) break
+            if (slash > 0) {
+                val segment = trimmed.substring(0, slash)
+                if (segment != "/" && segment != "//" && segment != root) {
                     pathStack.push(segment)
                 }
             }
-            index++
+            index = slash + 1
         }
     }
 
@@ -730,7 +741,7 @@ class FileExplorerFragment : Fragment(),
 
         httpServe.isVisible = setVisible
         selectAll.isVisible = setVisible || !isInMoveMode
-        if (!currentRemote.isCrypt) {
+        if (currentRemote.hasLinkSupport()) {
             link.isVisible = setVisible
         }
         if (currentRemote.hasTrashCan()) {
@@ -1223,11 +1234,11 @@ class FileExplorerFragment : Fragment(),
             moveStartPath = null
             return
         }
-        val oldPath = list[0].path
-        val index = oldPath.lastIndexOf(list[0].name)
-        val path2 = if (index > 0) oldPath.substring(0, index - 1) else "//$remoteName"
         for (moveItem in list) {
-            EphemeralTaskManager.queueMove(ctx, currentRemote, dir.currentPath, moveItem, path2)
+            val oldPath = moveItem.path
+            val slash = oldPath.lastIndexOf('/')
+            val oldParent = if (slash > 0) oldPath.substring(0, slash) else "//$remoteName"
+            EphemeralTaskManager.queueMove(ctx, currentRemote, dir.currentPath, moveItem, oldParent)
         }
         Toasty.info(ctx, getString(R.string.moving_info), Toast.LENGTH_SHORT, true).show()
         list.clear()
@@ -1301,7 +1312,20 @@ class FileExplorerFragment : Fragment(),
 
         if (isSearchMode) {
             val searchResult = adapter.getCurrentContent()
-            val sortedSearch = directoryContent.filter { searchResult.contains(it) }
+            val sortedSearch = if (searchRecursive) {
+                val comparator = when (sortOrder) {
+                    SortDialog.MOD_TIME_DESCENDING -> FileComparators.SortModTimeDescending()
+                    SortDialog.MOD_TIME_ASCENDING -> FileComparators.SortModTimeAscending()
+                    SortDialog.SIZE_DESCENDING -> FileComparators.SortSizeDescending()
+                    SortDialog.SIZE_ASCENDING -> FileComparators.SortSizeAscending()
+                    SortDialog.ALPHA_DESCENDING -> FileComparators.SortAlphaDescending()
+                    else -> FileComparators.SortAlphaAscending()
+                }
+                searchResult.toMutableList().also { Collections.sort(it, comparator) }
+            } else {
+                val searchSet = searchResult.toSet()
+                directoryContent.filter { searchSet.contains(it) }
+            }
             adapter.updateSortedData(sortedSearch)
         } else {
             adapter.updateSortedData(directoryContent)
@@ -1498,11 +1522,12 @@ class FileExplorerFragment : Fragment(),
             breadcrumbView?.apply {
                 clearCrumbs()
                 addCrumb(currentRemote.displayName ?: remoteName, "//$remoteName")
+                val hasLeadingSlash = fileItem.path.startsWith("/") && !fileItem.path.startsWith("//")
                 val segments = fileItem.path.split("/")
-                val built = StringBuilder()
+                val built = StringBuilder(if (hasLeadingSlash) "/" else "")
                 for (segment in segments) {
                     if (segment.isEmpty()) continue
-                    if (built.isNotEmpty()) built.append("/")
+                    if (built.isNotEmpty() && !built.endsWith("/")) built.append("/")
                     built.append(segment)
                     addCrumb(segment, built.toString())
                 }
@@ -1642,7 +1667,6 @@ class FileExplorerFragment : Fragment(),
             }
             true
         }
-        popupMenu.show()
         if (fileItem.isDir) {
             popupMenu.menu.findItem(R.id.action_open_as).isVisible = false
         } else {
@@ -1659,6 +1683,7 @@ class FileExplorerFragment : Fragment(),
             // TODO: replace with .setTitle(copy) once destination copy is added
             popupMenu.menu.findItem(R.id.action_download).isVisible = false
         }
+        popupMenu.show()
     }
 
     override fun onBreadCrumbClicked(path: String?) {
@@ -1740,14 +1765,14 @@ class FileExplorerFragment : Fragment(),
         val bottomBar = (hostContext as? FragmentActivity)?.findViewById<View>(R.id.bottom_bar) ?: return
         if (bottomBar.visibility != View.VISIBLE) return
         val animation = AnimationUtils.loadAnimation(context, R.anim.fade_out_animation)
-        bottomBar.animation = animation
+        bottomBar.startAnimation(animation)
         bottomBar.visibility = View.GONE
     }
 
     private fun hideMoveBar() {
         val moveBar = (hostContext as? FragmentActivity)?.findViewById<View>(R.id.move_bar) ?: return
         val animation = AnimationUtils.loadAnimation(context, R.anim.fade_out_animation)
-        moveBar.animation = animation
+        moveBar.startAnimation(animation)
         moveBar.visibility = View.GONE
     }
 
@@ -1840,9 +1865,15 @@ class FileExplorerFragment : Fragment(),
             }
             "rename file" -> {
                 val item = renameItem ?: return
-                if (item.name == value) return
+                val trimmed = value.trim()
+                if (trimmed.isEmpty() || trimmed == "." || trimmed == ".." || trimmed.contains('/') || trimmed.contains('\\')) {
+                    renameItem = null
+                    return
+                }
+                if (item.name == trimmed) return
                 recyclerViewAdapter?.cancelSelection()
-                val newFilePath = if (dir.currentPath == "//$remoteName") value else "${dir.currentPath}/$value"
+                val parent = item.path.substringBeforeLast('/', "")
+                val newFilePath = if (parent.isEmpty()) trimmed else "$parent/$trimmed"
                 runRenameFileTask(item.path, newFilePath)
                 renameItem = null
             }
@@ -2039,13 +2070,11 @@ class FileExplorerFragment : Fragment(),
             loadingDialog.show(childFragmentManager, "loading dialog")
         }
 
+        val initialCtx = hostContext ?: return
+        val appCtx = initialCtx.applicationContext
         backgroundExecutor.execute {
-            val ctx = hostContext ?: run {
-                mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
-                return@execute
-            }
             val mimeType = fileItem.mimeType
-            val extCacheDirs = ContextCompat.getExternalCacheDirs(ctx)
+            val extCacheDirs = ContextCompat.getExternalCacheDirs(appCtx)
             if (extCacheDirs.isEmpty() || extCacheDirs[0] == null) {
                 mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
                 return@execute
@@ -2116,6 +2145,9 @@ class FileExplorerFragment : Fragment(),
                     FLog.e(TAG, "Cannot provide file %s using dead context", fileLocation)
                     return@post
                 }
+                if (!isAdded || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || VaultManager.isLocked(activeCtx)) {
+                    return@post
+                }
                 val sharedFileUri = try {
                     FileProvider.getUriForFile(
                         activeCtx,
@@ -2162,14 +2194,14 @@ class FileExplorerFragment : Fragment(),
             loadingDialog.show(childFragmentManager, "loading dialog")
         }
 
+        val initialCtx = hostContext
+        if (initialCtx == null) {
+            FLog.w(TAG, "StreamTask: could not start stream, context is invalid")
+            Dialogs.dismissSilently(loadingDialog)
+            return
+        }
+        val appCtx = initialCtx.applicationContext
         backgroundExecutor.execute {
-            val ctx = hostContext
-            if (ctx == null) {
-                FLog.w(TAG, "StreamTask: could not start stream, context is invalid")
-                mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
-                return@execute
-            }
-            val appCtx = ctx.applicationContext
             val sessionId = streamSessionCounter.getAndIncrement()
             val port = allocatePort(8080, true)
             val serveIntent = Intent(appCtx, StreamingService::class.java).apply {
@@ -2267,8 +2299,11 @@ class FileExplorerFragment : Fragment(),
                 }
                 val activeCtx = hostContext
                 val act = activity
-                if (!isRunning || !isAdded || activeCtx == null || act == null) {
-                    FLog.w(TAG, "Streaming failed: user navigated away before stream could load")
+                if (!isRunning || !isAdded || activeCtx == null || act == null ||
+                    !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
+                    VaultManager.isLocked(activeCtx)
+                ) {
+                    FLog.w(TAG, "Streaming failed: user navigated away or vault locked before stream could load")
                     StreamingService.stopActiveProcess()
                     appCtx.stopService(serveIntent)
                     return@post
@@ -2325,7 +2360,11 @@ class FileExplorerFragment : Fragment(),
                     return@post
                 }
 
-                if (isAdded && !childFragmentManager.isStateSaved) {
+                if (!isAdded || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || VaultManager.isLocked(ctx)) {
+                    return@post
+                }
+
+                if (!childFragmentManager.isStateSaved) {
                     LinkDialog().setLinkUrl(link).show(childFragmentManager, "link dialog")
                 }
 

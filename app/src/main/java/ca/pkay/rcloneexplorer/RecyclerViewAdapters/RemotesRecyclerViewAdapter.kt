@@ -73,7 +73,10 @@ class RemotesRecyclerViewAdapter(
             notifyDataSetChanged()
             return
         }
-        notifyItemMoved(from, to)
+        if (from != to) {
+            notifyItemMoved(from, to)
+        }
+        notifyItemChanged(to)
     }
 
     override fun getItemCount(): Int = remotes.size

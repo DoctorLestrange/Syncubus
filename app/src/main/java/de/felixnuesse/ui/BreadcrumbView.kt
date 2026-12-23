@@ -105,22 +105,21 @@ class BreadcrumbView : HorizontalScrollView {
     }
 
     fun removeCrumbsUpTo(path: String) {
-        if(crumbStack.size >= 1) {
-            try{
-                var currentTop = crumbStack.lastOrNull()
-                while (currentTop != null) {
-                    if(currentTop.getPath() == path){
-                        setLastCrumbSelected()
-                        return
-                    }
-                    crumbHolder.removeView(currentTop)
-                    crumbStack.removeLastOccurrence(currentTop)
-                    currentTop = crumbStack.lastOrNull()
+        if (crumbStack.isEmpty()) return
+        if (crumbStack.none { it.getPath() == path }) return
+        try {
+            var currentTop = crumbStack.lastOrNull()
+            while (currentTop != null) {
+                if (currentTop.getPath() == path) {
+                    setLastCrumbSelected()
+                    return
                 }
-            } catch (e: NotFoundException) {
-                setLastCrumbSelected()
-                return
+                crumbHolder.removeView(currentTop)
+                crumbStack.removeLastOccurrence(currentTop)
+                currentTop = crumbStack.lastOrNull()
             }
+        } catch (e: NotFoundException) {
+            setLastCrumbSelected()
         }
     }
 

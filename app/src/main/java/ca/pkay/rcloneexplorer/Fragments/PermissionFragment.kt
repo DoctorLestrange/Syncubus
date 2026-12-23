@@ -44,6 +44,11 @@ class PermissionFragment : Fragment() {
         updateVisibilities()
     }
 
+    override fun onDestroyView() {
+        _binding = null
+        super.onDestroyView()
+    }
+
     fun updateVisibilities() {
         binding.cardStorage.visibility = if (mPermissionManager.grantedStorage()) View.GONE else View.VISIBLE
         binding.cardAlarms.visibility = if (mPermissionManager.grantedAlarms()) View.GONE else View.VISIBLE

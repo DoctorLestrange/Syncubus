@@ -35,15 +35,12 @@ class SettingsActivity : AppCompatActivity(), SettingsFragment.OnSettingCategory
             setDisplayShowHomeEnabled(true)
         }
 
-        val fragmentManager = supportFragmentManager
-        repeat(fragmentManager.backStackEntryCount) {
-            fragmentManager.popBackStack()
-        }
-
-        startSettingsFragment()
-
-        if (savedInstanceState != null) {
-            supportFragmentManager.findFragmentByTag(SAVED_FRAGMENT)?.let { restoreFragment(it) }
+        if (savedInstanceState == null) {
+            val fragmentManager = supportFragmentManager
+            repeat(fragmentManager.backStackEntryCount) {
+                fragmentManager.popBackStack()
+            }
+            startSettingsFragment()
         }
 
         themeHasChanged = savedInstanceState?.getBoolean(SAVED_THEME_CHANGE, false) ?: false
@@ -64,17 +61,6 @@ class SettingsActivity : AppCompatActivity(), SettingsFragment.OnSettingCategory
     override fun onSupportNavigateUp(): Boolean {
         onBackPressedDispatcher.onBackPressed()
         return true
-    }
-
-    private fun restoreFragment(fragment: Fragment) {
-        when (fragment) {
-            is GeneralPreferencesFragment -> openCategoryFragment(GeneralPreferencesFragment())
-            is FileAccessSettingsFragment -> openCategoryFragment(FileAccessSettingsFragment.newInstance())
-            is ThemingPreferencesFragment -> openCategoryFragment(ThemingPreferencesFragment())
-            is NotificationPreferencesFragment -> openCategoryFragment(NotificationPreferencesFragment())
-            is LogPreferencesFragment -> openCategoryFragment(LogPreferencesFragment())
-            is SecurityPreferencesFragment -> openCategoryFragment(SecurityPreferencesFragment())
-        }
     }
 
     private fun startSettingsFragment() {

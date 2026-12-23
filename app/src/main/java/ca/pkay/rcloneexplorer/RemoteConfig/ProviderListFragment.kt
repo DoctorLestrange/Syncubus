@@ -85,6 +85,12 @@ class ProviderListFragment() : Fragment() {
         }
     }
 
+    override fun onDestroyView() {
+        mRootView = null
+        mFab = null
+        super.onDestroyView()
+    }
+
     override fun onDetach() {
         super.onDetach()
         mProviderSelectedListener = null
