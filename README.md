@@ -15,7 +15,7 @@
 
 ---
 
-Syncubus brings full-featured **rclone** cloud management to Android with a clean, neutral **Material 3** interface, a **non-recoverable password vault**, **recursive and cross-remote search**, automated background sync tasks, and built-in media/file serving.
+Syncubus brings full-featured **rclone** cloud management to Android in a **100% Kotlin** codebase with a clean, neutral **Material 3** interface, a **non-recoverable password vault**, **recursive and cross-remote search**, automated background sync tasks, verified in-app updates, and built-in media/file serving.
 
 > Maintained by [**DoctorLestrange**](https://github.com/DoctorLestrange) · Forked from [Round Sync](https://github.com/newhinton/Round-Sync) (v2.5.6)
 
@@ -31,8 +31,9 @@ Syncubus brings full-featured **rclone** cloud management to Android with a clea
 | **📁 Full File Manager** | Browse, preview, download, upload, copy, move, rename, and delete files and folders — including local storage, SD cards, and USB drives via **Storage Access Framework (SAF)**. |
 | **🔄 Tasks & Triggers** | Run **Sync**, **Copy**, or **Bidirectional (bisync)** tasks on a schedule or interval, with Wi-Fi-only transfers, idle-trigger options, notifications, and third-party automation intents. |
 | **📡 Streaming & Serving** | Stream media directly or serve any remote locally over **HTTP**, **WebDAV**, **FTP**, or **DLNA**. |
-| **🎨 Material 3 Theme** | Clean neutral light/dark/system Material 3 themes with slate-teal accents, adaptive monochrome icons, and an optional **Material You Dynamic Colors** toggle for Android 12+. |
-| **⚡ Modern Native Build** | Ships with **rclone v1.76.1**, built on **Go 1.27.5** and **NDK r30** with **16 KB ELF page-size alignment** for modern Android devices. |
+| **🎨 Material 3 Theme** | Clean neutral light/dark/system Material 3 themes with slate-teal accents, adaptive & monochrome icons, and an optional **Material You Dynamic Colors** toggle for Android 12+. |
+| **🛡️ Verified Updates** | Optional GitHub Releases update check that validates HTTPS redirects, `SHA256SUMS.txt`, package ID, and signing certificate before offering an install. |
+| **⚡ Modern Kotlin & Native Build** | **100% Kotlin** (`2.5.0`) on **AGP 9.5.3** / **Gradle 9.9.4**, shipping **rclone v1.76.1** built with **Go 1.27.5** and **NDK r30** (**16 KB ELF page-size alignment**). |
 
 ---
 
@@ -41,7 +42,8 @@ Syncubus brings full-featured **rclone** cloud management to Android with a clea
 Syncubus is built with privacy and zero-knowledge storage in mind:
 
 - **Non-recoverable Password Vault:** Your master password, hash, and derived encryption key are **never written to disk**. Only `vault_meta.json` (format version, KDF parameters, and a random 64-byte salt) is stored in plaintext.
-- **Strong Cryptography:** Key derivation uses **Argon2id** (RFC 9106 — 64 MiB memory, 3 iterations, parallelism 2) with **AES-256-GCM** authenticated encryption (random 12-byte IV, 128-bit auth tag, domain-separated AAD).
+- **Strong Cryptography:** Key derivation uses **Argon2id** (RFC 9106 — 64 MiB memory, 3 iterations, parallelism 2) with **AES-256-GCM** authenticated encryption (random 12-byte IV, 128-bit auth tag, domain-separated AAD) and journaled rollback during password rotation.
+- **Optional Biometric Unlock:** Uses Android Keystore hardware-backed **Class 3 (`BIOMETRIC_STRONG`)** biometrics to wrap only the 32-byte vault master key with salt-bound AAD — never the password — with master password fallback always available.
 - **Backup Protection:** Android Auto Backup is disabled (`allowBackup="false"`) so cloud backups cannot exfiltrate sensitive app data.
 - **End-to-End Cloud Encryption:** Pair Syncubus with rclone **crypt** remotes to encrypt file names and contents before they ever leave your device.
 
@@ -90,18 +92,18 @@ You can trigger any configured Syncubus task from automation apps like Tasker, M
 | **Class** | `ca.pkay.rcloneexplorer.Services.SyncService` |
 | **Action** | `START_TASK` |
 | **Extra (`Int` or `Long`)** | `task` = `<taskId>` |
-| **Extra (`Boolean`, optional)** | `notification` = `true` / `false` *(accepted, currently reserved)* |
+| **Extra (`Boolean`, optional)** | `notification` = `true` / `false` *(ignored; not currently read by `SyncService`)* |
 
-> **Vault note:** If the Password Vault is locked when a scheduled trigger fires, Syncubus skips the run and displays a *"Vault locked"* notification until you unlock the app.
+> **Vault note:** If the Password Vault is locked when a scheduled trigger or `START_TASK` intent fires, Syncubus skips the run (scheduled triggers display a *"Vault locked"* notification) until you unlock the app.
 
 ---
 
 ## Building from Source
 
 ### Prerequisites
-Version pins are defined in [`gradle.properties`](./gradle.properties):
+Version pins are defined in [`gradle.properties`](./gradle.properties) and [`build.gradle`](./build.gradle):
 
-- **JDK 17+**
+- **JDK 17+** (uses Gradle wrapper `9.9.4`, AGP `9.5.3`, Kotlin `2.5.0`)
 - **Go `1.27.5`** (in your `PATH`)
 - **Android SDK** (`compileSdk 34`, `build-tools 35.0.0`) and **NDK `30.0.16248370`**
 - **rclone `v1.76.1`** *(fetched automatically during the Gradle native build)*
@@ -136,15 +138,20 @@ Contributions, bug reports, and ideas are welcome! Please read [CONTRIBUTING.md]
 
 ## Credits & Libraries
 
-Syncubus builds on awesome open-source software:
+Syncubus builds on open-source software across Go, Kotlin, and the JVM:
 
-- [rclone](https://github.com/rclone/rclone) — the core engine powering every cloud operation ([donate to rclone](https://rclone.org/donate/))
-- [BouncyCastle](https://www.bouncycastle.org/) — Argon2id key derivation (`bcprov-jdk18on`)
-- [Jackson](https://github.com/FasterXML/jackson) — streaming JSON parsing for fast recursive search
-- [Jetpack AndroidX](https://developer.android.com/jetpack) & [Material Components](https://github.com/material-components/material-components-android)
-- [Glide](https://github.com/bumptech/glide) — smooth image and thumbnail loading
+- [rclone](https://github.com/rclone/rclone) — core engine powering every cloud operation ([donate to rclone](https://rclone.org/donate/))
+- [Kotlin](https://kotlinlang.org/) & [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization) — primary language (100% Kotlin app & `safdav` modules) and task/trigger JSON serialization
+- [Jetpack AndroidX](https://developer.android.com/jetpack) (AppCompat, Biometric, Browser, CardView, ConstraintLayout, DataStore Preferences, DocumentFile, Lifecycle Process, Preference KTX, RecyclerView, SplashScreen, WorkManager) & [Material Components](https://github.com/material-components/material-components-android)
+- [BouncyCastle](https://www.bouncycastle.org/) (`bcprov-jdk18on`) — pure-JVM Argon2id key derivation compatible back to API 23
+- [OkHttp](https://square.github.io/okhttp/) — HTTP client for local RCD communication and verified GitHub Release checks
+- [Jackson](https://github.com/FasterXML/jackson) — streaming JSON parsing for recursive/global search, RCD responses, and update metadata
+- [NanoHTTPD](https://github.com/NanoHttpd/nanohttpd) — embedded local WebDAV server backing SAF remotes (`safdav`)
+- [rfc3339parser](https://github.com/x0b/rfc3339parser) — RFC 3339 timestamp parsing
+- [Glide](https://github.com/bumptech/glide) — image and thumbnail loading
+- [AppIntro](https://github.com/AppIntro/AppIntro) — onboarding flow
 - [Floating Action Button SpeedDial](https://github.com/leinardi/FloatingActionButtonSpeedDial)
-- [MarkdownJ](https://github.com/myabc/markdownj)
+- [MarkdownJ](https://github.com/myabc/markdownj) — renders the bundled [`CHANGELOG.md`](./CHANGELOG.md) inside the app
 - [Material Design Icons](https://github.com/Templarian/MaterialDesign)
 - [RecyclerView Animators](https://github.com/wasabeef/recyclerview-animators)
 - [Toasty](https://github.com/GrenderG/Toasty)
