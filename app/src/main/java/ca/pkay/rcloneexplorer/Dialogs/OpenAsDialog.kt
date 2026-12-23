@@ -28,7 +28,7 @@ class OpenAsDialog : DialogFragment() {
             fileItem = savedInstanceState.getParcelable(SAVED_FILE_ITEM)
         }
 
-        listener = parentFragment as? OnClickListener
+        listener = (parentFragment as? OnClickListener) ?: (hostContext as? OnClickListener)
 
         val builder = MaterialAlertDialogBuilder(hostContext, R.style.RoundedCornersDialog)
         val inflater = (hostContext as FragmentActivity).layoutInflater

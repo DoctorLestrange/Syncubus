@@ -265,6 +265,7 @@ class MainActivity : AppCompatActivity(),
                 handleOpenRemoteFromSearch(intent)
                 intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)
                 intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_PATH)
+                intent.removeExtra(GlobalSearchActivity.EXTRA_MOVE_FILE_ITEM)
             }
             if (MAIN_ACTIVITY_START_LOG == intent.action) {
                 startLogFragment()
@@ -301,6 +302,7 @@ class MainActivity : AppCompatActivity(),
             handleOpenRemoteFromSearch(intent)
             intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)
             intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_PATH)
+            intent.removeExtra(GlobalSearchActivity.EXTRA_MOVE_FILE_ITEM)
         }
         when (intent.action) {
             MAIN_ACTIVITY_START_LOG -> {
@@ -323,12 +325,16 @@ class MainActivity : AppCompatActivity(),
         if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return
         val targetRemote = intent.getStringExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME) ?: return
         val targetPath = intent.getStringExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_PATH)
+        @Suppress("DEPRECATION")
+        val moveItem = intent.getParcelableExtra<ca.pkay.rcloneexplorer.Items.FileItem>(
+            GlobalSearchActivity.EXTRA_MOVE_FILE_ITEM
+        )
         val remoteItem = rclone.getRemoteItemFromName(targetRemote)
         if (remoteItem == null) {
             Toasty.error(this, getString(R.string.remote_not_found), Toast.LENGTH_SHORT, true).show()
             return
         }
-        val explorerFragment = FileExplorerFragment.newInstance(remoteItem, targetPath)
+        val explorerFragment = FileExplorerFragment.newInstance(remoteItem, targetPath, moveItem)
         fragment = explorerFragment
         supportFragmentManager.beginTransaction()
             .replace(R.id.flFragment, explorerFragment, fileExplorerFragmentTag)
@@ -443,8 +449,7 @@ class MainActivity : AppCompatActivity(),
                 }
             }
             FileExplorerFragment.STREAMING_INTENT_RESULT -> {
-                val serveIntent = Intent(this, StreamingService::class.java)
-                context.stopService(serveIntent)
+                ca.pkay.rcloneexplorer.util.RemoteFileActions.stopStreaming(this)
             }
         }
     }

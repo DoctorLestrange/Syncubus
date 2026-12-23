@@ -13,29 +13,52 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import ca.pkay.rcloneexplorer.Dialogs.InputDialog
+import ca.pkay.rcloneexplorer.Dialogs.OpenAsDialog
+import ca.pkay.rcloneexplorer.FilePicker
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
+import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.search.GlobalSearchAdapter
 import ca.pkay.rcloneexplorer.search.RemoteSearchEngine
+import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.util.ActivityHelper
+import ca.pkay.rcloneexplorer.util.RemoteFileActions
+import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
+import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.progressindicator.LinearProgressIndicator
+import es.dmoral.toasty.Toasty
+import java.util.concurrent.Executors
 
-class GlobalSearchActivity : AppCompatActivity() {
+class GlobalSearchActivity : AppCompatActivity(),
+    OpenAsDialog.OnClickListener,
+    InputDialog.OnPositive {
 
     companion object {
         const val EXTRA_OPEN_REMOTE_NAME = "ca.pkay.rcloneexplorer.GLOBAL_SEARCH_OPEN_REMOTE"
         const val EXTRA_OPEN_REMOTE_PATH = "ca.pkay.rcloneexplorer.GLOBAL_SEARCH_OPEN_PATH"
+        const val EXTRA_MOVE_FILE_ITEM = "ca.pkay.rcloneexplorer.GLOBAL_SEARCH_MOVE_ITEM"
+        private const val FILE_PICKER_DOWNLOAD_RESULT = 204
+        private const val FILE_PICKER_SYNC_RESULT = 45
         private const val SAVED_FILTER = "saved_search_filter"
         private const val SAVED_REMOTE = "saved_search_remote"
+        private const val SAVED_RENAME_ITEM = "saved_rename_item"
+        private const val SAVED_RENAME_PARENT = "saved_rename_parent"
+        private const val SAVED_ACTION_ITEM = "saved_action_item"
+        private const val SAVED_ACTION_PARENT = "saved_action_parent"
+        private const val SAVED_SYNC_DIRECTION = "saved_sync_direction"
+        private const val RENAME_DIALOG_TAG = "rename file"
         private const val DEBOUNCE_MS = 450L
     }
 
@@ -49,8 +72,12 @@ class GlobalSearchActivity : AppCompatActivity() {
     private lateinit var adapter: GlobalSearchAdapter
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val actionExecutor = Executors.newCachedThreadPool()
     private var pendingSearch: Runnable? = null
     private lateinit var searchEngine: RemoteSearchEngine
+
+    @Volatile
+    private var isActivityActive = false
 
     @Volatile
     private var allRemotes: List<RemoteItem> = emptyList()
@@ -63,12 +90,17 @@ class GlobalSearchActivity : AppCompatActivity() {
     private var errorCount = 0
     private var liveMatchCount = 0
 
+    private var pendingRenameEntry: GlobalSearchAdapter.SearchEntry? = null
+    private var pendingActionEntry: GlobalSearchAdapter.SearchEntry? = null
+    private var pendingSyncDirection: Int = SyncDirectionObject.SYNC_LOCAL_TO_REMOTE
+
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        isActivityActive = true
         ActivityHelper.applyTheme(this)
         setContentView(R.layout.activity_global_search)
 
@@ -94,9 +126,10 @@ class GlobalSearchActivity : AppCompatActivity() {
             statusText.setText(R.string.global_search_empty_prompt)
         }
 
-        adapter = GlobalSearchAdapter { entry ->
-            openEntryLocation(entry)
-        }
+        adapter = GlobalSearchAdapter(
+            onItemClick = { entry -> handleEntryClick(entry) },
+            onOptionsClick = { anchor, entry -> showEntryOptions(anchor, entry) }
+        )
 
         val recyclerView = findViewById<RecyclerView>(R.id.global_search_results)
         recyclerView.layoutManager = LinearLayoutManager(this)
@@ -112,6 +145,26 @@ class GlobalSearchActivity : AppCompatActivity() {
                 }
             }
             selectedRemoteName = savedInstanceState.getString(SAVED_REMOTE)
+            @Suppress("DEPRECATION")
+            val savedRenameItem = savedInstanceState.getParcelable<FileItem>(SAVED_RENAME_ITEM)
+            if (savedRenameItem != null) {
+                pendingRenameEntry = GlobalSearchAdapter.SearchEntry(
+                    item = savedRenameItem,
+                    relativeParentPath = savedInstanceState.getString(SAVED_RENAME_PARENT).orEmpty()
+                )
+            }
+            @Suppress("DEPRECATION")
+            val savedActionItem = savedInstanceState.getParcelable<FileItem>(SAVED_ACTION_ITEM)
+            if (savedActionItem != null) {
+                pendingActionEntry = GlobalSearchAdapter.SearchEntry(
+                    item = savedActionItem,
+                    relativeParentPath = savedInstanceState.getString(SAVED_ACTION_PARENT).orEmpty()
+                )
+            }
+            pendingSyncDirection = savedInstanceState.getInt(
+                SAVED_SYNC_DIRECTION,
+                SyncDirectionObject.SYNC_LOCAL_TO_REMOTE
+            )
             when (currentFilter) {
                 RemoteSearchEngine.ItemFilter.FILES_ONLY -> typeChipGroup.check(R.id.chip_filter_files)
                 RemoteSearchEngine.ItemFilter.FOLDERS_ONLY -> typeChipGroup.check(R.id.chip_filter_folders)
@@ -122,9 +175,11 @@ class GlobalSearchActivity : AppCompatActivity() {
         loadRemotes()
         setupListeners()
 
-        searchInput.requestFocus()
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT)
+        if (savedInstanceState == null) {
+            searchInput.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT)
+        }
     }
 
     private fun loadRemotes() {
@@ -135,10 +190,12 @@ class GlobalSearchActivity : AppCompatActivity() {
         Thread {
             val loaded = Rclone(appContext).getRemotes()
                 .filter { it.name !in hidden }
-                .sorted()
+                .toMutableList()
+            RemoteItem.prepareDisplay(appContext, loaded)
+            val sorted = loaded.sorted()
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                allRemotes = loaded
+                allRemotes = sorted
                 remoteChipGroup.removeAllViews()
                 val allChip = Chip(this).apply {
                     id = View.generateViewId()
@@ -317,20 +374,272 @@ class GlobalSearchActivity : AppCompatActivity() {
         })
     }
 
-    private fun openEntryLocation(entry: GlobalSearchAdapter.SearchEntry) {
-        val targetPath = if (entry.item.isDir) {
+    private fun handleEntryClick(entry: GlobalSearchAdapter.SearchEntry) {
+        hideKeyboard()
+        val item = entry.item
+        if (item.isDir) {
+            openEntryLocation(entry)
+            return
+        }
+        if (VaultManager.isLocked(this)) {
+            return
+        }
+        val remote = item.remote ?: return
+        if (RemoteFileActions.isStreamable(item.mimeType, item.isDir)) {
+            streamItem(remote, item, RemoteFileActions.STREAM_OPEN_AS_DEFAULT)
+        } else {
+            downloadAndOpenItem(remote, item, RemoteFileActions.OPEN_AS_DEFAULT)
+        }
+    }
+
+    private fun showEntryOptions(anchor: View, entry: GlobalSearchAdapter.SearchEntry) {
+        hideKeyboard()
+        if (VaultManager.isLocked(this)) {
+            return
+        }
+        val item = entry.item
+        val remote = item.remote ?: return
+        RemoteFileActions.showFilePopupMenu(
+            context = this,
+            anchor = anchor,
+            remote = remote,
+            fileItem = item,
+            showOpenContainingFolder = !item.isDir
+        ) { menuId ->
+            when (menuId) {
+                R.id.action_file_properties -> {
+                    RemoteFileActions.showFileProperties(supportFragmentManager, remote, item)
+                }
+                R.id.action_open_as -> {
+                    RemoteFileActions.showOpenAsDialog(supportFragmentManager, item)
+                }
+                R.id.action_download -> {
+                    pendingActionEntry = entry
+                    val intent = Intent(this, FilePicker::class.java).apply {
+                        putExtra(FilePicker.FILE_PICKER_PICK_DESTINATION_TYPE, true)
+                    }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, FILE_PICKER_DOWNLOAD_RESULT)
+                }
+                R.id.action_move -> {
+                    openEntryLocation(entry, moveItem = item)
+                }
+                R.id.action_rename -> {
+                    pendingRenameEntry = entry
+                    if (!supportFragmentManager.isStateSaved) {
+                        InputDialog()
+                            .setTitle(R.string.rename_file)
+                            .setMessage(R.string.type_new_file_name)
+                            .setNegativeButton(R.string.cancel)
+                            .setPositiveButton(R.string.okay_confirmation)
+                            .setFilledText(item.name)
+                            .setTag(RENAME_DIALOG_TAG)
+                            .show(supportFragmentManager, "input dialog")
+                    }
+                }
+                R.id.action_delete -> {
+                    val parentPath = RemoteFileActions.normalizeOpenTargetPath(
+                        remote.name,
+                        entry.relativeParentPath
+                    )
+                    RemoteFileActions.showDeleteConfirmDialog(
+                        context = this,
+                        remote = remote,
+                        deleteList = listOf(item),
+                        currentPath = parentPath
+                    ) {
+                        val remaining = adapter.removeEntry(entry)
+                        if (remaining == 0 && searchInput.text.toString().trim().isNotEmpty() &&
+                            progressBar.visibility != View.VISIBLE
+                        ) {
+                            emptyText.visibility = View.VISIBLE
+                        }
+                    }
+                }
+                R.id.action_link -> {
+                    RemoteFileActions.generateAndShowLink(
+                        contextProvider = { if (isActivityActive && !isFinishing && !isDestroyed) this else null },
+                        appContext = applicationContext,
+                        fragmentManager = supportFragmentManager,
+                        lifecycle = lifecycle,
+                        isActive = { isActivityActive && !isFinishing && !isDestroyed },
+                        executor = actionExecutor,
+                        mainHandler = mainHandler,
+                        remote = remote,
+                        linkPath = item.path
+                    )
+                }
+                R.id.action_serve -> {
+                    RemoteFileActions.showServeProtocolDialog(this, remote, item)
+                }
+                R.id.action_sync -> {
+                    RemoteFileActions.showSyncDirectionDialog(this) { direction ->
+                        pendingActionEntry = entry
+                        pendingSyncDirection = direction
+                        val intent = Intent(this, FilePicker::class.java).apply {
+                            putExtra(FilePicker.FILE_PICKER_PICK_DESTINATION_TYPE, true)
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, FILE_PICKER_SYNC_RESULT)
+                    }
+                }
+                R.id.action_open_folder -> {
+                    openEntryLocation(entry, forceParent = true)
+                }
+                else -> return@showFilePopupMenu false
+            }
+            true
+        }
+    }
+
+    private fun downloadAndOpenItem(remote: RemoteItem, item: FileItem, openAs: Int) {
+        RemoteFileActions.downloadAndOpen(
+            hostContextProvider = { if (isActivityActive && !isFinishing && !isDestroyed) this else null },
+            appContext = applicationContext,
+            fragmentManager = supportFragmentManager,
+            lifecycle = lifecycle,
+            isActive = { isActivityActive && !isFinishing && !isDestroyed },
+            executor = actionExecutor,
+            mainHandler = mainHandler,
+            remote = remote,
+            fileItem = item,
+            openAs = openAs
+        )
+    }
+
+    private fun streamItem(remote: RemoteItem, item: FileItem, openAs: Int) {
+        RemoteFileActions.streamFile(
+            hostActivityProvider = { if (isActivityActive && !isFinishing && !isDestroyed) this else null },
+            hostContextProvider = { if (isActivityActive && !isFinishing && !isDestroyed) this else null },
+            appContext = applicationContext,
+            fragmentManager = supportFragmentManager,
+            lifecycle = lifecycle,
+            isActive = { isActivityActive && !isFinishing && !isDestroyed },
+            executor = actionExecutor,
+            mainHandler = mainHandler,
+            remote = remote,
+            fileItem = item,
+            openAs = openAs
+        )
+    }
+
+    override fun onClickText(fileItem: FileItem?) {
+        val item = fileItem ?: return
+        val remote = item.remote ?: return
+        downloadAndOpenItem(remote, item, RemoteFileActions.OPEN_AS_TEXT)
+    }
+
+    override fun onClickImage(fileItem: FileItem?) {
+        val item = fileItem ?: return
+        val remote = item.remote ?: return
+        downloadAndOpenItem(remote, item, RemoteFileActions.OPEN_AS_IMAGE)
+    }
+
+    override fun onClickAudio(fileItem: FileItem?) {
+        val item = fileItem ?: return
+        val remote = item.remote ?: return
+        streamItem(remote, item, RemoteFileActions.STREAM_OPEN_AS_AUDIO)
+    }
+
+    override fun onClickVideo(fileItem: FileItem?) {
+        val item = fileItem ?: return
+        val remote = item.remote ?: return
+        streamItem(remote, item, RemoteFileActions.STREAM_OPEN_AS_VIDEO)
+    }
+
+    override fun onPositive(tag: String?, input: String) {
+        if (tag != RENAME_DIALOG_TAG) return
+        val entry = pendingRenameEntry ?: return
+        pendingRenameEntry = null
+        if (VaultManager.isLocked(this)) return
+        val trimmed = input.trim()
+        if (trimmed.isEmpty() || entry.item.name == trimmed) return
+        val newPath = RemoteFileActions.buildRenameTargetPath(entry.item.path, trimmed)
+        if (newPath == null) {
+            Toasty.error(this, getString(R.string.error_moving_file), Toast.LENGTH_SHORT, true).show()
+            return
+        }
+        val remote = entry.item.remote ?: return
+        if (actionExecutor.isShutdown) return
+        val appCtx = applicationContext
+        actionExecutor.execute {
+            val success = Rclone(appCtx).moveTo(remote, entry.item.path, newPath)
+            mainHandler.post {
+                if (!isActivityActive || isFinishing || isDestroyed) return@post
+                if (success) {
+                    val updatedEntry = entry.copy(item = entry.item.renamed(newPath, trimmed))
+                    adapter.updateRenamedEntry(entry, updatedEntry)
+                    Toasty.success(this, getString(R.string.file_renamed_success), Toast.LENGTH_SHORT, true).show()
+                } else {
+                    Toasty.error(this, getString(R.string.error_moving_file), Toast.LENGTH_SHORT, true).show()
+                }
+            }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        when (requestCode) {
+            RemoteFileActions.STREAMING_INTENT_RESULT -> {
+                RemoteFileActions.stopStreaming(this)
+            }
+            FILE_PICKER_DOWNLOAD_RESULT -> {
+                val entry = pendingActionEntry
+                pendingActionEntry = null
+                if (resultCode != RESULT_OK || data == null || entry == null || VaultManager.isLocked(this)) {
+                    return
+                }
+                val remote = entry.item.remote ?: return
+                val selectedPath = data.getStringExtra(FilePicker.FILE_PICKER_RESULT) ?: return
+                EphemeralTaskManager.queueDownload(this, remote, entry.item, selectedPath)
+            }
+            FILE_PICKER_SYNC_RESULT -> {
+                val entry = pendingActionEntry
+                pendingActionEntry = null
+                if (resultCode != RESULT_OK || data == null || entry == null || VaultManager.isLocked(this)) {
+                    return
+                }
+                val remote = entry.item.remote ?: return
+                val selectedPath = data.getStringExtra(FilePicker.FILE_PICKER_RESULT) ?: return
+                val ephemeralTask = Task(-1).apply {
+                    remoteId = remote.name
+                    localPath = selectedPath
+                    direction = pendingSyncDirection
+                    remotePath = entry.item.path
+                }
+                SyncManager(this).queueEphemeral(ephemeralTask)
+            }
+        }
+    }
+
+    private fun openEntryLocation(
+        entry: GlobalSearchAdapter.SearchEntry,
+        forceParent: Boolean = false,
+        moveItem: FileItem? = null
+    ) {
+        val remoteName = entry.item.remote?.name ?: return
+        val targetPath = if (entry.item.isDir && !forceParent && moveItem == null) {
             entry.item.path
         } else {
-            entry.relativeParentPath
+            RemoteFileActions.normalizeOpenTargetPath(remoteName, entry.relativeParentPath)
         }
-        val remoteName = entry.item.remote?.name ?: return
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_OPEN_REMOTE_NAME, remoteName)
             putExtra(EXTRA_OPEN_REMOTE_PATH, targetPath)
+            if (moveItem != null) {
+                putExtra(EXTRA_MOVE_FILE_ITEM, moveItem)
+            }
         }
         startActivity(intent)
         finish()
+    }
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        val focused = currentFocus ?: searchInput
+        imm?.hideSoftInputFromWindow(focused.windowToken, 0)
     }
 
     private fun cancelSearch() {
@@ -346,10 +655,21 @@ class GlobalSearchActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.putString(SAVED_FILTER, currentFilter.name)
         selectedRemoteName?.let { outState.putString(SAVED_REMOTE, it) }
+        pendingRenameEntry?.let {
+            outState.putParcelable(SAVED_RENAME_ITEM, it.item)
+            outState.putString(SAVED_RENAME_PARENT, it.relativeParentPath)
+        }
+        pendingActionEntry?.let {
+            outState.putParcelable(SAVED_ACTION_ITEM, it.item)
+            outState.putString(SAVED_ACTION_PARENT, it.relativeParentPath)
+        }
+        outState.putInt(SAVED_SYNC_DIRECTION, pendingSyncDirection)
     }
 
     override fun onDestroy() {
+        isActivityActive = false
         cancelSearch()
+        actionExecutor.shutdown()
         super.onDestroy()
     }
 }

@@ -52,10 +52,50 @@ class FileItem : Parcelable {
         }
         this.humanReadableModTime = modTimeToHumanReadable(this.modTime)
         this.formattedModTime = if (this.modTime < 1L) "" else DateFormat.getDateTimeInstance().format(this.modTime)
-        this.mimeType = getMimeType(mimeType, path)
+        this.mimeType = if (isDir) mimeType else getMimeType(mimeType, path)
         this.isDir = isDir
         this.startAtRoot = startAtRoot
     }
+
+    private constructor(
+        remote: RemoteItem?,
+        rawPath: String,
+        name: String,
+        size: Long,
+        humanReadableSize: String,
+        modTime: Long,
+        humanReadableModTime: String,
+        formattedModTime: String,
+        mimeType: String?,
+        isDir: Boolean,
+        startAtRoot: Boolean
+    ) {
+        this.remote = remote
+        this.rawPath = rawPath
+        this.name = name
+        this.size = size
+        this.humanReadableSize = humanReadableSize
+        this.modTime = modTime
+        this.humanReadableModTime = humanReadableModTime
+        this.formattedModTime = formattedModTime
+        this.mimeType = if (isDir) mimeType else getMimeType(mimeType, rawPath)
+        this.isDir = isDir
+        this.startAtRoot = startAtRoot
+    }
+
+    fun renamed(newPath: String, newName: String): FileItem = FileItem(
+        remote = remote,
+        rawPath = newPath,
+        name = newName,
+        size = size,
+        humanReadableSize = humanReadableSize,
+        modTime = modTime,
+        humanReadableModTime = humanReadableModTime,
+        formattedModTime = formattedModTime,
+        mimeType = mimeType,
+        isDir = isDir,
+        startAtRoot = startAtRoot
+    )
 
     protected constructor(parcel: Parcel) {
         @Suppress("DEPRECATION")
@@ -135,10 +175,11 @@ class FileItem : Parcelable {
         @JvmStatic
         fun getMimeType(mimeType: String?, path: String?): String? {
             var resolved = mimeType
-            if (resolved == "application/octet-stream" && path != null) {
+            if ((resolved.isNullOrEmpty() || resolved == "application/octet-stream") && path != null) {
                 var extension = MimeTypeMap.getFileExtensionFromUrl(path)
                 val dot = path.lastIndexOf('.')
-                if (extension.isNullOrEmpty() && dot >= 0 && dot < path.length - 1) {
+                val lastSlash = path.lastIndexOf('/')
+                if (extension.isNullOrEmpty() && dot > lastSlash && dot < path.length - 1) {
                     extension = path.substring(dot + 1)
                 }
                 if (!extension.isNullOrEmpty()) {

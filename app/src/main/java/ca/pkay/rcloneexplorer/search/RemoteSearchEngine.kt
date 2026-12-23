@@ -298,8 +298,13 @@ class RemoteSearchEngine(private val context: Context) {
                                     process.destroy()
                                     break
                                 }
-                                if (remote.isCrypt && entryName.contains('.')) {
-                                    val ext = entryName.substringAfterLast('.').lowercase(Locale.ROOT)
+                                val dotIndex = entryName.lastIndexOf('.')
+                                if (
+                                    !entryIsDir &&
+                                    (remote.isCrypt || entryMime.isBlank() || entryMime == "application/octet-stream") &&
+                                    dotIndex > 0 && dotIndex < entryName.length - 1
+                                ) {
+                                    val ext = entryName.substring(dotIndex + 1).lowercase(Locale.ROOT)
                                     MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let {
                                         entryMime = it
                                     }
