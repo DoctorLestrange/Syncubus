@@ -22,7 +22,7 @@ A lot of problems are errors in `rclone.conf`. If you have [Termux](https://gith
 If you experience the same issue on your PC or in Termux, you can use the rclone forum to post your problem. If you are really sure that you have discovered an issue in rclone itself, you can also open an issue in the rclone repository.
 
 When filing a new bug report, answer all the questions in the template. This includes:
- - App version (e.g. `0.2.4`)
+ - App version (e.g. `0.2.5`)
  - Exact Android version (e.g. `8.1.0`)
  - Your device model and manufacturer
  - An exact list of steps that leads to your issue. Please also enable local logging in Settings > Logging > Log rclone errors.

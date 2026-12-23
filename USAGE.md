@@ -89,7 +89,9 @@ Syncubus includes two ways to find files quickly — both powered by a streaming
 3. Refine results on the fly:
    - **Type filter chips:** `All`, `Files`, or `Folders`.
    - **Remote filter chips:** Limit results to a single remote or search across all remotes.
-4. Watch live progress (`Searching X/Y remotes · Z matches`) and tap any match to jump straight to that remote and its **containing folder**.
+4. Watch live progress (`Searching X/Y remotes · Z matches`):
+   - **Tap a file** to stream audio/video directly or download and open other files; **tap a folder** to open it in the explorer with full breadcrumbs.
+   - **Tap the three-dot (`⋮`) menu** on any result for `Properties`, `Open as`, `Download`, `Move`, `Rename`, `Delete`, `Link`, `Serve`, `Sync`, and `Open containing folder` (for files).
 
 #### Global Search limits & safety guards
 To keep searches fast and prevent runaway API calls on massive drives, defaults are capped at:
