@@ -32,6 +32,9 @@ class SyncubusApplication : Application() {
 
             override fun onActivityResumed(activity: Activity) {
                 applySecureWindowFlag(activity)
+                if (activity.isFinishing || activity.isDestroyed) {
+                    return
+                }
                 // Enforce vault lock across every screen (e.g. Settings, GlobalSearch, TaskActivity)
                 if (activity !is VaultUnlockActivity
                     && activity !is OnboardingActivity
@@ -54,12 +57,21 @@ class SyncubusApplication : Application() {
     }
 
     private fun installCrashRecorder() {
+        val maxCrashBytes = 16 * 1024
         val crashFile = File(filesDir, "last_crash.txt")
         if (crashFile.exists()) {
             try {
-                val report = crashFile.readText()
+                val report = crashFile.inputStream().bufferedReader(Charsets.UTF_8).use { reader ->
+                    val buf = CharArray(maxCrashBytes)
+                    val read = reader.read(buf)
+                    if (read > 0) String(buf, 0, read) else ""
+                }
                 android.util.Log.e("SyncubusApp", "Recovered from previous uncaught crash:\n$report")
-                Log2File(this).log("CRASH:\n$report")
+                val logsEnabled = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+                    .getBoolean(getString(R.string.pref_key_logs), false)
+                if (logsEnabled) {
+                    Log2File(this).log("CRASH:\n$report")
+                }
                 SyncLog.error(this, "Crash recovered", report.take(4000))
                 crashFile.delete()
             } catch (_: Exception) {
@@ -70,7 +82,7 @@ class SyncubusApplication : Application() {
             try {
                 val sw = StringWriter()
                 PrintWriter(sw).use { throwable.printStackTrace(it) }
-                crashFile.writeText("Thread: ${thread.name}\n${sw}")
+                crashFile.writeText(("Thread: ${thread.name}\n${sw}").take(maxCrashBytes))
             } catch (_: Exception) {
             }
             previousHandler?.uncaughtException(thread, throwable)
@@ -78,7 +90,7 @@ class SyncubusApplication : Application() {
     }
 
     private fun applySecureWindowFlag(activity: Activity) {
-        if (VaultManager.isFlagSecureEnabled(this) || VaultManager.isLocked(this)) {
+        if (activity is VaultUnlockActivity || VaultManager.isFlagSecureEnabled(this) || VaultManager.isLocked(this)) {
             activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)

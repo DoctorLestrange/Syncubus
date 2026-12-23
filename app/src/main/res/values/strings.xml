@@ -200,6 +200,11 @@
     <string name="app_updates_notifications">Get notified about app updates</string>
     <string name="app_update_notification_channel_name">Update Notifications</string>
     <string name="app_update_notification_channel_description">Shows notifications related to app updates</string>
+    <string name="app_update_ready_title">Update %1$s ready to install</string>
+    <string name="app_update_ready_description">Tap to install the verified Syncubus update.</string>
+    <string name="app_update_ready_grant_permission">Tap to allow installing updates from Syncubus.</string>
+    <string name="app_update_failed_title">Update download failed</string>
+    <string name="app_update_failed_description">Could not download or verify Syncubus %1$s.</string>
     <string name="delete_remote_title">Delete remote?</string>
     <string name="rename_remote">Rename Remote</string>
     <string name="empty_trash">Empty trash</string>
@@ -672,6 +677,7 @@
     <string name="vault_unlock_button">Unlock</string>
     <string name="vault_unlocking">Deriving key &amp; unlocking…</string>
     <string name="vault_wrong_password">Incorrect password</string>
+    <string name="vault_unlock_oom">Not enough free memory to derive the vault key. Close background apps and try again.</string>
     <string name="vault_backoff_wait">Too many failed attempts. Wait %1$ds before trying again.</string>
     <string name="vault_setup_success">Vault enabled and data encrypted</string>
     <string name="vault_change_success">Vault password updated</string>

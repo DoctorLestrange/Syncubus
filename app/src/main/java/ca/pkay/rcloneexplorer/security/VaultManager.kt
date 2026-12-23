@@ -54,12 +54,23 @@ object VaultManager {
     const val PREF_BIOMETRIC_UNLOCK = BiometricVaultHelper.PREF_BIOMETRIC_UNLOCK
     const val DEFAULT_AUTOLOCK_TIMEOUT_MS = 5 * 60 * 1000L // 5 minutes
 
+    enum class UnlockResult {
+        SUCCESS,
+        WRONG_PASSWORD,
+        BACKOFF,
+        OUT_OF_MEMORY,
+        ERROR
+    }
+
     enum class BiometricUnlockResult {
         SUCCESS,
         BACKOFF,
         INVALIDATED,
         ERROR
     }
+
+    private const val MAX_BACKOFF_MS = 30_000L
+    private const val MAX_EXTERNAL_FLOW_GRACE_MS = 5 * 60 * 1000L
 
     @Volatile
     private var masterKey: ByteArray? = null
@@ -73,11 +84,22 @@ object VaultManager {
     @Volatile
     private var backoffLoaded: Boolean = false
 
+    private fun clampBackoffDeadline() {
+        val now = System.currentTimeMillis()
+        if (nextAllowedAttemptAtMs - now > MAX_BACKOFF_MS) {
+            nextAllowedAttemptAtMs = now + MAX_BACKOFF_MS
+        }
+    }
+
     private fun ensureBackoffLoaded(context: Context) {
-        if (backoffLoaded) return
+        if (backoffLoaded) {
+            clampBackoffDeadline()
+            return
+        }
         val prefs = context.applicationContext.getSharedPreferences(BACKOFF_PREFS_NAME, Context.MODE_PRIVATE)
         failedAttempts = prefs.getInt(KEY_FAILED_ATTEMPTS, 0)
         nextAllowedAttemptAtMs = prefs.getLong(KEY_NEXT_ATTEMPT_MS, 0L)
+        clampBackoffDeadline()
         backoffLoaded = true
     }
 
@@ -104,10 +126,32 @@ object VaultManager {
         persistBackoff(context)
     }
 
-    /** Temporarily pauses immediate auto-lock while an OAuth Custom Tab or document picker is open. */
+    /**
+     * Temporarily pauses immediate auto-lock while an OAuth Custom Tab, biometric prompt,
+     * or document picker is open. Automatically expires after 5 minutes so a leaked flag
+     * can never permanently disable auto-lock.
+     */
     @Volatile
-    @JvmField
-    var isExternalFlowActive: Boolean = false
+    private var externalFlowDeadlineMs: Long = 0L
+
+    @JvmStatic
+    var isExternalFlowActive: Boolean
+        get() {
+            val deadline = externalFlowDeadlineMs
+            if (deadline == 0L) return false
+            if (android.os.SystemClock.elapsedRealtime() >= deadline) {
+                externalFlowDeadlineMs = 0L
+                return false
+            }
+            return true
+        }
+        set(value) {
+            externalFlowDeadlineMs = if (value) {
+                android.os.SystemClock.elapsedRealtime() + MAX_EXTERNAL_FLOW_GRACE_MS
+            } else {
+                0L
+            }
+        }
 
     private const val TAG = "VaultManager"
 
@@ -146,6 +190,7 @@ object VaultManager {
 
     @JvmStatic
     fun getRemainingBackoffSeconds(): Int {
+        clampBackoffDeadline()
         val diff = nextAllowedAttemptAtMs - System.currentTimeMillis()
         return if (diff > 0) ((diff + 999) / 1000).toInt() else 0
     }
@@ -178,6 +223,7 @@ object VaultManager {
                 FLog.w(TAG, "wipeOrphanedPlaintextIfLocked: orphaned plaintext rclone.conf found (previous process ended while unlocked)")
                 VaultCrypto.secureDelete(plainConf)
             }
+            wipeLeftoverConfTempFiles(appCtx)
             wipeDirectorySecurely(vfsCacheDir(appCtx))
             // Also wipe plaintext SQLite rows if encrypted vault_tasks.enc exists
             if (tasksFile(appCtx).exists()) {
@@ -193,6 +239,7 @@ object VaultManager {
             clearSensitivePrefs(appCtx)
             val dir = vaultDir(appCtx)
             val journal = rekeyJournalFile(appCtx)
+            var allRestored = true
             if (journal.exists()) {
                 // App crashed mid-rekey swap: roll back all targets from their *.old backups.
                 FLog.w(TAG, "wipeOrphanedPlaintextIfLocked: recovering interrupted vault rekey from backups")
@@ -202,16 +249,26 @@ object VaultManager {
                     try {
                         VaultCrypto.writeAtomic(target, backup.readBytes())
                     } catch (e: Exception) {
+                        allRestored = false
                         FLog.e(TAG, "Failed restoring backup %s", e, backup.name)
                     }
                 }
-                VaultCrypto.secureDelete(journal)
+                if (allRestored) {
+                    VaultCrypto.secureDelete(journal)
+                }
             }
-            // Remove any leftover staged rekey/backup files
-            dir.listFiles { f -> f.name.endsWith(".rekey") || f.name.endsWith(".old") }?.forEach {
+            // Remove leftover staged rekey files; only delete *.old backups if rollback succeeded completely.
+            dir.listFiles { f -> f.name.endsWith(".rekey") || (allRestored && f.name.endsWith(".old")) }?.forEach {
                 VaultCrypto.secureDelete(it)
             }
         }
+    }
+
+    private fun wipeLeftoverConfTempFiles(appCtx: Context) {
+        val filesDir = appCtx.filesDir
+        VaultCrypto.secureDelete(File(filesDir, "$RCLONE_CONF_FILE-tmp"))
+        VaultCrypto.secureDelete(File(filesDir, "$RCLONE_CONF_FILE.tmp"))
+        VaultCrypto.secureDelete(File(filesDir, "$RCLONE_CONF_FILE.bak"))
     }
 
     /**
@@ -288,48 +345,64 @@ object VaultManager {
             VaultCrypto.zero(masterKey)
             masterKey = key
             resetBackoff(appCtx)
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             VaultCrypto.zero(key)
             // Roll back partial vault directory if metadata wasn't written yet
             if (!metaFile(appCtx).exists()) {
                 dir.listFiles()?.forEach { VaultCrypto.secureDelete(it) }
                 dir.delete()
             }
-            throw e
+            throw t
         }
     }
 
     /**
      * Attempts to unlock the vault with [password].
-     * Returns true on success; false on wrong password, backoff window, or tampered vault.
+     * Returns true on success; false on wrong password, backoff window, OOM, or tampered vault.
      */
     @JvmStatic
     @Synchronized
     fun unlock(context: Context, password: CharArray): Boolean {
+        return unlockWithResult(context, password) == UnlockResult.SUCCESS
+    }
+
+    /**
+     * Attempts to unlock the vault with [password] and returns a typed [UnlockResult].
+     */
+    @JvmStatic
+    @Synchronized
+    fun unlockWithResult(context: Context, password: CharArray): UnlockResult {
         val appCtx = context.applicationContext
-        if (!isVaultEnabled(appCtx)) {
-            return true
+        if (!isVaultEnabled(appCtx) || masterKey != null) {
+            return UnlockResult.SUCCESS
         }
         ensureBackoffLoaded(appCtx)
         if (System.currentTimeMillis() < nextAllowedAttemptAtMs) {
-            return false
+            return UnlockResult.BACKOFF
         }
 
         var candidateKey: ByteArray? = null
         return try {
-            val (salt, params) = readMeta(appCtx) ?: return false
+            val (salt, params) = readMeta(appCtx) ?: return UnlockResult.ERROR
             candidateKey = VaultCrypto.deriveKey(password, salt, params)
             decryptAndRestoreWithKey(appCtx, candidateKey)
             VaultCrypto.zero(masterKey)
             masterKey = candidateKey
             candidateKey = null
             resetBackoff(appCtx)
-            true
+            UnlockResult.SUCCESS
         } catch (_: OutOfMemoryError) {
-            false
-        } catch (_: Exception) {
+            UnlockResult.OUT_OF_MEMORY
+        } catch (_: javax.crypto.AEADBadTagException) {
             recordFailedAttempt(appCtx)
-            false
+            UnlockResult.WRONG_PASSWORD
+        } catch (_: SecurityException) {
+            recordFailedAttempt(appCtx)
+            UnlockResult.WRONG_PASSWORD
+        } catch (e: Exception) {
+            FLog.e(TAG, "unlockWithResult failed", e)
+            recordFailedAttempt(appCtx)
+            UnlockResult.ERROR
         } finally {
             VaultCrypto.zero(candidateKey)
         }
@@ -378,7 +451,7 @@ object VaultManager {
     @Synchronized
     fun unlockWithBiometric(context: Context, cipher: javax.crypto.Cipher): BiometricUnlockResult {
         val appCtx = context.applicationContext
-        if (!isVaultEnabled(appCtx)) {
+        if (!isVaultEnabled(appCtx) || masterKey != null) {
             return BiometricUnlockResult.SUCCESS
         }
         ensureBackoffLoaded(appCtx)
@@ -408,6 +481,10 @@ object VaultManager {
             BiometricUnlockResult.INVALIDATED
         } catch (e: javax.crypto.IllegalBlockSizeException) {
             FLog.w(TAG, "unlockWithBiometric: invalid block size; clearing enrollment", e)
+            BiometricVaultHelper.clearBiometricData(appCtx)
+            BiometricUnlockResult.INVALIDATED
+        } catch (e: IllegalArgumentException) {
+            FLog.w(TAG, "unlockWithBiometric: corrupted envelope; clearing enrollment", e)
             BiometricVaultHelper.clearBiometricData(appCtx)
             BiometricUnlockResult.INVALIDATED
         } catch (e: SecurityException) {
@@ -570,6 +647,7 @@ object VaultManager {
 
         // Stop services that hold live access to rclone.conf / remotes
         try {
+            RcdService.stopActiveProcess()
             StreamingService.stopActiveProcess()
             ThumbnailsLoadingService.stopActiveProcess()
             appCtx.stopService(Intent(appCtx, RcdService::class.java))
@@ -597,8 +675,9 @@ object VaultManager {
         // Always wipe cached streamed plaintext files on lock (may include decrypted crypt remote data)
         wipeDirectorySecurely(vfsCacheDir(appCtx))
         if (syncSucceeded) {
-            // Wipe plaintext rclone.conf, DB rows, and sensitive pref keys from disk
+            // Wipe plaintext rclone.conf, leftover temp files, DB rows, and sensitive pref keys from disk
             VaultCrypto.secureDelete(rcloneConfFile(appCtx))
+            wipeLeftoverConfTempFiles(appCtx)
             val db = DatabaseHandler(appCtx)
             try {
                 db.deleteEveryting()
@@ -608,6 +687,8 @@ object VaultManager {
                 db.close()
             }
             clearSensitivePrefs(appCtx)
+        } else {
+            FLog.e(TAG, "lock: plaintext retained on disk because encrypted vault sync failed")
         }
         VaultCrypto.zero(masterKey)
         masterKey = null
@@ -628,13 +709,24 @@ object VaultManager {
             return false
         }
         // Ensure latest plaintext state is persisted into envelopes first
-        syncRcloneConfToVault(appCtx)
-        syncTasksToVault(appCtx)
-        syncPrefsToVault(appCtx)
+        try {
+            syncRcloneConfToVault(appCtx)
+            if (!syncTasksToVault(appCtx)) {
+                return false
+            }
+            syncPrefsToVault(appCtx)
+        } catch (e: Exception) {
+            FLog.e(TAG, "changePassword: pre-rekey sync failed", e)
+            return false
+        }
 
         val newSalt = VaultCrypto.generateSalt(VaultCrypto.SALT_LENGTH_BYTES)
         val params = VaultCrypto.KdfParams()
-        val newKey = VaultCrypto.deriveKey(newPassword, newSalt, params)
+        val newKey = try {
+            VaultCrypto.deriveKey(newPassword, newSalt, params)
+        } catch (_: OutOfMemoryError) {
+            return false
+        }
         val stagedPairs = mutableListOf<Pair<File, File>>()
 
         return try {
@@ -688,17 +780,22 @@ object VaultManager {
                 for ((backup, _) in swapped) {
                     VaultCrypto.secureDelete(backup)
                 }
-            } catch (swapErr: Exception) {
+            } catch (swapErr: Throwable) {
+                var allRestored = true
                 for ((backup, target) in swapped) {
                     if (backup.exists()) {
                         try {
                             VaultCrypto.writeAtomic(target, backup.readBytes())
                             VaultCrypto.secureDelete(backup)
-                        } catch (_: Exception) {
+                        } catch (restoreErr: Throwable) {
+                            allRestored = false
+                            FLog.e(TAG, "changePassword: failed to restore backup %s", restoreErr, backup.name)
                         }
                     }
                 }
-                VaultCrypto.secureDelete(journal)
+                if (allRestored) {
+                    VaultCrypto.secureDelete(journal)
+                }
                 throw swapErr
             }
 
@@ -708,7 +805,7 @@ object VaultManager {
             masterKey = newKey
             resetBackoff(appCtx)
             true
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             for ((staged, _) in stagedPairs) {
                 if (staged.exists()) {
                     VaultCrypto.secureDelete(staged)

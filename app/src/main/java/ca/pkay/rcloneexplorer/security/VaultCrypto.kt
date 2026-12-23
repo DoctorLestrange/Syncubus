@@ -201,8 +201,9 @@ object VaultCrypto {
      * Atomically writes [data] to [target] via a temporary file + fsync + rename.
      */
     fun writeAtomic(target: File, data: ByteArray) {
-        target.parentFile?.mkdirs()
-        val tempFile = File(target.parentFile, "${target.name}.tmp")
+        val parent = target.parentFile
+        parent?.mkdirs()
+        val tempFile = File.createTempFile(target.name, ".tmp", parent)
         try {
             FileOutputStream(tempFile).use { fos ->
                 fos.write(data)

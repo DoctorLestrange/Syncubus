@@ -25,13 +25,93 @@ import ca.pkay.rcloneexplorer.security.VaultCrypto
 import ca.pkay.rcloneexplorer.security.VaultManager
 import es.dmoral.toasty.Toasty
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class SecurityPreferencesFragment : PreferenceFragmentCompat() {
 
+    companion object {
+        private val isOperationInProgress = AtomicBoolean(false)
+    }
+
     private val executor = Executors.newSingleThreadExecutor()
-    @Volatile
-    private var isOperationInProgress = false
+    private lateinit var biometricPrompt: BiometricPrompt
     private var isBiometricPromptShowing = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        biometricPrompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(requireContext()),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    isBiometricPromptShowing = false
+                    VaultManager.isExternalFlowActive = false
+                    if (!isAdded) {
+                        BiometricVaultHelper.cleanupPendingEnrollmentKey()
+                        return
+                    }
+                    val currentCtx = requireContext()
+                    val appCtx = currentCtx.applicationContext
+                    val authedCipher = result.cryptoObject?.cipher
+                    if (authedCipher == null) {
+                        BiometricVaultHelper.cleanupPendingEnrollmentKey()
+                        Toasty.error(currentCtx, getString(R.string.vault_biometric_enable_failed), Toast.LENGTH_LONG, true).show()
+                        updatePreferenceStates()
+                        return
+                    }
+                    if (!isOperationInProgress.compareAndSet(false, true)) {
+                        BiometricVaultHelper.cleanupPendingEnrollmentKey()
+                        return
+                    }
+                    executor.execute {
+                        val saved = try {
+                            VaultManager.enableBiometricUnlock(appCtx, authedCipher)
+                        } finally {
+                            isOperationInProgress.set(false)
+                        }
+                        if (!saved) {
+                            BiometricVaultHelper.cleanupPendingEnrollmentKey()
+                        }
+                        activity?.runOnUiThread {
+                            if (!isAdded) return@runOnUiThread
+                            val uiCtx = requireContext()
+                            if (saved) {
+                                Toasty.success(uiCtx, getString(R.string.vault_biometric_enabled), Toast.LENGTH_SHORT, true).show()
+                            } else {
+                                Toasty.error(uiCtx, getString(R.string.vault_biometric_enable_failed), Toast.LENGTH_LONG, true).show()
+                            }
+                            updatePreferenceStates()
+                        }
+                    }
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    isBiometricPromptShowing = false
+                    VaultManager.isExternalFlowActive = false
+                    BiometricVaultHelper.cleanupPendingEnrollmentKey()
+                    if (!isAdded) {
+                        return
+                    }
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED
+                        && errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                        && errorCode != BiometricPrompt.ERROR_CANCELED
+                    ) {
+                        Toasty.error(
+                            requireContext(),
+                            getString(R.string.vault_biometric_error, errString),
+                            Toast.LENGTH_LONG,
+                            true
+                        ).show()
+                    }
+                    updatePreferenceStates()
+                }
+
+                override fun onAuthenticationFailed() {
+                    // Sensor did not recognize biometric; prompt stays open for retry or cancel.
+                }
+            }
+        )
+    }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.settings_security_preferences, rootKey)
@@ -139,75 +219,45 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
     }
 
     private fun startEnableBiometricFlow() {
-        if (!isAdded || isBiometricPromptShowing) {
+        if (!isAdded || isBiometricPromptShowing || executor.isShutdown) {
             return
         }
-        val ctx = requireContext()
-        val cipher = BiometricVaultHelper.createEncryptCipher()
-        if (cipher == null) {
-            Toasty.error(ctx, getString(R.string.vault_biometric_enable_failed), Toast.LENGTH_LONG, true).show()
-            updatePreferenceStates()
-            return
-        }
-
-        val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(getString(R.string.vault_biometric_prompt_enable_title))
-            .setSubtitle(getString(R.string.vault_biometric_prompt_enable_subtitle))
-            .setNegativeButtonText(getString(R.string.cancel))
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .build()
-
-        val biometricPrompt = BiometricPrompt(
-            this,
-            ContextCompat.getMainExecutor(ctx),
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+        val appCtx = requireContext().applicationContext
+        isBiometricPromptShowing = true
+        VaultManager.isExternalFlowActive = true
+        executor.execute {
+            val cipher = BiometricVaultHelper.createEncryptCipher()
+            activity?.runOnUiThread {
+                if (!isAdded || cipher == null) {
                     isBiometricPromptShowing = false
-                    if (!isAdded) {
-                        return
+                    VaultManager.isExternalFlowActive = false
+                    if (cipher == null) {
+                        BiometricVaultHelper.cleanupPendingEnrollmentKey()
                     }
-                    val currentCtx = requireContext()
-                    val authedCipher = result.cryptoObject?.cipher
-                    if (authedCipher != null && VaultManager.enableBiometricUnlock(currentCtx, authedCipher)) {
-                        Toasty.success(currentCtx, getString(R.string.vault_biometric_enabled), Toast.LENGTH_SHORT, true).show()
-                    } else {
-                        Toasty.error(currentCtx, getString(R.string.vault_biometric_enable_failed), Toast.LENGTH_LONG, true).show()
+                    if (isAdded) {
+                        Toasty.error(requireContext(), getString(R.string.vault_biometric_enable_failed), Toast.LENGTH_LONG, true).show()
+                        updatePreferenceStates()
                     }
-                    updatePreferenceStates()
+                    return@runOnUiThread
                 }
 
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    isBiometricPromptShowing = false
-                    if (!isAdded) {
-                        return
-                    }
-                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED
-                        && errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
-                        && errorCode != BiometricPrompt.ERROR_CANCELED
-                    ) {
-                        Toasty.error(
-                            requireContext(),
-                            getString(R.string.vault_biometric_error, errString),
-                            Toast.LENGTH_LONG,
-                            true
-                        ).show()
-                    }
-                    updatePreferenceStates()
-                }
+                val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(getString(R.string.vault_biometric_prompt_enable_title))
+                    .setSubtitle(getString(R.string.vault_biometric_prompt_enable_subtitle))
+                    .setNegativeButtonText(getString(R.string.cancel))
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .build()
 
-                override fun onAuthenticationFailed() {
-                    // Sensor did not recognize biometric; prompt stays open for retry or cancel.
+                try {
+                    biometricPrompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+                } catch (_: Exception) {
+                    isBiometricPromptShowing = false
+                    VaultManager.isExternalFlowActive = false
+                    BiometricVaultHelper.cleanupPendingEnrollmentKey()
+                    Toasty.error(appCtx, getString(R.string.vault_biometric_enable_failed), Toast.LENGTH_LONG, true).show()
+                    updatePreferenceStates()
                 }
             }
-        )
-
-        try {
-            isBiometricPromptShowing = true
-            biometricPrompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
-        } catch (_: Exception) {
-            isBiometricPromptShowing = false
-            Toasty.error(ctx, getString(R.string.vault_biometric_enable_failed), Toast.LENGTH_LONG, true).show()
-            updatePreferenceStates()
         }
     }
 
@@ -239,7 +289,8 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun afterTextChanged(s: Editable?) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                val chars = s?.toString()?.toCharArray() ?: CharArray(0)
+                val len = s?.length ?: 0
+                val chars = CharArray(len) { idx -> s!![idx] }
                 val score = VaultCrypto.estimatePasswordStrength(chars)
                 VaultCrypto.zero(chars)
                 strengthLabel.setText(
@@ -277,11 +328,10 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                     }
                     else -> {
                         VaultCrypto.zero(p2)
-                        if (isOperationInProgress) {
+                        if (!isOperationInProgress.compareAndSet(false, true)) {
                             VaultCrypto.zero(p1)
                             return@setPositiveButton
                         }
-                        isOperationInProgress = true
                         val appCtx = ctx.applicationContext
                         executor.execute {
                             val ok = try {
@@ -293,7 +343,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                                 false
                             } finally {
                                 VaultCrypto.zero(p1)
-                                isOperationInProgress = false
+                                isOperationInProgress.set(false)
                             }
                             activity?.runOnUiThread {
                                 if (!isAdded) return@runOnUiThread
@@ -353,19 +403,19 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                     }
                     else -> {
                         VaultCrypto.zero(p2)
-                        if (isOperationInProgress) {
+                        if (!isOperationInProgress.compareAndSet(false, true)) {
                             VaultCrypto.zero(cur)
                             VaultCrypto.zero(p1)
                             return@setPositiveButton
                         }
                         val waitSec = VaultManager.getRemainingBackoffSeconds()
                         if (waitSec > 0) {
+                            isOperationInProgress.set(false)
                             VaultCrypto.zero(cur)
                             VaultCrypto.zero(p1)
                             Toasty.error(ctx, getString(R.string.vault_backoff_wait, waitSec), Toast.LENGTH_SHORT, true).show()
                             return@setPositiveButton
                         }
-                        isOperationInProgress = true
                         val appCtx = ctx.applicationContext
                         val bioWasEnabled = BiometricVaultHelper.isPreferenceEnabled(appCtx)
                         executor.execute {
@@ -376,7 +426,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                             } finally {
                                 VaultCrypto.zero(cur)
                                 VaultCrypto.zero(p1)
-                                isOperationInProgress = false
+                                isOperationInProgress.set(false)
                             }
                             activity?.runOnUiThread {
                                 if (!isAdded) return@runOnUiThread
@@ -425,17 +475,17 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.ok) { _, _ ->
                 val cur = extractAndClear(currentInput)
-                if (isOperationInProgress) {
+                if (!isOperationInProgress.compareAndSet(false, true)) {
                     VaultCrypto.zero(cur)
                     return@setPositiveButton
                 }
                 val waitSec = VaultManager.getRemainingBackoffSeconds()
                 if (waitSec > 0) {
+                    isOperationInProgress.set(false)
                     VaultCrypto.zero(cur)
                     Toasty.error(ctx, getString(R.string.vault_backoff_wait, waitSec), Toast.LENGTH_SHORT, true).show()
                     return@setPositiveButton
                 }
-                isOperationInProgress = true
                 val appCtx = ctx.applicationContext
                 executor.execute {
                     val ok = try {
@@ -444,7 +494,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                         false
                     } finally {
                         VaultCrypto.zero(cur)
-                        isOperationInProgress = false
+                        isOperationInProgress.set(false)
                     }
                     activity?.runOnUiThread {
                         if (!isAdded) return@runOnUiThread
@@ -475,6 +525,10 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
     }
 
     override fun onDestroy() {
+        if (isBiometricPromptShowing) {
+            VaultManager.isExternalFlowActive = false
+            isBiometricPromptShowing = false
+        }
         executor.shutdown()
         super.onDestroy()
     }

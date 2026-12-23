@@ -97,7 +97,17 @@ object BiometricVaultHelper {
         if (checkAvailability(appCtx) != Availability.AVAILABLE) {
             return false
         }
-        return getExistingKey() != null
+        return try {
+            getExistingKey() != null
+        } catch (e: Exception) {
+            FLog.w(TAG, "Biometric key check failed", e)
+            false
+        }
+    }
+
+    @JvmStatic
+    fun cleanupPendingEnrollmentKey() {
+        deleteKeySilently()
     }
 
     /**
