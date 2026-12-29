@@ -16,6 +16,9 @@ class FavoritesRepositoryTest {
         assertEquals("/", FavoriteItem.normalizePath("gdrive", "/"))
         assertEquals("Docs/Finance", FavoriteItem.normalizePath("gdrive", "Docs/Finance/"))
         assertEquals("/Docs/Finance", FavoriteItem.normalizePath("gdrive", "/Docs/Finance/"))
+        // Leading and trailing spaces on remote names/paths are significant and must be preserved.
+        assertEquals(" leading/trailing ", FavoriteItem.normalizePath("gdrive", " leading/trailing "))
+        assertEquals(" leading/trailing ", FavoriteItem.normalizePath("gdrive", " leading/trailing /"))
 
         assertEquals("//gdrive", FavoriteItem.extractParentPath("gdrive", "//gdrive"))
         assertEquals("//gdrive", FavoriteItem.extractParentPath("gdrive", "report.pdf"))
