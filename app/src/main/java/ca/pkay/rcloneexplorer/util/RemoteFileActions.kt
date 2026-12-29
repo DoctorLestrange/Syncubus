@@ -173,11 +173,11 @@ object RemoteFileActions {
         popupMenu.menu.findItem(R.id.action_file_properties)?.isVisible = allowRemoteActions
         popupMenu.menu.findItem(R.id.action_open_as)?.isVisible = allowRemoteActions && shouldShowOpenAs(isDir)
         popupMenu.menu.findItem(R.id.action_sync)?.isVisible =
-            allowRemoteActions && shouldShowSync(remote!!, isDir)
+            allowRemoteActions && shouldShowSync(remote, isDir)
         popupMenu.menu.findItem(R.id.action_link)?.isVisible =
-            allowRemoteActions && shouldShowLink(remote!!)
+            allowRemoteActions && shouldShowLink(remote)
         popupMenu.menu.findItem(R.id.action_download)?.isVisible =
-            allowRemoteActions && shouldShowDownload(remote!!)
+            allowRemoteActions && shouldShowDownload(remote)
         popupMenu.menu.findItem(R.id.action_serve)?.isVisible = allowRemoteActions
         popupMenu.menu.findItem(R.id.action_move)?.isVisible = allowWrites
         popupMenu.menu.findItem(R.id.action_rename)?.isVisible = allowWrites
