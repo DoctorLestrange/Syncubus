@@ -94,6 +94,7 @@ object RemoteConfigHelper {
             }
             return false
         } else {
+            Rclone.invalidateConfigCache()
             VaultManager.syncRcloneConfToVault(context)
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 Toasty.success(context, context.getString(R.string.remote_creation_success), Toast.LENGTH_SHORT, true).show()

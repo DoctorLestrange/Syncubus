@@ -170,6 +170,7 @@ object OauthHelper {
             }
             val ok = process.exitValue() == 0
             if (ok) {
+                Rclone.invalidateConfigCache()
                 VaultManager.syncRcloneConfToVault(context)
             }
             ok
@@ -376,6 +377,7 @@ object OauthHelper {
             stderrThread.join(1000)
             success = process.exitValue() == 0
             if (success) {
+                Rclone.invalidateConfigCache()
                 VaultManager.syncRcloneConfToVault(appCtx)
             }
         } catch (e: InterruptedException) {

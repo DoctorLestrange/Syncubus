@@ -53,6 +53,7 @@ class ProviderListFragment() : Fragment() {
 
     companion object {
         private const val ARG_PRESELECTION = "arg_preselection"
+        private const val STATE_SELECTED_PROVIDER = "state_selected_provider"
 
         @JvmStatic
         fun newProviderListConfig(): ProviderListFragment = ProviderListFragment(null)
@@ -64,9 +65,17 @@ class ProviderListFragment() : Fragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        mPreselection = arguments?.getString(ARG_PRESELECTION)
+        mPreselection = savedInstanceState?.getString(STATE_SELECTED_PROVIDER)
+            ?: arguments?.getString(ARG_PRESELECTION)
         mRclone = Rclone(requireContext())
         mProviders = mRclone?.getProviders() ?: listOf()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        (mSelectedProvider?.name ?: mPreselection)?.let {
+            outState.putString(STATE_SELECTED_PROVIDER, it)
+        }
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {

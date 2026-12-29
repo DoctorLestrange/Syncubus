@@ -21,12 +21,19 @@ class ConfigCreate internal constructor(
     context: Context,
     rclone: Rclone
 ) : AsyncTask<Void?, Void?, Boolean>() {
-    private val options: ArrayList<String> = ArrayList(options)
+    val options: ArrayList<String> = ArrayList(options)
     private val appContext: Context = context.applicationContext
     private val activityRef: WeakReference<Activity> = WeakReference(context as? Activity)
     private val mRclone: Rclone = rclone
     private val mFormViewRef: WeakReference<View> = WeakReference(formView)
     private val mAuthViewRef: WeakReference<View> = WeakReference(authView)
+    @Volatile
+    private var cancelledByUser = false
+
+    fun cancelByUser() {
+        cancelledByUser = true
+        cancel(true)
+    }
 
     override fun onPreExecute() {
         super.onPreExecute()
@@ -40,7 +47,9 @@ class ConfigCreate internal constructor(
 
     override fun onCancelled() {
         super.onCancelled()
-        Thread({ OauthHelper.cancelPending() }, "rclone-oauth-cancel").start()
+        if (cancelledByUser) {
+            Thread({ OauthHelper.cancelPending() }, "rclone-oauth-cancel").start()
+        }
     }
 
     override fun onPostExecute(success: Boolean) {

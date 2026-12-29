@@ -51,7 +51,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
         private const val STATE_OPTION_MAP = "state_option_map"
         private const val STATE_SHOW_ADVANCED = "state_show_advanced"
         private const val STATE_OPTION_FILTER = "state_option_filter"
-        private val SIZE_SUFFIX_REGEX = Regex("\\d*(p|t|g|m|k|b)")
+        private val SIZE_SUFFIX_REGEX = Regex("^(\\d+(?:\\.\\d+)?)([ptgmkb]i?b?)$")
 
         fun newInstance(providerTitle: String, optionMap: HashMap<String, String>? = null): DynamicRemoteConfigFragment {
             return DynamicRemoteConfigFragment().apply {
@@ -145,7 +145,14 @@ class DynamicRemoteConfigFragment() : Fragment() {
             "yandex",
             "drive",
             "google photos",
-            "onedrive"
+            "google cloud storage",
+            "onedrive",
+            "premiumizeme",
+            "putio",
+            "sharefile",
+            "amazon cloud drive",
+            "jottacloud",
+            "mailru"
             -> true
             else -> false
         }
@@ -175,7 +182,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
         setUpForm()
         mFinishButton?.setOnClickListener { setUpRemote() }
         mCancelAuthButton?.setOnClickListener {
-            mAuthTask?.cancel(true)
+            (mAuthTask as? ConfigCreate)?.cancelByUser() ?: mAuthTask?.cancel(true)
             requireActivity().finish()
         }
 
@@ -207,7 +214,9 @@ class DynamicRemoteConfigFragment() : Fragment() {
 
     override fun onDestroy() {
         super.onDestroy()
-        mAuthTask?.cancel(true)
+        if (activity?.isChangingConfigurations != true) {
+            mAuthTask?.cancel(true)
+        }
     }
 
     fun isEditConfig(): Boolean {
@@ -351,7 +360,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
             // then set it to true if it is enabled by default
             when (view::class.java) {
                 AutoCompleteTextView::class.java -> {
-                    (view as AutoCompleteTextView).setText(option.default)
+                    (view as AutoCompleteTextView).setText(option.default, false)
                 }
                 TextInputEditText::class.java -> {
                     (view as TextInputEditText).setText(option.default)
@@ -421,12 +430,13 @@ class DynamicRemoteConfigFragment() : Fragment() {
     private fun createSuffixSelector(option: ProviderOption): View {
         val padding = resources.getDimensionPixelOffset(R.dimen.cardPadding)
 
-        val optionvalue = mOptionMap[option.name]?: ""
-        var suffix = "";
-        var number = "";
-        if(SIZE_SUFFIX_REGEX.matches(optionvalue.lowercase(Locale.ROOT))) {
-            number = optionvalue.substring(0,optionvalue.length-1)
-            suffix = optionvalue.substring(optionvalue.length-1, optionvalue.length)
+        val optionvalue = mOptionMap[option.name] ?: ""
+        var suffix = ""
+        var number = ""
+        val match = SIZE_SUFFIX_REGEX.matchEntire(optionvalue.lowercase(Locale.ROOT))
+        if (match != null) {
+            number = match.groupValues[1]
+            suffix = match.groupValues[2]
         }
 
 
@@ -473,14 +483,16 @@ class DynamicRemoteConfigFragment() : Fragment() {
         valueInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
-                mOptionMap[option.name] = s.toString()+suffixSpinner.text
+                val num = s.toString().trim()
+                mOptionMap[option.name] = if (num.isEmpty()) "" else num + suffixSpinner.text
             }
             override fun afterTextChanged(s: Editable) {}
         })
         suffixSpinner.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
-                mOptionMap[option.name] = valueInput.text.toString() + s.toString()
+                val num = valueInput.text?.toString()?.trim().orEmpty()
+                mOptionMap[option.name] = if (num.isEmpty()) "" else num + s.toString()
             }
             override fun afterTextChanged(s: Editable) {}
         })
@@ -580,13 +592,11 @@ class DynamicRemoteConfigFragment() : Fragment() {
 
         val options = java.util.ArrayList<String>()
         options.add(name)
-        options.add(mProviderTitle)
-
-        if (mIsEditTask) {
-            if (mUseOauth) {
-                options.add("config_refresh_token")
-                options.add("false")
-            }
+        if (!mIsEditTask) {
+            options.add(mProviderTitle)
+        } else if (mUseOauth) {
+            options.add("config_refresh_token")
+            options.add("false")
         }
         for ((key, value) in mOptionMap) {
             if (key == RCLONE_CONFIG_NAME_KEY || key == "type") {
