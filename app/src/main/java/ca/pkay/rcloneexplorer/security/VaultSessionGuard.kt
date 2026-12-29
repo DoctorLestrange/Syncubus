@@ -28,6 +28,9 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
     @Volatile
     private var backgroundedAtMs: Long = 0L
 
+    @Volatile
+    private var pendingImmediateLock: Boolean = false
+
     override fun onStop(owner: LifecycleOwner) {
         cancelScheduledLock()
         if (!VaultManager.isVaultEnabled(context) || !VaultManager.isUnlocked()) {
@@ -39,19 +42,24 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
             timerExecutor.execute { syncVaultBestEffort() }
             FLog.d(TAG, "onStop: external flow active, pausing auto-lock timer")
             backgroundedAtMs = 0L
+            pendingImmediateLock = false
             return
         }
 
         val timeout = VaultManager.getAutoLockTimeoutMs(context)
         if (timeout == 0L) {
-            // Dispatch lock off the main thread so fsync / DB vacuum never triggers an ANR.
+            // Mark immediate lock synchronously so a quick return to foreground cannot bypass it,
+            // while executing fsync / DB vacuum off the main thread to avoid ANRs.
             backgroundedAtMs = 0L
-            timerExecutor.execute {
+            pendingImmediateLock = true
+            scheduledLock = timerExecutor.schedule({
                 if (!VaultManager.isExternalFlowActive && VaultManager.isVaultEnabled(context) && VaultManager.isUnlocked()) {
                     VaultManager.lock(context, "autolock_immediate")
                 }
-            }
+                pendingImmediateLock = false
+            }, 0L, TimeUnit.MILLISECONDS)
         } else {
+            pendingImmediateLock = false
             timerExecutor.execute { syncVaultBestEffort() }
             backgroundedAtMs = SystemClock.elapsedRealtime()
             if (timeout > 0L) {
@@ -69,6 +77,13 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
         cancelScheduledLock()
         if (!VaultManager.isVaultEnabled(context) || !VaultManager.isUnlocked()) {
             backgroundedAtMs = 0L
+            pendingImmediateLock = false
+            return
+        }
+        if (pendingImmediateLock) {
+            pendingImmediateLock = false
+            backgroundedAtMs = 0L
+            VaultManager.lock(context, "autolock_immediate_resume")
             return
         }
         if (VaultManager.isExternalFlowActive) {
@@ -83,10 +98,6 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
         }
         val elapsed = SystemClock.elapsedRealtime() - backgroundedAtMs
         if (elapsed >= timeout) {
-            // Lock synchronously if already expired so callers see locked state immediately,
-            // wait: run on background? NO, wait — onStart runs right before Activity.onResume(),
-            // which checks VaultManager.isLocked()! Keep lock check atomic via immediate lock
-            // OR let VaultUnlockActivity gate? Actually wipe is now fast (no 8KB VFS zero-wipe).
             VaultManager.lock(context, "autolock_timeout_${elapsed}ms")
         } else {
             FLog.d(TAG, "onStart: resuming unlocked (elapsed=%dms < timeout=%dms)", elapsed, timeout)

@@ -101,7 +101,7 @@ class FileItem : Parcelable {
         modTime = modTime,
         humanReadableModTime = _humanReadableModTime,
         formattedModTime = _formattedModTime,
-        mimeType = if (isDir) mimeType else getMimeType(mimeType, newPath),
+        mimeType = if (isDir) mimeType else (getMimeType(null, newPath) ?: mimeType),
         isDir = isDir,
         startAtRoot = startAtRoot
     )
@@ -212,16 +212,21 @@ class FileItem : Parcelable {
         fun getMimeType(mimeType: String?, path: String?): String? {
             var resolved = mimeType
             if ((resolved.isNullOrEmpty() || resolved == "application/octet-stream") && path != null) {
-                val dot = path.lastIndexOf('.')
-                val lastSlash = path.lastIndexOf('/')
-                if (dot > lastSlash && dot < path.length - 1) {
-                    var extension = path.substring(dot + 1)
-                    val queryIdx = extension.indexOf('?')
-                    if (queryIdx >= 0) extension = extension.substring(0, queryIdx)
-                    val fragIdx = extension.indexOf('#')
-                    if (fragIdx >= 0) extension = extension.substring(0, fragIdx)
+                val queryIdx = path.indexOf('?')
+                val fragIdx = path.indexOf('#')
+                val cutIdx = when {
+                    queryIdx >= 0 && fragIdx >= 0 -> min(queryIdx, fragIdx)
+                    queryIdx >= 0 -> queryIdx
+                    fragIdx >= 0 -> fragIdx
+                    else -> path.length
+                }
+                val cleanPath = path.substring(0, cutIdx)
+                val dot = cleanPath.lastIndexOf('.')
+                val lastSlash = cleanPath.lastIndexOf('/')
+                if (dot > lastSlash && dot < cleanPath.length - 1) {
+                    var extension = cleanPath.substring(dot + 1)
                     if (extension.isEmpty()) {
-                        extension = MimeTypeMap.getFileExtensionFromUrl(path)
+                        extension = MimeTypeMap.getFileExtensionFromUrl(cleanPath)
                     }
                     if (!extension.isNullOrEmpty()) {
                         val mimeQueryResult = MimeTypeMap.getSingleton()

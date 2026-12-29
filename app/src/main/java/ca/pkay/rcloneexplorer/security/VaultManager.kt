@@ -76,6 +76,11 @@ object VaultManager {
     private var masterKey: ByteArray? = null
 
     @Volatile
+    private var isLocking: Boolean = false
+
+    private val kdfInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    @Volatile
     private var cachedVaultEnabled: Boolean? = null
 
     @Volatile
@@ -180,16 +185,44 @@ object VaultManager {
         dir.delete()
     }
 
-    private fun wipeCacheDirectoryFast(dir: File) {
+    private fun wipeCacheDirectoryFast(dir: File, deleteRoot: Boolean = true) {
         if (!dir.exists()) return
+        val baseCanonical = try {
+            dir.canonicalPath + File.separator
+        } catch (_: Exception) {
+            return
+        }
         dir.listFiles()?.forEach { child ->
+            val childCanonical = try {
+                child.canonicalPath
+            } catch (_: Exception) {
+                return@forEach
+            }
+            if (!childCanonical.startsWith(baseCanonical)) {
+                // Skip symlinks pointing outside the cache root.
+                child.delete()
+                return@forEach
+            }
             if (child.isDirectory) {
-                wipeCacheDirectoryFast(child)
+                wipeCacheDirectoryFast(child, deleteRoot = true)
             } else {
                 child.delete()
             }
         }
-        dir.delete()
+        if (deleteRoot) {
+            dir.delete()
+        }
+    }
+
+    private fun wipePlaintextCaches(appCtx: Context) {
+        wipeCacheDirectoryFast(vfsCacheDir(appCtx))
+        wipeCacheDirectoryFast(File(appCtx.cacheDir, "rclone"))
+        wipeCacheDirectoryFast(File(appCtx.cacheDir, "cache-backend"))
+        androidx.core.content.ContextCompat.getExternalCacheDirs(appCtx).forEach { dir ->
+            if (dir != null) {
+                wipeCacheDirectoryFast(dir, deleteRoot = false)
+            }
+        }
     }
 
     @JvmStatic
@@ -201,7 +234,7 @@ object VaultManager {
     }
 
     @JvmStatic
-    fun isUnlocked(): Boolean = masterKey != null
+    fun isUnlocked(): Boolean = masterKey != null && !isLocking
 
     @JvmStatic
     fun isLocked(context: Context): Boolean = isVaultEnabled(context) && !isUnlocked()
@@ -242,14 +275,16 @@ object VaultManager {
                 VaultCrypto.secureDelete(plainConf)
             }
             wipeLeftoverConfTempFiles(appCtx)
-            wipeCacheDirectoryFast(vfsCacheDir(appCtx))
+            wipePlaintextCaches(appCtx)
             ca.pkay.rcloneexplorer.Rclone.invalidateConfigCache()
-            // Also wipe plaintext SQLite rows if encrypted vault_tasks.enc exists
+            // Also wipe plaintext SQLite rows if encrypted vault_tasks.enc exists and DB/WAL isn't already empty
             if (tasksFile(appCtx).exists()) {
                 val db = DatabaseHandler.getInstance(appCtx)
                 try {
-                    db.deleteEveryting()
-                    db.purgePlaintextFromDisk()
+                    if (db.hasPlaintextOrWalData(appCtx)) {
+                        db.deleteEveryting()
+                        db.purgePlaintextFromDisk()
+                    }
                 } catch (_: Exception) {
                 }
             }
@@ -346,6 +381,9 @@ object VaultManager {
                 VaultCrypto.writeAtomic(rcloneConfEncFile(appCtx), confEnc)
             }
 
+            // Clear any stale biometric enrollment BEFORE activating metadata/session
+            BiometricVaultHelper.clearBiometricData(appCtx)
+
             // 5. Commit vault metadata LAST (ONLY salt & KDF params — no password/hash/key)
             val meta = JSONObject().apply {
                 put("version", VaultCrypto.VAULT_FORMAT_VERSION)
@@ -356,19 +394,22 @@ object VaultManager {
                 put("saltHex", VaultCrypto.bytesToHex(salt))
             }
             VaultCrypto.writeAtomic(metaFile(appCtx), meta.toString().toByteArray(StandardCharsets.UTF_8))
-            cachedVaultEnabled = true
 
-            // 6. Activate unlocked session and clear any stale biometric enrollment
-            BiometricVaultHelper.clearBiometricData(appCtx)
+            // 6. Activate unlocked session only after all throwing steps complete
+            try {
+                resetBackoff(appCtx)
+            } catch (_: Exception) {
+            }
             VaultCrypto.zero(masterKey)
             masterKey = key
-            resetBackoff(appCtx)
+            cachedVaultEnabled = true
         } catch (t: Throwable) {
             VaultCrypto.zero(key)
             // Roll back partial vault directory if metadata wasn't written yet
             if (!metaFile(appCtx).exists()) {
                 dir.listFiles()?.forEach { VaultCrypto.secureDelete(it) }
                 dir.delete()
+                cachedVaultEnabled = false
             }
             throw t
         }
@@ -392,7 +433,7 @@ object VaultManager {
     fun unlockWithResult(context: Context, password: CharArray): UnlockResult {
         val appCtx = context.applicationContext
         val meta = synchronized(this) {
-            if (!isVaultEnabled(appCtx) || masterKey != null) {
+            if (!isVaultEnabled(appCtx) || (masterKey != null && !isLocking)) {
                 return UnlockResult.SUCCESS
             }
             ensureBackoffLoaded(appCtx)
@@ -402,6 +443,9 @@ object VaultManager {
             readMeta(appCtx) ?: return UnlockResult.ERROR
         }
 
+        if (!kdfInFlight.compareAndSet(false, true)) {
+            return UnlockResult.BACKOFF
+        }
         var candidateKey: ByteArray? = try {
             VaultCrypto.deriveKey(password, meta.first, meta.second)
         } catch (_: OutOfMemoryError) {
@@ -409,12 +453,19 @@ object VaultManager {
         } catch (e: Exception) {
             FLog.e(TAG, "unlockWithResult: key derivation failed", e)
             return UnlockResult.ERROR
+        } finally {
+            kdfInFlight.set(false)
         }
 
         return synchronized(this) {
             try {
-                if (!isVaultEnabled(appCtx) || masterKey != null) {
+                if (!isVaultEnabled(appCtx) || (masterKey != null && !isLocking)) {
                     return@synchronized UnlockResult.SUCCESS
+                }
+                val latestMeta = readMeta(appCtx) ?: return@synchronized UnlockResult.ERROR
+                if (!latestMeta.first.contentEquals(meta.first)) {
+                    // Vault salt rotated while deriving; ask user to retry without penalizing.
+                    return@synchronized UnlockResult.BACKOFF
                 }
                 ensureBackoffLoaded(appCtx)
                 if (System.currentTimeMillis() < nextAllowedAttemptAtMs) {
@@ -681,54 +732,59 @@ object VaultManager {
             return
         }
         FLog.w(TAG, "Vault locked (reason=%s)", reason)
+        isLocking = true
         isExternalFlowActive = false
 
-        // Stop services that hold live access to rclone.conf / remotes
         try {
-            RcdService.stopActiveProcess()
-            StreamingService.stopActiveProcess()
-            ThumbnailsLoadingService.stopActiveProcess()
-            appCtx.stopService(Intent(appCtx, RcdService::class.java))
-            appCtx.stopService(Intent(appCtx, StreamingService::class.java))
-            appCtx.stopService(Intent(appCtx, ThumbnailsLoadingService::class.java))
-            appCtx.stopService(Intent(appCtx, SyncService::class.java))
-            ca.pkay.rcloneexplorer.workmanager.SyncManager(appCtx).cancel()
-            ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager(appCtx).cancel()
-        } catch (_: Exception) {
-        }
-
-        var syncSucceeded = true
-        if (masterKey != null) {
+            // Stop services that hold live access to rclone.conf / remotes
             try {
-                syncRcloneConfToVault(appCtx)
-                if (!syncTasksToVault(appCtx)) {
-                    syncSucceeded = false
-                }
-                syncPrefsToVault(appCtx)
-            } catch (e: Exception) {
-                FLog.e(TAG, "lock: failed to sync unlocked state to vault; aborting plaintext wipe to prevent data loss", e)
-                syncSucceeded = false
-            }
-        }
-        // Always wipe cached streamed plaintext files on lock (may include decrypted crypt remote data)
-        wipeCacheDirectoryFast(vfsCacheDir(appCtx))
-        if (syncSucceeded) {
-            // Wipe plaintext rclone.conf, leftover temp files, DB rows, and sensitive pref keys from disk
-            VaultCrypto.secureDelete(rcloneConfFile(appCtx))
-            wipeLeftoverConfTempFiles(appCtx)
-            val db = DatabaseHandler.getInstance(appCtx)
-            try {
-                db.deleteEveryting()
-                db.purgePlaintextFromDisk()
+                RcdService.stopActiveProcess()
+                StreamingService.stopActiveProcess()
+                ThumbnailsLoadingService.stopActiveProcess()
+                appCtx.stopService(Intent(appCtx, RcdService::class.java))
+                appCtx.stopService(Intent(appCtx, StreamingService::class.java))
+                appCtx.stopService(Intent(appCtx, ThumbnailsLoadingService::class.java))
+                appCtx.stopService(Intent(appCtx, SyncService::class.java))
+                ca.pkay.rcloneexplorer.workmanager.SyncManager(appCtx).cancel()
+                ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager(appCtx).cancel()
             } catch (_: Exception) {
             }
-            clearSensitivePrefs(appCtx)
-        } else {
-            FLog.e(TAG, "lock: plaintext retained on disk because encrypted vault sync failed")
+
+            var syncSucceeded = true
+            if (masterKey != null) {
+                try {
+                    syncRcloneConfToVault(appCtx)
+                    if (!syncTasksToVault(appCtx)) {
+                        syncSucceeded = false
+                    }
+                    syncPrefsToVault(appCtx)
+                } catch (e: Exception) {
+                    FLog.e(TAG, "lock: failed to sync unlocked state to vault; aborting plaintext wipe to prevent data loss", e)
+                    syncSucceeded = false
+                }
+            }
+            // Always wipe cached streamed/downloaded plaintext files on lock
+            wipePlaintextCaches(appCtx)
+            if (syncSucceeded) {
+                // Wipe plaintext rclone.conf, leftover temp files, DB rows, and sensitive pref keys from disk
+                VaultCrypto.secureDelete(rcloneConfFile(appCtx))
+                wipeLeftoverConfTempFiles(appCtx)
+                val db = DatabaseHandler.getInstance(appCtx)
+                try {
+                    db.deleteEveryting()
+                    db.purgePlaintextFromDisk()
+                } catch (_: Exception) {
+                }
+                clearSensitivePrefs(appCtx)
+            } else {
+                FLog.e(TAG, "lock: plaintext retained on disk because encrypted vault sync failed")
+            }
+            VaultCrypto.zero(masterKey)
+            masterKey = null
+            ca.pkay.rcloneexplorer.Rclone.invalidateConfigCache()
+        } finally {
+            isLocking = false
         }
-        VaultCrypto.zero(masterKey)
-        masterKey = null
-        ca.pkay.rcloneexplorer.Rclone.invalidateConfigCache()
     }
 
     /**
@@ -878,7 +934,11 @@ object VaultManager {
             BiometricVaultHelper.clearBiometricData(appCtx)
             vaultDir(appCtx).listFiles()?.forEach { VaultCrypto.secureDelete(it) }
             vaultDir(appCtx).delete()
-            cachedVaultEnabled = false
+            val stillEnabled = metaFile(appCtx).exists() && secretsFile(appCtx).exists()
+            cachedVaultEnabled = stillEnabled
+            if (stillEnabled) {
+                return false
+            }
             VaultCrypto.zero(masterKey)
             masterKey = null
             ca.pkay.rcloneexplorer.Rclone.invalidateConfigCache()
@@ -893,19 +953,30 @@ object VaultManager {
     fun verifyPassword(context: Context, password: CharArray): Boolean {
         val appCtx = context.applicationContext
         val meta = synchronized(this) {
+            if (!isVaultEnabled(appCtx)) return false
             ensureBackoffLoaded(appCtx)
             if (System.currentTimeMillis() < nextAllowedAttemptAtMs) {
                 return false
             }
             readMeta(appCtx) ?: return false
         }
+        if (!kdfInFlight.compareAndSet(false, true)) {
+            return false
+        }
         val candidate = try {
             VaultCrypto.deriveKey(password, meta.first, meta.second)
         } catch (_: OutOfMemoryError) {
             return false
+        } finally {
+            kdfInFlight.set(false)
         }
         return synchronized(this) {
             try {
+                if (!isVaultEnabled(appCtx)) return@synchronized false
+                val latestMeta = readMeta(appCtx) ?: return@synchronized false
+                if (!latestMeta.first.contentEquals(meta.first)) {
+                    return@synchronized false
+                }
                 val plain = VaultCrypto.decrypt(secretsFile(appCtx).readBytes(), candidate, AAD_SECRETS)
                 val json = JSONObject(String(plain, StandardCharsets.UTF_8))
                 VaultCrypto.zero(plain)

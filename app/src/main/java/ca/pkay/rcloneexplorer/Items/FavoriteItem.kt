@@ -53,14 +53,13 @@ data class FavoriteItem(
 
         fun normalizePath(remoteName: String, rawPath: String): String {
             val root = "//$remoteName"
-            val trimmed = rawPath.trim()
-            if (trimmed.isEmpty() || trimmed == root || trimmed == "$root/") {
+            if (rawPath.isEmpty() || rawPath == root || rawPath == "$root/") {
                 return root
             }
-            if (trimmed == "/") {
+            if (rawPath == "/") {
                 return "/"
             }
-            return trimmed.trimEnd('/').ifEmpty { root }
+            return rawPath.trimEnd('/').ifEmpty { root }
         }
 
         fun extractParentPath(remoteName: String, rawPath: String): String {

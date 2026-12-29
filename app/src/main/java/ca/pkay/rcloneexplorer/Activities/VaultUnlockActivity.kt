@@ -228,7 +228,7 @@ class VaultUnlockActivity : AppCompatActivity() {
                 VaultManager.disableBiometricUnlock(appCtx)
             }
             runOnUiThread {
-                if (isFinishing || isDestroyed) {
+                if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                     isBiometricPromptShowing = false
                     return@runOnUiThread
                 }

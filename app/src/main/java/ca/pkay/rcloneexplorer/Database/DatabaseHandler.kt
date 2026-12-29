@@ -33,6 +33,10 @@ class DatabaseHandler(context: Context?) :
             }
         } catch (_: Exception) {
         }
+        try {
+            db.execSQL("PRAGMA secure_delete = ON")
+        } catch (_: Exception) {
+        }
     }
 
     override fun onCreate(sqLiteDatabase: SQLiteDatabase) {
@@ -468,6 +472,65 @@ class DatabaseHandler(context: Context?) :
         )
     }
 
+    fun toggleFavorite(item: FavoriteItem): Boolean {
+        val db = writableDatabase
+        val normalized = item.copy(path = FavoriteItem.normalizePath(item.remoteName, item.path))
+        db.beginTransaction()
+        return try {
+            val exists = db.query(
+                FavoriteItem.TABLE_NAME,
+                arrayOf(FavoriteItem.COLUMN_NAME_ID),
+                FavoriteItem.COLUMN_NAME_REMOTE_NAME + " = ? AND " + FavoriteItem.COLUMN_NAME_PATH + " = ?",
+                arrayOf(normalized.remoteName, normalized.path),
+                null,
+                null,
+                null,
+                "1"
+            ).use { it.moveToFirst() }
+            val nowFavorited = if (exists) {
+                db.delete(
+                    FavoriteItem.TABLE_NAME,
+                    FavoriteItem.COLUMN_NAME_REMOTE_NAME + " = ? AND " + FavoriteItem.COLUMN_NAME_PATH + " = ?",
+                    arrayOf(normalized.remoteName, normalized.path)
+                )
+                false
+            } else {
+                db.insertWithOnConflict(
+                    FavoriteItem.TABLE_NAME,
+                    null,
+                    getFavoriteContentValues(normalized),
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+                true
+            }
+            db.setTransactionSuccessful()
+            nowFavorited
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun hasPlaintextOrWalData(context: Context): Boolean {
+        val walFile = java.io.File(context.getDatabasePath(DATABASE_NAME).path + "-wal")
+        if (walFile.exists() && walFile.length() > 0L) return true
+        val db = try {
+            readableDatabase
+        } catch (_: Exception) {
+            return true
+        }
+        val tables = arrayOf(Task.TABLE_NAME, Trigger.TABLE_NAME, FavoriteItem.TABLE_NAME)
+        for (table in tables) {
+            try {
+                db.query(table, arrayOf("1"), null, null, null, null, null, "1").use { c ->
+                    if (c.moveToFirst()) return true
+                }
+            } catch (_: Exception) {
+                return true
+            }
+        }
+        return false
+    }
+
     fun deleteFavoritesByPath(remoteName: String, rawPath: String, isDir: Boolean): Int {
         val normalized = FavoriteItem.normalizePath(remoteName, rawPath)
         val db = writableDatabase
@@ -477,6 +540,9 @@ class DatabaseHandler(context: Context?) :
                 FavoriteItem.COLUMN_NAME_REMOTE_NAME + " = ? AND " + FavoriteItem.COLUMN_NAME_PATH + " = ?",
                 arrayOf(remoteName, normalized)
             )
+        }
+        if (normalized == "/" || normalized == "//$remoteName") {
+            return deleteFavoritesForRemote(remoteName)
         }
         var deleted = 0
         db.beginTransaction()
@@ -545,6 +611,12 @@ class DatabaseHandler(context: Context?) :
                     val values = ContentValues().apply {
                         put(FavoriteItem.COLUMN_NAME_PATH, newNorm)
                         put(FavoriteItem.COLUMN_NAME_NAME, newName)
+                        if (!isDir) {
+                            val updatedMime = ca.pkay.rcloneexplorer.Items.FileItem.getMimeType(null, newNorm)
+                            if (updatedMime != null) {
+                                put(FavoriteItem.COLUMN_NAME_MIME_TYPE, updatedMime)
+                            }
+                        }
                     }
                     db.updateWithOnConflict(
                         FavoriteItem.TABLE_NAME,
@@ -712,18 +784,36 @@ class DatabaseHandler(context: Context?) :
             return
         }
         try {
-            db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
-                if (cursor.moveToFirst()) {
-                    // Drain checkpoint result row so SQLite completes truncation.
-                }
-            }
-        } catch (e: Exception) {
-            android.util.Log.w("DatabaseHandler", "WAL checkpoint failed during purge", e)
-        }
-        try {
             db.execSQL("VACUUM")
         } catch (e: Exception) {
             android.util.Log.w("DatabaseHandler", "VACUUM failed during purge", e)
+        }
+        // Run TRUNCATE checkpoint AFTER VACUUM so rebuilt WAL pages are wiped too.
+        for (attempt in 0 until 3) {
+            var busy = 0
+            try {
+                db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        busy = cursor.getInt(0)
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("DatabaseHandler", "WAL checkpoint failed during purge", e)
+                return
+            }
+            if (busy == 0) {
+                return
+            }
+            if (attempt < 2) {
+                try {
+                    Thread.sleep(50L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return
+                }
+            } else {
+                android.util.Log.w("DatabaseHandler", "WAL checkpoint remained busy after retries")
+            }
         }
     }
 

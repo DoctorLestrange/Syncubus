@@ -178,14 +178,7 @@ object FavoritesRepository {
     fun toggle(context: Context, item: FavoriteItem): Boolean {
         val appCtx = context.applicationContext
         if (VaultManager.isLocked(appCtx)) return false
-        val db = DatabaseHandler.getInstance(appCtx)
-        val nowFavorited = if (db.isFavorite(item.remoteName, item.path)) {
-            db.deleteFavorite(item.remoteName, item.path)
-            false
-        } else {
-            db.upsertFavorite(item)
-            true
-        }
+        val nowFavorited = DatabaseHandler.getInstance(appCtx).toggleFavorite(item)
         syncVaultAsync(appCtx)
         return nowFavorited
     }
