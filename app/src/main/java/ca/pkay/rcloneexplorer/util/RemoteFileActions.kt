@@ -33,10 +33,12 @@ import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivityForResult
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartService
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
 import es.dmoral.toasty.Toasty
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
@@ -55,11 +57,13 @@ object RemoteFileActions {
     const val STREAM_OPEN_AS_VIDEO = 0
     const val STREAM_OPEN_AS_AUDIO = 1
 
-    private val streamHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .writeTimeout(5, TimeUnit.SECONDS)
-        .build()
+    private val streamHttpClient: OkHttpClient by lazy {
+        SharedHttpClient.base.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(5, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val streamSessionCounter = AtomicLong(1L)
 
@@ -136,8 +140,9 @@ object RemoteFileActions {
 
     fun allocatePort(port: Int, allocateFallback: Boolean): Int {
         try {
-            ServerSocket(port).use { serverSocket ->
+            ServerSocket().use { serverSocket ->
                 serverSocket.reuseAddress = true
+                serverSocket.bind(InetSocketAddress("127.0.0.1", port))
                 return serverSocket.localPort
             }
         } catch (_: IOException) {
@@ -344,7 +349,7 @@ object RemoteFileActions {
                 val outDrainer = Thread({
                     try {
                         p.inputStream.use { s ->
-                            val buf = ByteArray(4096)
+                            val buf = ByteArray(8192)
                             while (s.read(buf) != -1) {
                             }
                         }
@@ -353,12 +358,8 @@ object RemoteFileActions {
                 }, "rclone-dl-out").apply { isDaemon = true; start() }
                 val errDrainer = Thread({
                     try {
+                        // logErrorOutput() now always drains stderr to EOF (and logs if enabled).
                         rc.logErrorOutput(p)
-                        p.errorStream.use { s ->
-                            val buf = ByteArray(4096)
-                            while (s.read(buf) != -1) {
-                            }
-                        }
                     } catch (_: IOException) {
                     }
                 }, "rclone-dl-err").apply { isDaemon = true; start() }
@@ -370,6 +371,11 @@ object RemoteFileActions {
                     exit == 0 && !cancelled.get()
                 } catch (e: InterruptedException) {
                     p.destroy()
+                    try {
+                        outDrainer.join(300)
+                        errDrainer.join(300)
+                    } catch (_: InterruptedException) {
+                    }
                     Thread.currentThread().interrupt()
                     if (!cancelled.get()) {
                         FLog.e(TAG, "DownloadAndOpen: error waiting for process", e)
@@ -452,6 +458,7 @@ object RemoteFileActions {
     ) {
         if (executor.isShutdown) return
         val cancelled = AtomicBoolean(false)
+        val activeCallRef = AtomicReference<Call?>(null)
         val uiCtx = hostContextProvider() ?: appContext
         val loadingDialog = LoadingDialog()
             .setCanCancel(false)
@@ -460,6 +467,7 @@ object RemoteFileActions {
             .setOnNegativeListener(object : LoadingDialog.OnNegative {
                 override fun onNegative() {
                     cancelled.set(true)
+                    activeCallRef.get()?.cancel()
                     stopStreaming(appContext)
                 }
             })
@@ -542,7 +550,9 @@ object RemoteFileActions {
                 val waitStart = System.nanoTime()
                 try {
                     FLog.v(TAG, "StreamTask: HEAD %s", uri.toString())
-                    streamHttpClient.newCall(request).execute().use { response ->
+                    val call = streamHttpClient.newCall(request)
+                    activeCallRef.set(call)
+                    call.execute().use { response ->
                         if (BuildConfig.DEBUG) {
                             val headerFields = response.headers.toMultimap()
                             val headers = headerFields.entries.joinToString(",", "{", "}") { (k, v) -> "$k=$v" }
@@ -554,6 +564,8 @@ object RemoteFileActions {
                     }
                 } catch (_: IOException) {
                     FLog.v(TAG, "StreamTask: Server not (yet) online")
+                } finally {
+                    activeCallRef.set(null)
                 }
 
                 if (available || cancelled.get() || !isActive()) {

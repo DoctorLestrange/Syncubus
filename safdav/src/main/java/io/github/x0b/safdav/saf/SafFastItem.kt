@@ -35,14 +35,10 @@ class SafFastItem @JvmOverloads constructor(
         }
 
     override val lastModified: String
-        get() = synchronized(rfc1123) {
-            rfc1123.format(Date(lastModifiedMs))
-        }
+        get() = rfc1123.get()!!.format(Date(lastModifiedMs))
 
     override val creationDate: String
-        get() = synchronized(rfc3339) {
-            rfc3339.format(Date(lastModifiedMs))
-        }
+        get() = rfc3339.get()!!.format(Date(lastModifiedMs))
 
     override val contentLength: String
         get() = size.toString()
@@ -72,14 +68,18 @@ class SafFastItem @JvmOverloads constructor(
         }
 
     companion object {
-        private val rfc1123: SimpleDateFormat =
-            SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("GMT")
-            }
+        private val rfc1123 = object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat =
+                SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("GMT")
+                }
+        }
 
-        private val rfc3339: SimpleDateFormat =
-            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("UTC")
-            }
+        private val rfc3339 = object : ThreadLocal<SimpleDateFormat>() {
+            override fun initialValue(): SimpleDateFormat =
+                SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+        }
     }
 }

@@ -48,6 +48,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
 
@@ -58,10 +59,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
     internal var asyncExc: Executor? = null
 
     @Volatile
-    private var fsCache: FsCache? = null
-
-    @Volatile
     private var configModifiedTimestamp: Long = 0L
+
+    private val rcdWaitLock = Object()
+    private val rcdConnectLock = Any()
 
     private lateinit var remoteState: FsState
     private lateinit var rclone: Rclone
@@ -86,21 +87,25 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             val localRcd = svc.getLocalRcd()
             rcd = localRcd
             rcdAvailable = (localRcd != null)
+            synchronized(rcdWaitLock) {
+                rcdWaitLock.notifyAll()
+            }
             asyncExc?.execute { reloadRemotesIfRequired() }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
             FLog.d(TAG, "onServiceDisconnected: service disconnected")
             rcdAvailable = false
+            synchronized(rcdWaitLock) {
+                rcdWaitLock.notifyAll()
+            }
         }
     }
 
-    @Synchronized
-    private fun acquireRcd(): Boolean {
+    private fun acquireRcd(): Boolean = synchronized(rcdConnectLock) {
         val ctx = context ?: return false
         if (VaultManager.isLocked(ctx)) return false
-        val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
-        if (!prefs.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false)) return false
+        if (!preferences.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false)) return false
         if (rcdAvailable && rcd?.isAlive == true) return true
 
         val existingSvc = rcdService
@@ -150,17 +155,20 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
     }
 
     private fun awaitRcdService() {
-        var waitTime = 500L
-        while (waitTime > 0 && (rcdService == null || !rcdAvailable)) {
-            FLog.d(TAG, "acquireRcd: waiting for service")
-            val waitStart = System.nanoTime()
-            try {
-                Thread.sleep(50)
-            } catch (ignored: InterruptedException) {
-                Thread.currentThread().interrupt()
-                break
+        val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500L)
+        synchronized(rcdWaitLock) {
+            while (rcdService == null || !rcdAvailable) {
+                val remainingNs = deadlineNs - System.nanoTime()
+                if (remainingNs <= 0L) break
+                val waitMs = (remainingNs / 1_000_000L).coerceAtLeast(1L)
+                FLog.d(TAG, "acquireRcd: waiting for service")
+                try {
+                    rcdWaitLock.wait(waitMs)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
             }
-            waitTime -= (System.nanoTime() - waitStart) / 1_000_000L
         }
     }
 
@@ -175,7 +183,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         configFile = File("${context.filesDir.path}/rclone.conf")
         remotes = ConcurrentHashMap()
         remoteState = FsState()
-        fsCache = FsCache(400_000)
         initAsyncPool()
         asyncExc?.execute { reloadRemotesIfRequired() }
     }
@@ -403,7 +410,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         directFiles.sortWith(decodeSorting(sortOrder))
         for (item in directFiles) {
             val shortId = "$remoteName:${getRelativeItemPath(item.path.orEmpty())}"
-            fsCache?.put(shortId, item)
             remoteState.put(shortId, item, FsStateNode.CACHED)
             result.addRow(getForProjection(item, getRootedDocumentId(shortId), cols))
         }
@@ -542,7 +548,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 throw FileNotFoundException(e.error)
             }
         } else {
-            fsCache?.put(cacheId, item)
             remoteState.put(cacheId, item, FsStateNode.STICKY)
         }
 
@@ -593,7 +598,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 throw FileNotFoundException(resp?.error ?: "Rename failed or timed out")
             }
             val cacheId = getNoRootId(documentId)
-            fsCache?.remove(cacheId)
             remoteState.remove(cacheId)
             notifyChange(documentId)
             notifyChange(targetDocId)
@@ -646,7 +650,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             if (!completed || resp == null || !resp.success) {
                 throw FileNotFoundException(resp?.error ?: "Delete failed or timed out")
             }
-            fsCache?.remove(documentId)
             remoteState.remove(documentId)
             revokeDocumentPermission(rootedDocumentId)
             notifyChange(rootedDocumentId)
@@ -761,7 +764,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             if (!completed || resp == null || !resp.success) {
                 throw FileNotFoundException(resp?.error ?: "Move failed or timed out")
             }
-            fsCache?.remove(sourceDocumentId)
             remoteState.remove(sourceDocumentId)
             revokeDocumentPermission(rootedSrcDocId)
             notifyChange(rootedSrcDocId)
@@ -852,8 +854,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             val notificationUri = if (remoteName != null) buildUriFromRemote(remoteName) else buildRemotesUri()
             cursor.setNotificationUri(ctx.contentResolver, notificationUri)
             asyncExc?.execute {
-                reloadRemotesIfRequired()
-                ctx.contentResolver.notifyChange(notificationUri, null)
+                if (reloadRemotesIfRequired()) {
+                    ctx.contentResolver.notifyChange(notificationUri, null)
+                }
             }
             val currentRemotes = remotes
             if (currentRemotes.isNullOrEmpty()) {
@@ -967,7 +970,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                                 val current = remoteState.get(documentId).item
                                 if (current != null) {
                                     remoteState.put(documentId, current, FsStateNode.CACHED)
-                                    fsCache?.put(documentId, current)
                                 }
                             } else {
                                 FLog.w(TAG, "openDocument upload failed (exit %d): %s", exit, pipe.errorText())
@@ -1030,18 +1032,20 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
     }
 
     @Synchronized
-    internal fun reloadRemotesIfRequired() {
-        val map = remotes ?: return
+    internal fun reloadRemotesIfRequired(): Boolean {
+        val map = remotes ?: return false
         synchronized(configFile) {
             val lastModified = configFile.lastModified()
             if (lastModified == 0L && !configFile.exists()) {
+                val hadEntries = map.isNotEmpty()
                 configModifiedTimestamp = 0L
                 map.clear()
-                return
+                return hadEntries
             }
             if (lastModified > configModifiedTimestamp) {
                 configModifiedTimestamp = lastModified
                 FLog.d(TAG, "reloadRemotesIfRequired(): requesting new remote config data")
+                val oldKeys = HashSet(map.keys)
                 val newRemotes = HashSet<String>()
                 for (remoteItem in rclone.getRemotes()) {
                     @Suppress("DEPRECATION")
@@ -1057,8 +1061,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                     }
                 }
                 FLog.v(TAG, "reloadRemotesIfRequired(): remote config data updated")
+                return oldKeys != newRemotes
             }
         }
+        return false
     }
 
     private class FsCache(maxSize: Int) : LruCache<String, ListItem>(maxSize) {
@@ -1095,16 +1101,21 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             FLog.v(TAG, "searching: %s", searchTerm)
             val normalizedSearch = searchTerm.lowercase(Locale.ROOT).trim()
             val results = HashMap<String, FsStateNode>()
+            val maxResults = 500
             for ((key, value) in stickyMap) {
+                if (results.size >= maxResults) break
                 val n = value.item?.name
-                if (n != null && n.lowercase(Locale.ROOT).contains(normalizedSearch)) {
+                if (n != null && n.contains(normalizedSearch, ignoreCase = true)) {
                     results[key] = value
                 }
             }
-            for ((key, value) in fsCache.snapshot()) {
-                val n = value.name
-                if (n != null && n.lowercase(Locale.ROOT).contains(normalizedSearch)) {
-                    results[key] = FsStateNode(value, FsStateNode.CACHED)
+            if (results.size < maxResults) {
+                for ((key, value) in fsCache.snapshot()) {
+                    if (results.size >= maxResults) break
+                    val n = value.name
+                    if (n != null && n.contains(normalizedSearch, ignoreCase = true)) {
+                        results[key] = FsStateNode(value, FsStateNode.CACHED)
+                    }
                 }
             }
             return results
@@ -1146,9 +1157,16 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
     ) : Thread() {
 
         override fun run() {
-            val buf = ByteArray(4096)
+            val buf = ByteArray(64 * 1024)
             var lengthBarrier = streamLength
             var failed = false
+            var cancelNotified = false
+            val notifyCancel = {
+                if (!cancelNotified) {
+                    cancelNotified = true
+                    onCancel?.invoke()
+                }
+            }
             try {
                 FLog.v(TAG, "Running Pipe Transfer...")
                 var len = 0
@@ -1161,13 +1179,13 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                     }
                     if (cancellationSignal.isCanceled) {
                         FLog.d(TAG, "run: stopping transfer, cancelled")
-                        onCancel?.invoke()
+                        notifyCancel()
                         break
                     }
                 }
                 FLog.v(TAG, "Stopping Pipe Transfer, cancelled=${cancellationSignal.isCanceled}")
-                output.flush()
                 if (!cancellationSignal.isCanceled && !isInterrupted) {
+                    output.flush()
                     val processErr = verifyProcessExit?.invoke()
                     if (processErr != null) {
                         failed = true
@@ -1179,11 +1197,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                         }
                     }
                 } else {
-                    onCancel?.invoke()
+                    notifyCancel()
                 }
             } catch (e: IOException) {
                 failed = true
-                onCancel?.invoke()
+                notifyCancel()
                 val cause = e.cause
                 if (cause is ErrnoException && cause.errno == OsConstants.EPIPE) {
                     FLog.v(TAG, "Pipe closed unexpectedly, Pipe Transfer stopped")

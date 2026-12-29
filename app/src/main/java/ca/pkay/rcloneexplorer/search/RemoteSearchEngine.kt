@@ -15,6 +15,7 @@ import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -61,6 +62,10 @@ class RemoteSearchEngine(private val context: Context) {
         const val DEFAULT_TIMEOUT_SECONDS = 45L
 
         private val jsonFactory = JsonFactory()
+        private val watchdogExecutor: ScheduledExecutorService =
+            Executors.newSingleThreadScheduledExecutor { r ->
+                Thread(r, "search-watchdog").apply { isDaemon = true }
+            }
 
         fun matchesQuery(
             name: String,
@@ -75,9 +80,8 @@ class RemoteSearchEngine(private val context: Context) {
                 ItemFilter.BOTH -> Unit
             }
             if (normalizedQuery.isEmpty()) return false
-            val lowerName = name.lowercase(Locale.ROOT)
-            if (lowerName.contains(normalizedQuery)) return true
-            return path.lowercase(Locale.ROOT).contains(normalizedQuery)
+            return name.contains(normalizedQuery, ignoreCase = true) ||
+                path.contains(normalizedQuery, ignoreCase = true)
         }
 
         fun extractParentPath(fullRelativePath: String): String {
@@ -220,19 +224,12 @@ class RemoteSearchEngine(private val context: Context) {
         }
 
         val timedOut = AtomicBoolean(false)
-        val watchdog = Thread {
-            try {
-                Thread.sleep(TimeUnit.SECONDS.toMillis(options.timeoutSeconds))
-                if (isAlive(process)) {
-                    timedOut.set(true)
-                    process.destroy()
-                }
-            } catch (_: InterruptedException) {
+        val watchdogFuture = watchdogExecutor.schedule({
+            if (isAlive(process)) {
+                timedOut.set(true)
+                process.destroy()
             }
-        }.apply {
-            isDaemon = true
-            start()
-        }
+        }, options.timeoutSeconds, TimeUnit.SECONDS)
 
         val stderrBuilder = StringBuffer()
         val stderrDrainer = Thread {
@@ -262,7 +259,12 @@ class RemoteSearchEngine(private val context: Context) {
             BufferedInputStream(process.inputStream, 32 * 1024).use { stream ->
                 jsonFactory.createParser(stream).use { parser ->
                     if (parser.nextToken() == JsonToken.START_ARRAY) {
-                        while (!runCancelled.get() && totalMatches.get() < options.maxTotalResults && parser.nextToken() == JsonToken.START_OBJECT) {
+                        while (!runCancelled.get() && parser.nextToken() == JsonToken.START_OBJECT) {
+                            if (totalMatches.get() >= options.maxTotalResults) {
+                                truncated = true
+                                process.destroy()
+                                break
+                            }
                             var entryPath = ""
                             var entryName = ""
                             var entrySize = 0L
@@ -329,15 +331,15 @@ class RemoteSearchEngine(private val context: Context) {
             }
             if (!truncated && !runCancelled.get()) {
                 process.waitFor()
-                try {
-                    stderrDrainer.join(500)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                }
                 val exit = process.exitValue()
                 // Exit code 6 on local/alias remotes represents unreadable system folders (.android_secure)
                 @Suppress("DEPRECATION")
                 if (exit != 0 && !(exit == 6 && remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.ALIAS)) && !timedOut.get()) {
+                    try {
+                        stderrDrainer.join(500)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
                     val errText = stderrBuilder.toString().trim()
                     errorMsg = if (errText.isNotEmpty()) errText.lineSequence().last() else "Exit code $exit"
                 }
@@ -350,7 +352,7 @@ class RemoteSearchEngine(private val context: Context) {
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         } finally {
-            watchdog.interrupt()
+            watchdogFuture.cancel(false)
             try {
                 process.destroy()
             } catch (_: Exception) {

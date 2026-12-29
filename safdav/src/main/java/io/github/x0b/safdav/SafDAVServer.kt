@@ -188,7 +188,7 @@ class SafDAVServer : NanoHTTPD {
         } else {
             try {
                 val uri = paths.getUriByMappedPath(path)
-                itemAccess.readMeta(uri)
+                itemAccess.readMeta(uri, includeChildren = depth >= 1)
             } catch (e: ItemNotFoundException) {
                 return notFound("onPropFind")
             } catch (e: IllegalArgumentException) {

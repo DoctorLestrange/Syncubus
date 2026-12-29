@@ -91,6 +91,8 @@ class GlobalSearchActivity : AppCompatActivity(),
     private var targetedRemotesCount = 0
     private var errorCount = 0
     private var liveMatchCount = 0
+    private val pendingMatches = ArrayList<GlobalSearchAdapter.SearchEntry>()
+    private var flushMatchesRunnable: Runnable? = null
 
     private var pendingRenameEntry: GlobalSearchAdapter.SearchEntry? = null
     private var pendingActionEntry: GlobalSearchAdapter.SearchEntry? = null
@@ -135,6 +137,7 @@ class GlobalSearchActivity : AppCompatActivity(),
         )
 
         val recyclerView = findViewById<RecyclerView>(R.id.global_search_results)
+        recyclerView.setHasFixedSize(true)
         recyclerView.layoutManager = LinearLayoutManager(this)
         recyclerView.adapter = adapter
 
@@ -208,7 +211,8 @@ class GlobalSearchActivity : AppCompatActivity(),
         val hidden = PreferenceManager.getDefaultSharedPreferences(appContext)
             .getStringSet(getString(R.string.shared_preferences_hidden_remotes), emptySet())
             ?.toSet() ?: emptySet()
-        Thread {
+        if (actionExecutor.isShutdown) return
+        actionExecutor.execute {
             val loaded = Rclone(appContext).getRemotes()
                 .filter { it.name !in hidden }
                 .toMutableList()
@@ -251,7 +255,7 @@ class GlobalSearchActivity : AppCompatActivity(),
                     triggerSearchNow(searchInput.text.toString())
                 }
             }
-        }.start()
+        }
     }
 
     private fun setupListeners() {
@@ -345,18 +349,18 @@ class GlobalSearchActivity : AppCompatActivity(),
 
         searchEngine.searchRemotes(targets, options, object : RemoteSearchEngine.SearchCallback {
             override fun onMatch(item: FileItem, relativeParentPath: String) {
+                synchronized(pendingMatches) {
+                    pendingMatches.add(GlobalSearchAdapter.SearchEntry(item, relativeParentPath))
+                }
                 mainHandler.post {
                     if (isFinishing || isDestroyed || generation != searchGeneration) {
                         return@post
                     }
-                    liveMatchCount++
-                    adapter.addEntry(GlobalSearchAdapter.SearchEntry(item, relativeParentPath))
-                    statusText.text = getString(
-                        R.string.global_search_progress,
-                        completedRemotes,
-                        targetedRemotesCount,
-                        liveMatchCount
-                    )
+                    if (flushMatchesRunnable == null) {
+                        val flush = Runnable { flushPendingMatches(generation) }
+                        flushMatchesRunnable = flush
+                        mainHandler.postDelayed(flush, 100L)
+                    }
                 }
             }
 
@@ -365,6 +369,7 @@ class GlobalSearchActivity : AppCompatActivity(),
                     if (isFinishing || isDestroyed || generation != searchGeneration) {
                         return@post
                     }
+                    flushPendingMatches(generation)
                     completedRemotes++
                     if (outcome.errorMessage != null || outcome.timedOut) {
                         errorCount++
@@ -383,6 +388,7 @@ class GlobalSearchActivity : AppCompatActivity(),
                     if (isFinishing || isDestroyed || cancelled || generation != searchGeneration) {
                         return@post
                     }
+                    flushPendingMatches(generation)
                     progressBar.visibility = View.INVISIBLE
                     emptyText.visibility = if (totalMatches == 0) View.VISIBLE else View.GONE
                     statusText.text = if (errorCount > 0) {
@@ -393,6 +399,26 @@ class GlobalSearchActivity : AppCompatActivity(),
                 }
             }
         })
+    }
+
+    private fun flushPendingMatches(generation: Long) {
+        flushMatchesRunnable?.let { mainHandler.removeCallbacks(it) }
+        flushMatchesRunnable = null
+        val batch: List<GlobalSearchAdapter.SearchEntry>
+        synchronized(pendingMatches) {
+            if (pendingMatches.isEmpty()) return
+            batch = ArrayList(pendingMatches)
+            pendingMatches.clear()
+        }
+        if (isFinishing || isDestroyed || generation != searchGeneration) return
+        liveMatchCount += batch.size
+        adapter.appendEntries(batch)
+        statusText.text = getString(
+            R.string.global_search_progress,
+            completedRemotes,
+            targetedRemotesCount,
+            liveMatchCount
+        )
     }
 
     private fun handleEntryClick(entry: GlobalSearchAdapter.SearchEntry) {
@@ -707,6 +733,11 @@ class GlobalSearchActivity : AppCompatActivity(),
         activeQuery = ""
         pendingSearch?.let { mainHandler.removeCallbacks(it) }
         pendingSearch = null
+        flushMatchesRunnable?.let { mainHandler.removeCallbacks(it) }
+        flushMatchesRunnable = null
+        synchronized(pendingMatches) {
+            pendingMatches.clear()
+        }
         searchEngine.cancel()
         progressBar.visibility = View.INVISIBLE
     }
@@ -729,6 +760,7 @@ class GlobalSearchActivity : AppCompatActivity(),
     override fun onDestroy() {
         isActivityActive = false
         cancelSearch()
+        mainHandler.removeCallbacksAndMessages(null)
         actionExecutor.shutdown()
         super.onDestroy()
     }

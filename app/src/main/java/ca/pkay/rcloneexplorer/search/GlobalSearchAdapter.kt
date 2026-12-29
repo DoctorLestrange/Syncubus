@@ -45,6 +45,13 @@ class GlobalSearchAdapter(
         notifyItemInserted(pos)
     }
 
+    fun appendEntries(newEntries: List<SearchEntry>) {
+        if (newEntries.isEmpty()) return
+        val start = entries.size
+        entries.addAll(newEntries)
+        notifyItemRangeInserted(start, newEntries.size)
+    }
+
     fun updateRenamedEntry(oldEntry: SearchEntry, newEntry: SearchEntry) {
         val oldDirPath = oldEntry.item.path.trimEnd('/')
         val newDirPath = newEntry.item.path.trimEnd('/')
@@ -102,8 +109,9 @@ class GlobalSearchAdapter(
         holder.icon.setImageResource(if (item.isDir) R.drawable.ic_folder else R.drawable.ic_file)
         holder.name.text = item.name
         val remoteName = item.remote?.name
-        val isFav = remoteName != null &&
-            favoriteKeys.contains(remoteName to FavoriteItem.normalizePath(remoteName, item.path))
+        val isFav = remoteName != null && favoriteKeys.contains(
+            remoteName to FavoriteItem.normalizePath(remoteName, item.path)
+        )
         holder.favoriteBadge.visibility = if (isFav) View.VISIBLE else View.GONE
         holder.remoteBadge.text = item.remote?.displayName.orEmpty()
 

@@ -180,7 +180,7 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
         throw ItemNotFoundException(e)
     }
 
-    override fun readMeta(uri: Uri): SafFastItem {
+    override fun readMeta(uri: Uri, includeChildren: Boolean): SafFastItem {
         val contentResolver = context.contentResolver
         val docUri = buildHierarchicalDocumentsUri(uri)
         try {
@@ -205,8 +205,10 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
                     if (DocumentsContract.Document.MIME_TYPE_DIR == mimeType) {
                         mimeType = "inode/directory"
                         isDirectory = true
-                        val childUri = DocumentsContract.buildDocumentUriUsingTree(docUri, documentId)
-                        childItems = list(childUri)
+                        if (includeChildren) {
+                            val childUri = DocumentsContract.buildDocumentUriUsingTree(docUri, documentId)
+                            childItems = list(childUri)
+                        }
                     }
                     return SafFastItem(
                         DocumentsContract.buildDocumentUriUsingTree(docUri, documentId),

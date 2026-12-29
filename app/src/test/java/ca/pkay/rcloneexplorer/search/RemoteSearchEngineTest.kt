@@ -76,4 +76,26 @@ class RemoteSearchEngineTest {
         assertEquals("Documents/2026", RemoteSearchEngine.extractParentPath("Documents/2026/report.pdf"))
         assertEquals("a/b", RemoteSearchEngine.extractParentPath("/a/b/c/"))
     }
+
+    @Test
+    fun matchesCaseInsensitivelyWithoutAllocations() {
+        assertTrue(
+            RemoteSearchEngine.matchesQuery(
+                name = "Report_FINAL.PDF",
+                path = "Archive/Report_FINAL.PDF",
+                isDir = false,
+                normalizedQuery = "rEpOrT_fInAl",
+                filter = RemoteSearchEngine.ItemFilter.BOTH
+            )
+        )
+        assertFalse(
+            RemoteSearchEngine.matchesQuery(
+                name = "Report.pdf",
+                path = "Archive/Report.pdf",
+                isDir = false,
+                normalizedQuery = "",
+                filter = RemoteSearchEngine.ItemFilter.BOTH
+            )
+        )
+    }
 }

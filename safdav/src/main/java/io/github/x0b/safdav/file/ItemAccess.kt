@@ -26,8 +26,9 @@ interface ItemAccess<T : SafItem> {
     /**
      * Read file meta data
      * @param uri a permission style file [Uri]
+     * @param includeChildren when true and [uri] is a directory, eagerly lists child items
      */
-    fun readMeta(uri: Uri): T
+    fun readMeta(uri: Uri, includeChildren: Boolean = false): T
 
     /**
      * Write an InputStream to a file

@@ -9,6 +9,7 @@ import android.util.SparseArray
 import androidx.annotation.IntDef
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.util.FLog
+import ca.pkay.rcloneexplorer.util.SharedHttpClient
 import ca.pkay.rcloneexplorer.util.Rfc3339Deserializer
 import com.fasterxml.jackson.annotation.JsonAutoDetect
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
@@ -69,6 +70,7 @@ class RcloneRcd(
     internal val pendingJobs: BlockingQueue<Int> = LinkedBlockingQueue()
     internal val jobsHandlers: ConcurrentHashMap<Int, JobStatusHandler> = ConcurrentHashMap()
     internal val lastStatus: ConcurrentHashMap<Int, JobStatusResponse> = ConcurrentHashMap()
+    private val jobRetryCounts: ConcurrentHashMap<Int, Int> = ConcurrentHashMap()
     private val jobMonitorService: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
 
     private var jobsUpdateFuture: ScheduledFuture<*>? = null
@@ -256,7 +258,11 @@ class RcloneRcd(
     @Synchronized
     private fun prepareClient(): OkHttpClient {
         val credential = Credentials.basic(rcUser, rcPass)
-        return okHttpClient ?: OkHttpClient.Builder()
+        return okHttpClient ?: SharedHttpClient.base.newBuilder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(90, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val req = chain.request()
                 val authed = if (req.header("Authorization") == null) {
@@ -356,16 +362,19 @@ class RcloneRcd(
             }
             FLog.v(TAG, "pendingRcloneJobs: checking status")
             val pending = ArrayList<Int>()
-            while (pendingJobs.peek() != null) {
-                val jobId = pendingJobs.remove()
+            while (true) {
+                val jobId = pendingJobs.poll() ?: break
                 FLog.v(TAG, "checking job: $jobId")
                 var response: JobStatusResponse? = null
                 try {
                     response = getJobStatus(jobId)
                     lastStatus[jobId] = response
+                    jobRetryCounts.remove(jobId)
                 } catch (e: RcdIOException) {
                     FLog.e(TAG, "job I/O error: ", e)
-                    if (!isAlive || stopped) {
+                    val retries = (jobRetryCounts[jobId] ?: 0) + 1
+                    if (!isAlive || stopped || retries >= MAX_JOB_STATUS_RETRIES) {
+                        jobRetryCounts.remove(jobId)
                         val failed = JobStatusResponse().apply {
                             id = jobId
                             finished = true
@@ -376,9 +385,12 @@ class RcloneRcd(
                         jobsHandlers.remove(jobId)?.let { mainThread(it, failed) }
                         continue
                     }
+                    jobRetryCounts[jobId] = retries
                 } catch (e: RcdOpException) {
                     FLog.e(TAG, "job error: ", e)
-                    if (e.error == "job not found") {
+                    val retries = (jobRetryCounts[jobId] ?: 0) + 1
+                    if (e.error == "job not found" || retries >= MAX_JOB_STATUS_RETRIES) {
+                        jobRetryCounts.remove(jobId)
                         val failed = JobStatusResponse().apply {
                             id = jobId
                             finished = true
@@ -388,6 +400,7 @@ class RcloneRcd(
                         jobsHandlers.remove(jobId)?.let { mainThread(it, failed) }
                         continue
                     }
+                    jobRetryCounts[jobId] = retries
                 }
                 if (response == null) {
                     pending.add(jobId)
@@ -845,6 +858,7 @@ class RcloneRcd(
 
     companion object {
         private const val TAG = "RcloneRcd"
+        private const val MAX_JOB_STATUS_RETRIES = 5
         private val JSON = "application/json".toMediaTypeOrNull()
 
         private const val RUNNING = 0

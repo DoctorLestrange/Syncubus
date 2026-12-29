@@ -37,7 +37,7 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
         }
     }
 
-    override fun readMeta(uri: Uri): SafFileItem {
+    override fun readMeta(uri: Uri, includeChildren: Boolean): SafFileItem {
         val path = uri.path
         return if (path != null && path.endsWith(":")) {
             // Only Root URIs can be used to build from tree
@@ -56,7 +56,7 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
                 if (len == 0L) {
                     return
                 }
-                val buffer = ByteArray(8192)
+                val buffer = ByteArray(65536)
                 if (len < 0L) {
                     // Chunked / unknown length upload: drain stream until EOF.
                     while (true) {

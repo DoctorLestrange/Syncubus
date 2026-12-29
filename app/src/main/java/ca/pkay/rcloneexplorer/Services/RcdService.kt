@@ -39,7 +39,14 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
 
     @Volatile
     private var available: Boolean = false
+    @Volatile
     private var initNanosTimestamp: Long = 0L
+    @Volatile
+    private var lastReportedRunning: Long = -1L
+    @Volatile
+    private var lastReportedFinished: Long = -1L
+    @Volatile
+    private var lastReportedFailed: Long = -1L
 
     private val binder: IBinder = RcdBinder()
     private lateinit var notificationManager: NotificationManagerCompat
@@ -75,6 +82,16 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
                 running++
             }
         }
+
+        if (running == lastReportedRunning &&
+            finished == lastReportedFinished &&
+            failed == lastReportedFailed
+        ) {
+            return
+        }
+        lastReportedRunning = running
+        lastReportedFinished = finished
+        lastReportedFailed = failed
 
         val statusLine = getString(R.string.rcd_service_notification_stats_template, running, finished, failed)
 
@@ -261,8 +278,8 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
     }
 
     fun waitOnline(timeout: Long): Boolean {
-        var retries = timeout / 150
-        while (retries > 0) {
+        val deadlineNs = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeout.coerceAtLeast(0L))
+        while (System.nanoTime() < deadlineNs) {
             val rcd = synchronized(availableLock) {
                 if (isShutdown) return false
                 rcloneRcd
@@ -272,13 +289,13 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
                 synchronized(availableLock) {
                     if (isShutdown) return false
                     try {
-                        availableLock.wait(150)
+                        val remainMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).coerceIn(1L, 150L)
+                        availableLock.wait(remainMs)
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
                         return available
                     }
                 }
-                retries--
                 continue
             }
             try {
@@ -296,13 +313,13 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
                 synchronized(availableLock) {
                     if (isShutdown) return false
                     try {
-                        availableLock.wait(150)
+                        val remainMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).coerceIn(1L, 150L)
+                        availableLock.wait(remainMs)
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
                         return available
                     }
                 }
-                retries--
             }
         }
         return available

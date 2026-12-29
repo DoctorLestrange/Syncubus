@@ -16,13 +16,19 @@ class XmlResponseSerialization {
     fun propFindSerialize(item: SafItem, baseUrl: String, depth: Int = 1): String {
         val logger = TimingLogger(TAG, "propSerializer")
         var resolvedBaseUrl = baseUrl
-        val b = StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">")
+        val clampedDepth = depth.coerceIn(0, 1)
+        val estimatedSize = if (clampedDepth >= 1 && item.isCollection) {
+            256 + item.children.size * 512
+        } else {
+            512
+        }
+        val b = StringBuilder(estimatedSize)
+        b.append("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">")
         logger.addSplit("onBeforeWriteCollection")
         if (item.isCollection && !resolvedBaseUrl.endsWith("/")) {
             Log.w(TAG, "Base Url was: $resolvedBaseUrl, appended '/'")
             resolvedBaseUrl += "/"
         }
-        val clampedDepth = depth.coerceIn(0, 1)
         writeResponseElement(b, item, clampedDepth, resolvedBaseUrl, isRoot = true, logger = logger)
         logger.addSplit("onAfterWriteCollection")
         b.append("</D:multistatus>")
