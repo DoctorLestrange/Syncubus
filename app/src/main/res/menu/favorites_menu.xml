@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <item
+        android:id="@+id/action_favorites_sort"
+        android:icon="@drawable/ic_sort"
+        android:title="@string/sort"
+        app:showAsAction="ifRoom" />
+
+    <item
+        android:id="@+id/action_favorites_refresh"
+        android:title="@string/favorites_refresh"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_favorites_cleanup"
+        android:title="@string/favorites_remove_unavailable"
+        android:visible="false"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_favorites_clear"
+        android:title="@string/favorites_clear_all"
+        app:showAsAction="never" />
+
+</menu>

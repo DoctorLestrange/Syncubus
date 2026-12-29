@@ -721,4 +721,45 @@
     <!-- Config Import Feedback -->
     <string name="import_config_empty_warning">Config imported, but no remotes were found in it.</string>
     <string name="import_config_success_count">Imported %1$d remote(s)</string>
+
+    <!-- Favorites -->
+    <string name="favorites">Favorites</string>
+    <string name="add_to_favorites">Add to favorites</string>
+    <string name="remove_from_favorites">Remove from favorites</string>
+    <string name="added_to_favorites">Added to favorites</string>
+    <string name="removed_from_favorites">Removed from favorites</string>
+    <string name="favorite_removed_named">Removed \"%1$s\" from favorites</string>
+    <string name="undo">Undo</string>
+    <string name="go_to_location">Go to location</string>
+    <string name="favorites_search_hint">Filter favorites…</string>
+    <string name="favorites_root_folder">Root folder</string>
+    <string name="favorites_remote_missing">Remote unavailable</string>
+    <string name="favorites_empty_title">No favorites yet</string>
+    <string name="favorites_empty_message">Star files or folders from any remote or search result to access them quickly here.</string>
+    <string name="favorites_no_matches_title">No matching favorites</string>
+    <string name="favorites_no_matches_message">Try a different search query or clear your filters.</string>
+    <string name="favorites_status_with_missing">%1$s · %2$d unavailable</string>
+    <string name="favorites_sort_added_newest">Recently added</string>
+    <string name="favorites_sort_added_oldest">Oldest added</string>
+    <string name="favorites_sort_name_asc">Name (A–Z)</string>
+    <string name="favorites_sort_name_desc">Name (Z–A)</string>
+    <string name="favorites_sort_remote">Remote</string>
+    <string name="favorites_refresh">Refresh</string>
+    <string name="favorites_remove_unavailable">Remove unavailable</string>
+    <string name="favorites_clear_all">Clear all favorites</string>
+    <string name="favorites_clear_all_message">Remove all favorited files and folders? This will not delete any files from your remotes.</string>
+    <string name="remove">Remove</string>
+    <string name="clear">Clear</string>
+    <plurals name="favorites_count">
+        <item quantity="one">%1$d favorite</item>
+        <item quantity="other">%1$d favorites</item>
+    </plurals>
+    <plurals name="favorites_remove_unavailable_message">
+        <item quantity="one">Remove %1$d favorite whose remote is no longer available?</item>
+        <item quantity="other">Remove %1$d favorites whose remotes are no longer available?</item>
+    </plurals>
+    <plurals name="favorites_removed_count">
+        <item quantity="one">Removed %1$d favorite</item>
+        <item quantity="other">Removed %1$d favorites</item>
+    </plurals>
 </resources>

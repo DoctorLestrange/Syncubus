@@ -126,8 +126,13 @@ object RemoteFileActions {
     fun shouldShowDownload(remote: RemoteItem): Boolean =
         !remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.SAFW) && !remote.isPathAlias
 
-    fun shouldShowOpenContainingFolder(showOpenContainingFolder: Boolean, isDir: Boolean): Boolean =
-        showOpenContainingFolder && !isDir
+    fun shouldShowOpenContainingFolder(
+        showOpenContainingFolder: Boolean,
+        isDir: Boolean,
+        favoritesMode: Boolean = false
+    ): Boolean = if (favoritesMode) true else showOpenContainingFolder && !isDir
+
+    fun shouldShowWriteActions(favoritesMode: Boolean): Boolean = !favoritesMode
 
     fun allocatePort(port: Int, allocateFallback: Boolean): Int {
         try {
@@ -151,20 +156,44 @@ object RemoteFileActions {
     fun showFilePopupMenu(
         context: Context,
         anchor: View,
-        remote: RemoteItem,
-        fileItem: FileItem,
+        remote: RemoteItem?,
+        fileItem: FileItem?,
         showOpenContainingFolder: Boolean = false,
+        isFavorite: Boolean? = null,
+        favoritesMode: Boolean = false,
+        remoteAvailable: Boolean = remote != null,
+        isDir: Boolean = fileItem?.isDir ?: false,
         onAction: (Int) -> Boolean
     ) {
         val popupMenu = PopupMenu(context, anchor)
         popupMenu.menuInflater.inflate(R.menu.file_explorer_menu, popupMenu.menu)
         popupMenu.setOnMenuItemClickListener { menuItem -> onAction(menuItem.itemId) }
-        popupMenu.menu.findItem(R.id.action_open_as)?.isVisible = shouldShowOpenAs(fileItem.isDir)
-        popupMenu.menu.findItem(R.id.action_sync)?.isVisible = shouldShowSync(remote, fileItem.isDir)
-        popupMenu.menu.findItem(R.id.action_link)?.isVisible = shouldShowLink(remote)
-        popupMenu.menu.findItem(R.id.action_download)?.isVisible = shouldShowDownload(remote)
-        popupMenu.menu.findItem(R.id.action_open_folder)?.isVisible =
-            shouldShowOpenContainingFolder(showOpenContainingFolder, fileItem.isDir)
+        val allowRemoteActions = remoteAvailable && remote != null && fileItem != null
+        val allowWrites = allowRemoteActions && shouldShowWriteActions(favoritesMode)
+        popupMenu.menu.findItem(R.id.action_file_properties)?.isVisible = allowRemoteActions
+        popupMenu.menu.findItem(R.id.action_open_as)?.isVisible = allowRemoteActions && shouldShowOpenAs(isDir)
+        popupMenu.menu.findItem(R.id.action_sync)?.isVisible =
+            allowRemoteActions && shouldShowSync(remote!!, isDir)
+        popupMenu.menu.findItem(R.id.action_link)?.isVisible =
+            allowRemoteActions && shouldShowLink(remote!!)
+        popupMenu.menu.findItem(R.id.action_download)?.isVisible =
+            allowRemoteActions && shouldShowDownload(remote!!)
+        popupMenu.menu.findItem(R.id.action_serve)?.isVisible = allowRemoteActions
+        popupMenu.menu.findItem(R.id.action_move)?.isVisible = allowWrites
+        popupMenu.menu.findItem(R.id.action_rename)?.isVisible = allowWrites
+        popupMenu.menu.findItem(R.id.action_delete)?.isVisible = allowWrites
+        popupMenu.menu.findItem(R.id.action_open_folder)?.apply {
+            isVisible = allowRemoteActions && shouldShowOpenContainingFolder(showOpenContainingFolder, isDir, favoritesMode)
+            setTitle(if (favoritesMode) R.string.go_to_location else R.string.global_search_open_folder)
+        }
+        popupMenu.menu.findItem(R.id.action_toggle_favorite)?.apply {
+            if (isFavorite == null) {
+                isVisible = false
+            } else {
+                isVisible = true
+                setTitle(if (isFavorite) R.string.remove_from_favorites else R.string.add_to_favorites)
+            }
+        }
         popupMenu.show()
     }
 

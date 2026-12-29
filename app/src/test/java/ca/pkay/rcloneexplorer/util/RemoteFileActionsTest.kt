@@ -79,5 +79,9 @@ class RemoteFileActionsTest {
         assertTrue(RemoteFileActions.shouldShowOpenContainingFolder(showOpenContainingFolder = true, isDir = false))
         assertFalse(RemoteFileActions.shouldShowOpenContainingFolder(showOpenContainingFolder = true, isDir = true))
         assertFalse(RemoteFileActions.shouldShowOpenContainingFolder(showOpenContainingFolder = false, isDir = false))
+        assertTrue(RemoteFileActions.shouldShowOpenContainingFolder(showOpenContainingFolder = false, isDir = true, favoritesMode = true))
+        assertTrue(RemoteFileActions.shouldShowOpenContainingFolder(showOpenContainingFolder = false, isDir = false, favoritesMode = true))
+        assertTrue(RemoteFileActions.shouldShowWriteActions(favoritesMode = false))
+        assertFalse(RemoteFileActions.shouldShowWriteActions(favoritesMode = true))
     }
 }

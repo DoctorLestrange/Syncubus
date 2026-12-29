@@ -33,6 +33,7 @@ import ca.pkay.rcloneexplorer.Database.json.SharedPreferencesBackup
 import ca.pkay.rcloneexplorer.Dialogs.Dialogs
 import ca.pkay.rcloneexplorer.Dialogs.InputDialog
 import ca.pkay.rcloneexplorer.Dialogs.LoadingDialog
+import ca.pkay.rcloneexplorer.Fragments.FavoritesFragment
 import ca.pkay.rcloneexplorer.Fragments.FileExplorerFragment
 import ca.pkay.rcloneexplorer.Fragments.LogFragment
 import ca.pkay.rcloneexplorer.Fragments.PermissionFragment
@@ -131,6 +132,9 @@ class MainActivity : AppCompatActivity(),
         navigationView.setNavigationItemSelectedListener(this)
 
         setupBackPressedCallback()
+        supportFragmentManager.addOnBackStackChangedListener {
+            fragment = supportFragmentManager.findFragmentById(R.id.flFragment)
+        }
 
         rclone = Rclone(this)
 
@@ -188,7 +192,7 @@ class MainActivity : AppCompatActivity(),
                                     fragment = null
                                 }
                             }
-                            is TasksFragment, is TriggerFragment -> {
+                            is TasksFragment, is TriggerFragment, is FavoritesFragment -> {
                                 findViewById<View>(R.id.searchButton)?.visibility = View.INVISIBLE
                                 startRemotesFragment()
                                 shouldDelegateToSuper = false
@@ -322,23 +326,36 @@ class MainActivity : AppCompatActivity(),
     }
 
     private fun handleOpenRemoteFromSearch(intent: Intent) {
-        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return
         val targetRemote = intent.getStringExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME) ?: return
         val targetPath = intent.getStringExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_PATH)
         @Suppress("DEPRECATION")
         val moveItem = intent.getParcelableExtra<ca.pkay.rcloneexplorer.Items.FileItem>(
             GlobalSearchActivity.EXTRA_MOVE_FILE_ITEM
         )
-        val remoteItem = rclone.getRemoteItemFromName(targetRemote)
+        openRemoteLocation(targetRemote, targetPath, addToBackStack = false, moveItem = moveItem)
+    }
+
+    fun openRemoteLocation(
+        remoteName: String,
+        targetPath: String?,
+        addToBackStack: Boolean = false,
+        moveItem: ca.pkay.rcloneexplorer.Items.FileItem? = null
+    ) {
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return
+        val remoteItem = rclone.getRemoteItemFromName(remoteName)
         if (remoteItem == null) {
             Toasty.error(this, getString(R.string.remote_not_found), Toast.LENGTH_SHORT, true).show()
             return
         }
         val explorerFragment = FileExplorerFragment.newInstance(remoteItem, targetPath, moveItem)
         fragment = explorerFragment
-        supportFragmentManager.beginTransaction()
+        val tx = supportFragmentManager.beginTransaction()
             .replace(R.id.flFragment, explorerFragment, fileExplorerFragmentTag)
-            .commitAllowingStateLoss()
+        if (addToBackStack) {
+            tx.addToBackStack(null)
+        }
+        tx.commitAllowingStateLoss()
+        AppShortcutsHelper.reportAppShortcutUsage(this, remoteItem.name)
     }
 
     override fun onResume() {
@@ -504,6 +521,7 @@ class MainActivity : AppCompatActivity(),
         // set the last used fragment on each call.
         when (id) {
             R.id.nav_remotes,
+            R.id.nav_favorites,
             R.id.nav_tasks,
             R.id.nav_trigger,
             R.id.nav_logs,
@@ -520,6 +538,7 @@ class MainActivity : AppCompatActivity(),
     private fun startFragmentById(id: Int) {
         when (id) {
             R.id.nav_remotes -> startRemotesFragment()
+            R.id.nav_favorites -> startFavoritesFragment()
             R.id.nav_tasks -> startTasksFragment()
             R.id.nav_trigger -> startTriggerFragment()
             R.id.nav_logs -> startLogFragment()
@@ -544,6 +563,10 @@ class MainActivity : AppCompatActivity(),
         } else {
             importConfigFile()
         }
+    }
+
+    private fun startFavoritesFragment() {
+        startFragment(FavoritesFragment.newInstance())
     }
 
     private fun startTasksFragment() {
@@ -818,9 +841,10 @@ class MainActivity : AppCompatActivity(),
                 try {
                     dbJson = rclone.readDatabaseJson(uri)
                     prefsJson = rclone.readSharedPrefs(uri)
-                    // Fully parse/validate DB triggers, tasks, and prefs JSON BEFORE overwriting rclone.conf.
+                    // Fully parse/validate DB triggers, tasks, favorites, and prefs JSON BEFORE overwriting rclone.conf.
                     Importer.createTriggerlist(dbJson)
                     Importer.createTasklist(dbJson)
+                    Importer.createFavoritesList(dbJson)
                     JSONObject(prefsJson)
                     val validRclone = try {
                         rclone.copyConfigFileFromZip(uri)
