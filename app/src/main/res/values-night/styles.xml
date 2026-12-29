@@ -1,8 +1,8 @@
 <resources>
 
     <style name="SecondaryCardStyle">
-        <item name="cardBackgroundColor">@color/md_theme_dark_surfaceVariant</item>
-        <item name="strokeColor">@color/md_theme_dark_outline</item>
+        <item name="cardBackgroundColor">?attr/colorSurfaceVariant</item>
+        <item name="strokeColor">?attr/colorOutline</item>
         <item name="strokeWidth">1dp</item>
         <item name="android:textColor">?attr/colorOnSurface</item>
         <item name="android:tint">?attr/colorOnSurface</item>

@@ -383,7 +383,14 @@ class FileExplorerRecyclerViewAdapter(
         this.canSelect = canSelect
     }
 
-    private fun getSelectionBackgroundColor(): Int = context.getColor(R.color.selectedItem)
+    private fun getSelectionBackgroundColor(): Int {
+        val tv = android.util.TypedValue()
+        return if (context.theme.resolveAttribute(androidx.appcompat.R.attr.colorPrimary, tv, true)) {
+            androidx.core.graphics.ColorUtils.setAlphaComponent(tv.data, 44)
+        } else {
+            context.getColor(R.color.selectedItem)
+        }
+    }
 
     private fun onLongClickAction(item: FileItem, holder: ViewHolder) {
         if (selectedItems.remove(item)) {
