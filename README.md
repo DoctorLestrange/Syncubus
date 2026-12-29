@@ -4,7 +4,7 @@
 
 **A modern, encrypted cloud file manager for Android — powered by rclone.**
 
-[![Release](https://img.shields.io/badge/Release-v0.2.5-6B3FA0?style=for-the-badge)](https://github.com/DoctorLestrange/Syncubus/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.3.0-6B3FA0?style=for-the-badge)](https://github.com/DoctorLestrange/Syncubus/releases/latest)
 [![rclone](https://img.shields.io/badge/rclone-v1.76.1-008B90?style=for-the-badge)](https://rclone.org/)
 [![Android](https://img.shields.io/badge/Android-6.0%2B%20(API%2023%2B)-1F2937?style=for-the-badge&logo=android&logoColor=3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-6B3FA0?style=for-the-badge)](./LICENSE)
@@ -28,10 +28,11 @@ Syncubus brings full-featured **rclone** cloud management to Android in a **100%
 | **🔐 Password Vault** | Non-recoverable encryption for `rclone.conf`, tasks, triggers, and sensitive settings using **Argon2id** (64 MiB, 64-byte salt) + **AES-256-GCM**. Optional hardware-backed **biometric unlock** (with password fallback), configurable auto-lock, exponential backoff, and screenshot blocking (`FLAG_SECURE`). |
 | **🔎 Smart Search** | **Recursive folder search** inside any open directory (toggleable *Recursive* chip) plus **Global Search** across all non-hidden remotes with streaming results, type/remote filters, direct open/stream, and the full three-dot file action menu. |
 | **☁️ Multi-Cloud Access** | Manage Google Drive, OneDrive, Dropbox, S3, SFTP, WebDAV, Nextcloud, FTP, crypt remotes, and any other provider supported by **rclone v1.76.1** via UI setup or config import. |
+| **⭐ Favorites** | Star files and folders from any remote or Global Search result into a dedicated **Favorites** section with search, type/remote filters, sorting, direct open/stream, vault sync, and backup export/import. |
 | **📁 Full File Manager** | Browse, preview, download, upload, copy, move, rename, and delete files and folders — including local storage, SD cards, and USB drives via **Storage Access Framework (SAF)**. |
 | **🔄 Tasks & Triggers** | Run **Sync**, **Copy**, or **Bidirectional (bisync)** tasks on a schedule or interval, with Wi-Fi-only transfers, idle-trigger options, notifications, and third-party automation intents. |
 | **📡 Streaming & Serving** | Stream media directly or serve any remote locally over **HTTP**, **WebDAV**, **FTP**, or **DLNA**. |
-| **🎨 Material 3 Theme** | Clean neutral light/dark/system Material 3 themes with slate-teal accents, adaptive & monochrome icons, and an optional **Material You Dynamic Colors** toggle for Android 12+. |
+| **🎨 Theme Engine & AMOLED** | Light, Dark, pure-black **AMOLED**, and System themes with **10 dual-tone accent palettes**, a live preview card, adaptive & monochrome icons, and separate **Material You** modes (**Light**, **Dark**, **AMOLED**) on Android 12+. |
 | **🛡️ Verified Updates** | Optional GitHub Releases update check that validates HTTPS redirects, `SHA256SUMS.txt`, package ID, and signing certificate before offering an install. |
 | **⚡ Modern Kotlin & Native Build** | **100% Kotlin** (`2.5.0`) on **AGP 9.5.3** / **Gradle 9.9.4**, shipping **rclone v1.76.1** built with **Go 1.27.5** and **NDK r30** (**16 KB ELF page-size alignment**). |
 
@@ -44,7 +45,7 @@ Syncubus is built with privacy and zero-knowledge storage in mind:
 - **Non-recoverable Password Vault:** Your master password, hash, and derived encryption key are **never written to disk**. Only `vault_meta.json` (format version, KDF parameters, and a random 64-byte salt) is stored in plaintext.
 - **Strong Cryptography:** Key derivation uses **Argon2id** (RFC 9106 — 64 MiB memory, 3 iterations, parallelism 2) with **AES-256-GCM** authenticated encryption (random 12-byte IV, 128-bit auth tag, domain-separated AAD) and journaled rollback during password rotation.
 - **Optional Biometric Unlock:** Uses Android Keystore hardware-backed **Class 3 (`BIOMETRIC_STRONG`)** biometrics to wrap only the 32-byte vault master key with salt-bound AAD — never the password — with master password fallback always available.
-- **Backup Protection:** Android Auto Backup is disabled (`allowBackup="false"`) so cloud backups cannot exfiltrate sensitive app data.
+- **Backup Protection:** Android Auto Backup and device-to-device transfers are disabled (`allowBackup="false"`, `fullBackupContent="false"`, `dataExtractionRules`) so backups cannot exfiltrate sensitive app data.
 - **End-to-End Cloud Encryption:** Pair Syncubus with rclone **crypt** remotes to encrypt file names and contents before they ever leave your device.
 
 > See [USAGE.md — Password Vault & Security](./USAGE.md#password-vault--security) for setup and locking details, and [SECURITY.md](./SECURITY.md) for reporting vulnerabilities.

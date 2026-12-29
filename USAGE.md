@@ -65,6 +65,7 @@ Tap any remote to open the file explorer:
 - **Create / Upload:** Use the floating **`+`** SpeedDial button to create a new folder or upload files from your device.
 - **Select & Batch Actions:** Long-press items to multi-select, then **download**, **copy**, **move**, **rename**, or **delete**.
 - **Breadcrumbs:** Tap any folder segment in the path bar to jump back quickly.
+- **Favorites:** Star files or folders from the explorer or Global Search to access them in the **Favorites** drawer section, with filters, sorting, direct file open/stream, folder jump, undo on removal, and **Go to location** for write actions (`Move` / `Rename` / `Delete`).
 - **Share into Syncubus:** From any other Android app, use **Share → Syncubus** to upload files directly to a remote. *(If the Password Vault is locked, Syncubus prompts you to unlock first.)*
 - **Pin & Wrap Filenames:** Toggle long filename wrapping in **Settings → Theme** for easier reading of nested or descriptive filenames.
 
@@ -178,7 +179,7 @@ When the vault is enabled, Syncubus encrypts:
 - **Exponential backoff:** Repeated wrong passwords trigger an increasing wait timer (starting at 1 second and doubling up to **30 seconds**) to slow down brute-force guesses.
 - **Orphaned plaintext cleanup:** On startup, if the vault is locked, any leftover plaintext config or task rows are wiped automatically.
 - **Scheduled tasks while locked:** Syncubus skips background triggers while locked and posts a ***"Vault locked"*** notification so you know a run was deferred.
-- **Android Auto Backup is disabled** (`allowBackup="false"`) so sensitive app data is never uploaded unencrypted by the OS.
+- **Android Auto Backup and device-to-device transfers are disabled** (`allowBackup="false"`, `fullBackupContent="false"`, `dataExtractionRules`) so sensitive app data is never uploaded unencrypted by the OS.
 
 ---
 
@@ -187,11 +188,12 @@ When the vault is enabled, Syncubus encrypts:
 Customize how Syncubus looks under **Settings → Theme**:
 
 - **Theme mode:**
-  - **Follow System Theme** *(default)*
-  - **Dark theme**
+  - **Follow System Theme** *(default)* — with an optional **AMOLED for dark system theme** toggle
   - **Light Mode**
-- **Clean Neutral Palette:** The default Material 3 theme uses neutral light/dark surfaces with restrained slate-teal accents crafted for readability without heavy tinted backgrounds.
-- **Dynamic Colors (Material You):** Optional toggle on **Android 12+** *(default: OFF)* to pull accent colors from your device wallpaper instead of the default Syncubus palette.
+  - **Dark theme**
+  - **AMOLED** *(pure black background)*
+- **Accent color (10 palettes):** Pick from `Slate Teal`, `Ocean Blue`, `Emerald`, `Indigo`, `Violet`, `Rose`, `Amber`, `Coral`, `Sky`, or `Graphite` using the visual swatch picker and live preview card.
+- **Material You (Dynamic Colors):** Optional toggle on **Android 12+** *(default: OFF)* to pull wallpaper colors instead of custom accent palettes, with its own **Light**, **Dark**, and **AMOLED** mode selector.
 - **Wrap filenames:** Toggle multi-line wrapping for long file and folder names in the explorer *(default: ON)*.
 
 ---
