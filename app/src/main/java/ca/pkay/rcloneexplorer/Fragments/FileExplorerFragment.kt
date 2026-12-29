@@ -57,6 +57,7 @@ import ca.pkay.rcloneexplorer.Dialogs.SortDialog
 import ca.pkay.rcloneexplorer.FileComparators
 import ca.pkay.rcloneexplorer.FilePicker
 import ca.pkay.rcloneexplorer.Items.DirectoryObject
+import ca.pkay.rcloneexplorer.Items.FavoriteItem
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
@@ -73,6 +74,7 @@ import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivityForResult
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartService
 import ca.pkay.rcloneexplorer.util.FLog
+import ca.pkay.rcloneexplorer.util.FavoritesRepository
 import ca.pkay.rcloneexplorer.util.LargeParcel
 import ca.pkay.rcloneexplorer.util.RemoteFileActions
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
@@ -200,6 +202,8 @@ class FileExplorerFragment : Fragment(),
     private var menuLink: MenuItem? = null
     private var menuHttpServe: MenuItem? = null
     private var menuEmptyTrash: MenuItem? = null
+    private var menuFavoriteFolder: MenuItem? = null
+    private var favoritedPaths: Set<String> = emptySet()
     private var isDarkTheme: Boolean = false
     private var isSearchMode: Boolean = false
     private var searchString: String? = null
@@ -523,6 +527,7 @@ class FileExplorerFragment : Fragment(),
             searchBar?.visibility = View.INVISIBLE
             searchButton?.visibility = View.VISIBLE
         }
+        refreshFavoriteState()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -705,6 +710,8 @@ class FileExplorerFragment : Fragment(),
         menuLink = menu.findItem(R.id.action_link)
         menuHttpServe = menu.findItem(R.id.action_serve)
         menuEmptyTrash = menu.findItem(R.id.action_empty_trash)
+        menuFavoriteFolder = menu.findItem(R.id.action_favorite_current_folder)
+        updateCurrentFolderFavoriteIcon()
 
         if (!currentRemote.hasTrashCan()) {
             menu.findItem(R.id.action_empty_trash).isVisible = false
@@ -734,6 +741,7 @@ class FileExplorerFragment : Fragment(),
 
         httpServe.isVisible = setVisible
         selectAll.isVisible = setVisible || !isInMoveMode
+        menuFavoriteFolder?.isVisible = setVisible
         if (currentRemote.hasLinkSupport()) {
             link.isVisible = setVisible
         }
@@ -751,6 +759,10 @@ class FileExplorerFragment : Fragment(),
         return when (item.itemId) {
             R.id.action_sort -> {
                 showSortMenu()
+                true
+            }
+            R.id.action_favorite_current_folder -> {
+                toggleCurrentFolderFavorite()
                 true
             }
             R.id.action_select_all -> {
@@ -1483,6 +1495,7 @@ class FileExplorerFragment : Fragment(),
             dir.setPath(path)
             startFetchDirectory(false)
         }
+        updateCurrentFolderFavoriteIcon()
         return true
     }
 
@@ -1545,6 +1558,7 @@ class FileExplorerFragment : Fragment(),
             recyclerViewAdapter?.clear()
             startFetchDirectory(false)
         }
+        updateCurrentFolderFavoriteIcon()
     }
 
     override fun onFilesSelected() {
@@ -1600,7 +1614,15 @@ class FileExplorerFragment : Fragment(),
     private fun showFileMenu(view: View, fileItem: FileItem) {
         val ctx = hostContext ?: return
         val currentRemote = remote ?: return
-        RemoteFileActions.showFilePopupMenu(ctx, view, currentRemote, fileItem) { menuId ->
+        val normalizedPath = FavoriteItem.normalizePath(currentRemote.name, fileItem.path)
+        val isFav = favoritedPaths.contains(normalizedPath)
+        RemoteFileActions.showFilePopupMenu(
+            context = ctx,
+            anchor = view,
+            remote = currentRemote,
+            fileItem = fileItem,
+            isFavorite = isFav
+        ) { menuId ->
             when (menuId) {
                 R.id.action_file_properties -> showFileProperties(fileItem)
                 R.id.action_open_as -> showOpenAsDialog(fileItem)
@@ -1617,9 +1639,78 @@ class FileExplorerFragment : Fragment(),
                 R.id.action_delete -> deleteFiles(listOf(fileItem))
                 R.id.action_link -> runLinkTask(fileItem.path)
                 R.id.action_sync -> showSyncDialog(fileItem.path)
+                R.id.action_toggle_favorite -> toggleItemFavorite(currentRemote, fileItem)
                 else -> return@showFilePopupMenu false
             }
             true
+        }
+    }
+
+    private fun refreshFavoriteState() {
+        val ctx = hostContext ?: return
+        val name = remoteName.ifEmpty { return }
+        if (backgroundExecutor.isShutdown || VaultManager.isLocked(ctx)) return
+        val appCtx = ctx.applicationContext
+        backgroundExecutor.execute {
+            val paths = FavoritesRepository.getFavoritePathsForRemote(appCtx, name)
+            mainHandler.post {
+                if (!isAdded || view == null) return@post
+                favoritedPaths = paths
+                recyclerViewAdapter?.setFavoritedPaths(paths)
+                updateCurrentFolderFavoriteIcon()
+            }
+        }
+    }
+
+    private fun updateCurrentFolderFavoriteIcon() {
+        val item = menuFavoriteFolder ?: return
+        val dir = directoryObject ?: return
+        val name = remoteName.ifEmpty { return }
+        val normalized = FavoriteItem.normalizePath(name, dir.currentPath)
+        val isFav = favoritedPaths.contains(normalized)
+        item.setIcon(if (isFav) R.drawable.ic_star_filled else R.drawable.ic_star_outline)
+        item.setTitle(if (isFav) R.string.remove_from_favorites else R.string.add_to_favorites)
+    }
+
+    private fun toggleCurrentFolderFavorite() {
+        val ctx = hostContext ?: return
+        val currentRemote = remote ?: return
+        val dir = directoryObject ?: return
+        if (backgroundExecutor.isShutdown || VaultManager.isLocked(ctx)) return
+        val appCtx = ctx.applicationContext
+        val favItem = FavoritesRepository.buildFolderFavorite(currentRemote, dir.currentPath, startAtRoot)
+        backgroundExecutor.execute {
+            val added = FavoritesRepository.toggle(appCtx, favItem)
+            val updatedPaths = FavoritesRepository.getFavoritePathsForRemote(appCtx, currentRemote.name)
+            mainHandler.post {
+                val activeCtx = hostContext
+                if (!isAdded || activeCtx == null) return@post
+                favoritedPaths = updatedPaths
+                recyclerViewAdapter?.setFavoritedPaths(updatedPaths)
+                updateCurrentFolderFavoriteIcon()
+                val msg = if (added) R.string.added_to_favorites else R.string.removed_from_favorites
+                Toasty.info(activeCtx, getString(msg), Toast.LENGTH_SHORT, true).show()
+            }
+        }
+    }
+
+    private fun toggleItemFavorite(currentRemote: RemoteItem, fileItem: FileItem) {
+        val ctx = hostContext ?: return
+        if (backgroundExecutor.isShutdown || VaultManager.isLocked(ctx)) return
+        val appCtx = ctx.applicationContext
+        val favItem = FavoritesRepository.buildFavoriteItem(currentRemote, fileItem)
+        backgroundExecutor.execute {
+            val added = FavoritesRepository.toggle(appCtx, favItem)
+            val updatedPaths = FavoritesRepository.getFavoritePathsForRemote(appCtx, currentRemote.name)
+            mainHandler.post {
+                val activeCtx = hostContext
+                if (!isAdded || activeCtx == null) return@post
+                favoritedPaths = updatedPaths
+                recyclerViewAdapter?.setFavoritedPaths(updatedPaths)
+                updateCurrentFolderFavoriteIcon()
+                val msg = if (added) R.string.added_to_favorites else R.string.removed_from_favorites
+                Toasty.info(activeCtx, getString(msg), Toast.LENGTH_SHORT, true).show()
+            }
         }
     }
 
@@ -1667,6 +1758,7 @@ class FileExplorerFragment : Fragment(),
         } else {
             startFetchDirectory(false)
         }
+        updateCurrentFolderFavoriteIcon()
     }
 
     private fun showSyncDialog(path: String) {
@@ -1790,7 +1882,7 @@ class FileExplorerFragment : Fragment(),
                     return
                 }
                 recyclerViewAdapter?.cancelSelection()
-                runRenameFileTask(item.path, newFilePath)
+                runRenameFileTask(item.path, newFilePath, trimmed, item.isDir)
                 renameItem = null
             }
         }
@@ -1907,20 +1999,44 @@ class FileExplorerFragment : Fragment(),
         }
     }
 
-    private fun runRenameFileTask(oldFileName: String, newFileName: String) {
+    private fun runRenameFileTask(
+        oldFileName: String,
+        newFileName: String,
+        newDisplayName: String,
+        isDir: Boolean
+    ) {
         val currentRemote = remote ?: return
         val dir = directoryObject ?: return
         val rc = rclone ?: return
         val pathWhenTaskStarted = dir.currentPath
         if (backgroundExecutor.isShutdown) return
+        val appCtx = hostContext?.applicationContext
         swipeRefreshLayout?.isRefreshing = true
 
         backgroundExecutor.execute {
             val result = rc.moveTo(currentRemote, oldFileName, newFileName)
+            val updatedFavPaths = if (result && appCtx != null) {
+                FavoritesRepository.handleItemRenamed(
+                    appCtx,
+                    currentRemote.name,
+                    oldFileName,
+                    newFileName,
+                    newDisplayName,
+                    isDir
+                )
+                FavoritesRepository.getFavoritePathsForRemote(appCtx, currentRemote.name)
+            } else {
+                null
+            }
             mainHandler.post {
                 val ctx = hostContext
                 if (!isRunning || ctx == null) return@post
                 if (result) {
+                    if (updatedFavPaths != null) {
+                        favoritedPaths = updatedFavPaths
+                        recyclerViewAdapter?.setFavoritedPaths(updatedFavPaths)
+                        updateCurrentFolderFavoriteIcon()
+                    }
                     Toasty.success(ctx, getString(R.string.file_renamed_success), Toast.LENGTH_SHORT, true).show()
                 } else {
                     Toasty.error(ctx, getString(R.string.error_moving_file), Toast.LENGTH_SHORT, true).show()

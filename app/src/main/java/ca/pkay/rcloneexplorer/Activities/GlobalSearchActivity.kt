@@ -21,6 +21,7 @@ import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.Dialogs.InputDialog
 import ca.pkay.rcloneexplorer.Dialogs.OpenAsDialog
 import ca.pkay.rcloneexplorer.FilePicker
+import ca.pkay.rcloneexplorer.Items.FavoriteItem
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
@@ -32,6 +33,7 @@ import ca.pkay.rcloneexplorer.search.GlobalSearchAdapter
 import ca.pkay.rcloneexplorer.search.RemoteSearchEngine
 import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.util.ActivityHelper
+import ca.pkay.rcloneexplorer.util.FavoritesRepository
 import ca.pkay.rcloneexplorer.util.RemoteFileActions
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
@@ -93,6 +95,7 @@ class GlobalSearchActivity : AppCompatActivity(),
     private var pendingRenameEntry: GlobalSearchAdapter.SearchEntry? = null
     private var pendingActionEntry: GlobalSearchAdapter.SearchEntry? = null
     private var pendingSyncDirection: Int = SyncDirectionObject.SYNC_LOCAL_TO_REMOTE
+    private var favoriteKeys: Set<Pair<String, String>> = emptySet()
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
@@ -179,6 +182,24 @@ class GlobalSearchActivity : AppCompatActivity(),
             searchInput.requestFocus()
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshFavoriteKeys()
+    }
+
+    private fun refreshFavoriteKeys() {
+        if (actionExecutor.isShutdown || VaultManager.isLocked(this)) return
+        val appCtx = applicationContext
+        actionExecutor.execute {
+            val keys = FavoritesRepository.getAllFavoriteKeys(appCtx)
+            mainHandler.post {
+                if (!isActivityActive || isFinishing || isDestroyed) return@post
+                favoriteKeys = keys
+                adapter.setFavoriteKeys(keys)
+            }
         }
     }
 
@@ -399,12 +420,14 @@ class GlobalSearchActivity : AppCompatActivity(),
         }
         val item = entry.item
         val remote = item.remote ?: return
+        val isFav = favoriteKeys.contains(remote.name to FavoriteItem.normalizePath(remote.name, item.path))
         RemoteFileActions.showFilePopupMenu(
             context = this,
             anchor = anchor,
             remote = remote,
             fileItem = item,
-            showOpenContainingFolder = !item.isDir
+            showOpenContainingFolder = !item.isDir,
+            isFavorite = isFav
         ) { menuId ->
             when (menuId) {
                 R.id.action_file_properties -> {
@@ -486,9 +509,29 @@ class GlobalSearchActivity : AppCompatActivity(),
                 R.id.action_open_folder -> {
                     openEntryLocation(entry, forceParent = true)
                 }
+                R.id.action_toggle_favorite -> {
+                    toggleEntryFavorite(remote, item)
+                }
                 else -> return@showFilePopupMenu false
             }
             true
+        }
+    }
+
+    private fun toggleEntryFavorite(remote: RemoteItem, item: FileItem) {
+        if (actionExecutor.isShutdown || VaultManager.isLocked(this)) return
+        val appCtx = applicationContext
+        val favItem = FavoritesRepository.buildFavoriteItem(remote, item)
+        actionExecutor.execute {
+            val added = FavoritesRepository.toggle(appCtx, favItem)
+            val keys = FavoritesRepository.getAllFavoriteKeys(appCtx)
+            mainHandler.post {
+                if (!isActivityActive || isFinishing || isDestroyed) return@post
+                favoriteKeys = keys
+                adapter.setFavoriteKeys(keys)
+                val msg = if (added) R.string.added_to_favorites else R.string.removed_from_favorites
+                Toasty.info(this, getString(msg), Toast.LENGTH_SHORT, true).show()
+            }
         }
     }
 
@@ -564,9 +607,26 @@ class GlobalSearchActivity : AppCompatActivity(),
         val appCtx = applicationContext
         actionExecutor.execute {
             val success = Rclone(appCtx).moveTo(remote, entry.item.path, newPath)
+            val updatedKeys = if (success) {
+                FavoritesRepository.handleItemRenamed(
+                    appCtx,
+                    remote.name,
+                    entry.item.path,
+                    newPath,
+                    trimmed,
+                    entry.item.isDir
+                )
+                FavoritesRepository.getAllFavoriteKeys(appCtx)
+            } else {
+                null
+            }
             mainHandler.post {
                 if (!isActivityActive || isFinishing || isDestroyed) return@post
                 if (success) {
+                    if (updatedKeys != null) {
+                        favoriteKeys = updatedKeys
+                        adapter.setFavoriteKeys(updatedKeys)
+                    }
                     val updatedEntry = entry.copy(item = entry.item.renamed(newPath, trimmed))
                     adapter.updateRenamedEntry(entry, updatedEntry)
                     Toasty.success(this, getString(R.string.file_renamed_success), Toast.LENGTH_SHORT, true).show()

@@ -32,6 +32,7 @@ import ca.pkay.rcloneexplorer.RecyclerViewAdapters.RemotesRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfig
 import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.util.ActivityHelper
+import ca.pkay.rcloneexplorer.util.FavoritesRepository
 import com.leinardi.android.speeddial.SpeedDialView
 import jp.wasabeef.recyclerview.animators.LandingAnimator
 import java.util.concurrent.Executors
@@ -440,6 +441,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
                 val appContext = ctx.applicationContext
                 executor.execute {
                     rclone.deleteRemote(remoteItem.name)
+                    FavoritesRepository.handleRemoteDeleted(appContext, remoteItem.name)
                     mainHandler.post {
                         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(appContext)
                         val editor = sharedPreferences.edit()

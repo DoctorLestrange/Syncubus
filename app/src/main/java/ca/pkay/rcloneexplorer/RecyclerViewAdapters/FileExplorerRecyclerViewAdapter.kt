@@ -11,6 +11,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.RecyclerView
+import ca.pkay.rcloneexplorer.Items.FavoriteItem
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
@@ -41,6 +42,7 @@ class FileExplorerRecyclerViewAdapter(
 
     private var files: MutableList<FileItem> = ArrayList()
     private var relativeParentPaths: MutableMap<String, String> = HashMap()
+    private var favoritedPaths: Set<String> = emptySet()
     private var isInSelectMode: Boolean = false
     private var selectedItems: MutableList<FileItem> = ArrayList()
     private var isInMoveMode: Boolean = false
@@ -126,6 +128,12 @@ class FileExplorerRecyclerViewAdapter(
         }
 
         holder.fileName.text = item.name
+        holder.favoriteBadge?.let { badge ->
+            val remoteName = item.remote?.name
+            val isFav = remoteName != null &&
+                favoritedPaths.contains(FavoriteItem.normalizePath(remoteName, item.path))
+            badge.visibility = if (isFav) View.VISIBLE else View.GONE
+        }
         holder.fileSubPath?.let { subPathView ->
             val subPath = if (isInSearchMode) relativeParentPaths[item.path] else null
             if (!subPath.isNullOrEmpty()) {
@@ -365,6 +373,12 @@ class FileExplorerRecyclerViewAdapter(
         relativeParentPaths.clear()
     }
 
+    fun setFavoritedPaths(paths: Set<String>) {
+        if (favoritedPaths == paths) return
+        favoritedPaths = paths
+        notifyDataSetChanged()
+    }
+
     fun setCanSelect(canSelect: Boolean) {
         this.canSelect = canSelect
     }
@@ -392,6 +406,7 @@ class FileExplorerRecyclerViewAdapter(
         @JvmField val fileIcon: ImageView = view.findViewById(R.id.file_icon)
         @JvmField val dirIcon: ImageView = view.findViewById(R.id.dir_icon)
         @JvmField val fileName: TextView = view.findViewById(R.id.file_name)
+        @JvmField val favoriteBadge: ImageView? = view.findViewById(R.id.file_favorite_badge)
         @JvmField val fileSubPath: TextView? = view.findViewById(R.id.file_subpath)
         @JvmField val fileModTime: TextView = view.findViewById(R.id.file_modtime)
         @JvmField val fileSize: TextView = view.findViewById(R.id.file_size)

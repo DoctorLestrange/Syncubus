@@ -24,6 +24,7 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.notifications.prototypes.WorkerNotification
 import ca.pkay.rcloneexplorer.notifications.support.StatusObject
 import ca.pkay.rcloneexplorer.security.VaultManager
+import ca.pkay.rcloneexplorer.util.FavoritesRepository
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.SyncLog
 import ca.pkay.rcloneexplorer.util.WifiConnectivitiyUtil
@@ -147,6 +148,8 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                 }
                 // do not instantiate rclone when you dont want it to run.
                 // It will immediately run!
+                var affectedItem: FileItem? = null
+                var moveTarget: String? = null
                 val proc = when (type) {
                     Type.DOWNLOAD -> {
                         val target = inputData.getString(DOWNLOAD_TARGETPATH) ?: return Result.failure()
@@ -177,6 +180,8 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                             postSync()
                             return Result.failure()
                         }
+                        affectedItem = fileItem
+                        moveTarget = target
                         Rclone(mContext).moveTo(
                             remoteItem,
                             fileItem,
@@ -189,6 +194,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                             postSync()
                             return Result.failure()
                         }
+                        affectedItem = fileItem
                         Rclone(mContext).deleteItems(
                             remoteItem,
                             fileItem
@@ -203,6 +209,27 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                     return Result.failure()
                 }
                 handleSync(mTitle)
+                if (failureReason == FAILURE_REASON.NO_FAILURE && affectedItem != null && !VaultManager.isLocked(mContext)) {
+                    when (type) {
+                        Type.MOVE -> moveTarget?.let { target ->
+                            FavoritesRepository.handleItemMoved(
+                                mContext,
+                                remoteItem.name,
+                                affectedItem.path,
+                                target,
+                                affectedItem.name,
+                                affectedItem.isDir
+                            )
+                        }
+                        Type.DELETE -> FavoritesRepository.handleItemDeleted(
+                            mContext,
+                            remoteItem.name,
+                            affectedItem.path,
+                            affectedItem.isDir
+                        )
+                        else -> Unit
+                    }
+                }
             } else {
                 log("Preconditions are not met!")
                 postSync()

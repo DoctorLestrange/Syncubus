@@ -7,6 +7,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
+import ca.pkay.rcloneexplorer.Items.FavoriteItem
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.RemoteFileActions
@@ -22,6 +23,13 @@ class GlobalSearchAdapter(
     )
 
     private val entries = mutableListOf<SearchEntry>()
+    private var favoriteKeys: Set<Pair<String, String>> = emptySet()
+
+    fun setFavoriteKeys(keys: Set<Pair<String, String>>) {
+        if (favoriteKeys == keys) return
+        favoriteKeys = keys
+        notifyDataSetChanged()
+    }
 
     fun clear() {
         val count = entries.size
@@ -93,6 +101,10 @@ class GlobalSearchAdapter(
         val item = entry.item
         holder.icon.setImageResource(if (item.isDir) R.drawable.ic_folder else R.drawable.ic_file)
         holder.name.text = item.name
+        val remoteName = item.remote?.name
+        val isFav = remoteName != null &&
+            favoriteKeys.contains(remoteName to FavoriteItem.normalizePath(remoteName, item.path))
+        holder.favoriteBadge.visibility = if (isFav) View.VISIBLE else View.GONE
         holder.remoteBadge.text = item.remote?.displayName.orEmpty()
 
         if (entry.relativeParentPath.isNotEmpty()) {
@@ -132,6 +144,7 @@ class GlobalSearchAdapter(
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val icon: ImageView = view.findViewById(R.id.result_icon)
         val name: TextView = view.findViewById(R.id.result_name)
+        val favoriteBadge: ImageView = view.findViewById(R.id.result_favorite_badge)
         val remoteBadge: TextView = view.findViewById(R.id.result_remote_badge)
         val path: TextView = view.findViewById(R.id.result_path)
         val meta: TextView = view.findViewById(R.id.result_meta)
