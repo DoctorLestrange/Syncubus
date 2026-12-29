@@ -17,8 +17,9 @@ class XmlResponseSerialization {
         val logger = TimingLogger(TAG, "propSerializer")
         var resolvedBaseUrl = baseUrl
         val clampedDepth = depth.coerceIn(0, 1)
-        val estimatedSize = if (clampedDepth >= 1 && item.isCollection) {
-            256 + item.children.size * 512
+        val rootChildren = if (clampedDepth >= 1 && item.isCollection) item.children else emptyList()
+        val estimatedSize = if (rootChildren.isNotEmpty()) {
+            256 + rootChildren.size * 512
         } else {
             512
         }
@@ -29,7 +30,7 @@ class XmlResponseSerialization {
             Log.w(TAG, "Base Url was: $resolvedBaseUrl, appended '/'")
             resolvedBaseUrl += "/"
         }
-        writeResponseElement(b, item, clampedDepth, resolvedBaseUrl, isRoot = true, logger = logger)
+        writeResponseElement(b, item, clampedDepth, resolvedBaseUrl, isRoot = true, logger = logger, preloadedChildren = rootChildren)
         logger.addSplit("onAfterWriteCollection")
         b.append("</D:multistatus>")
         logger.dumpToLog()
@@ -42,10 +43,11 @@ class XmlResponseSerialization {
         depth: Int,
         baseUrl: String,
         isRoot: Boolean,
-        logger: TimingLogger
+        logger: TimingLogger,
+        preloadedChildren: List<SafItem>? = null
     ) {
         if (child.isCollection) {
-            writeCollection(sb, child, depth, baseUrl, isRoot, logger)
+            writeCollection(sb, child, depth, baseUrl, isRoot, logger, preloadedChildren)
         } else {
             writeElement(sb, child, baseUrl, isRoot, logger)
         }
@@ -57,7 +59,8 @@ class XmlResponseSerialization {
         depth: Int,
         baseUrl: String,
         isRoot: Boolean,
-        logger: TimingLogger
+        logger: TimingLogger,
+        preloadedChildren: List<SafItem>? = null
     ) {
         logger.addSplit("writing collection")
         sb.append("<D:response><D:href>")
@@ -77,7 +80,8 @@ class XmlResponseSerialization {
             .append("</D:creationdate><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response>")
         if (depth >= 1 && child.isCollection) {
             logger.addSplit("writing child")
-            for (grandChild in child.children) {
+            val childrenToWrite = preloadedChildren ?: child.children
+            for (grandChild in childrenToWrite) {
                 writeResponseElement(sb, grandChild, depth - 1, baseUrl, isRoot = false, logger = logger)
             }
         }

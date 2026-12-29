@@ -62,10 +62,12 @@ class RcloneRcd(
 
     private val configPath: String = "${context.filesDir.path}/rclone.conf"
     private val rclone: String = "${context.applicationInfo.nativeLibraryDir}/librclone.so"
+    @Volatile
     private var rcd: Process? = null
     @Volatile
     private var stopped: Boolean = false
     private val mainThreadLock = Object()
+    private val localDispatcher = okhttp3.Dispatcher()
 
     internal val pendingJobs: BlockingQueue<Int> = LinkedBlockingQueue()
     internal val jobsHandlers: ConcurrentHashMap<Int, JobStatusHandler> = ConcurrentHashMap()
@@ -184,13 +186,9 @@ class RcloneRcd(
             })
         }
         pendingJobs.clear()
-        okHttpClient?.let { client ->
-            try {
-                client.dispatcher.executorService.shutdown()
-                client.connectionPool.evictAll()
-            } catch (_: Exception) {
-            }
-        }
+        // Only cancel RcloneRcd's own calls via its dedicated Dispatcher; never shut down
+        // SharedHttpClient.base's shared Dispatcher or ConnectionPool.
+        localDispatcher.cancelAll()
         okHttpClient = null
     }
 
@@ -259,6 +257,7 @@ class RcloneRcd(
     private fun prepareClient(): OkHttpClient {
         val credential = Credentials.basic(rcUser, rcPass)
         return okHttpClient ?: SharedHttpClient.base.newBuilder()
+            .dispatcher(localDispatcher)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -288,13 +287,28 @@ class RcloneRcd(
         method: String,
         params: RcOpParam,
         typeReference: TypeReference<T>?,
-        responseType: Class<T>?
+        responseType: Class<T>?,
+        timeoutMs: Long? = null
     ): T {
-        val client = prepareClient()
+        val currentPort = port
+        if (stopped || currentPort <= 0) {
+            throw RcdIOException(IOException("RCD is not running"))
+        }
+        val baseClient = prepareClient()
+        val client = if (timeoutMs != null) {
+            val clamped = timeoutMs.coerceAtLeast(100L)
+            baseClient.newBuilder()
+                .connectTimeout(clamped, TimeUnit.MILLISECONDS)
+                .readTimeout(clamped, TimeUnit.MILLISECONDS)
+                .callTimeout(clamped, TimeUnit.MILLISECONDS)
+                .build()
+        } else {
+            baseClient
+        }
         val url = HttpUrl.Builder()
             .scheme("http")
             .host("127.0.0.1")
-            .port(port)
+            .port(currentPort)
             .addPathSegments(method)
             .build()
         val callParams = try {
@@ -333,7 +347,7 @@ class RcloneRcd(
                     }
                 } catch (e: JsonProcessingException) {
                     FLog.e(TAG, "performRcCall: ", e)
-                    throw RuntimeException(e)
+                    throw RcdIOException(IOException("Malformed RCD response", e))
                 }
             }
         } catch (e: IOException) {
@@ -362,18 +376,20 @@ class RcloneRcd(
             }
             FLog.v(TAG, "pendingRcloneJobs: checking status")
             val pending = ArrayList<Int>()
-            while (true) {
+            while (!stopped) {
                 val jobId = pendingJobs.poll() ?: break
                 FLog.v(TAG, "checking job: $jobId")
                 var response: JobStatusResponse? = null
                 try {
                     response = getJobStatus(jobId)
+                    if (stopped) return
                     lastStatus[jobId] = response
                     jobRetryCounts.remove(jobId)
                 } catch (e: RcdIOException) {
                     FLog.e(TAG, "job I/O error: ", e)
+                    if (stopped) return
                     val retries = (jobRetryCounts[jobId] ?: 0) + 1
-                    if (!isAlive || stopped || retries >= MAX_JOB_STATUS_RETRIES) {
+                    if (!isAlive || retries >= MAX_JOB_STATUS_RETRIES) {
                         jobRetryCounts.remove(jobId)
                         val failed = JobStatusResponse().apply {
                             id = jobId
@@ -388,6 +404,7 @@ class RcloneRcd(
                     jobRetryCounts[jobId] = retries
                 } catch (e: RcdOpException) {
                     FLog.e(TAG, "job error: ", e)
+                    if (stopped) return
                     val retries = (jobRetryCounts[jobId] ?: 0) + 1
                     if (e.error == "job not found" || retries >= MAX_JOB_STATUS_RETRIES) {
                         jobRetryCounts.remove(jobId)
@@ -397,6 +414,7 @@ class RcloneRcd(
                             success = false
                             error = e.error
                         }
+                        lastStatus[jobId] = failed
                         jobsHandlers.remove(jobId)?.let { mainThread(it, failed) }
                         continue
                     }
@@ -417,6 +435,7 @@ class RcloneRcd(
                     pending.add(jobId)
                 }
             }
+            if (stopped) return
             pendingJobs.addAll(pending)
             // Keep status map bounded for long-lived sessions
             if (lastStatus.size > 200) {
@@ -428,6 +447,7 @@ class RcloneRcd(
                     lastStatus.remove(id)
                 }
             }
+            if (stopped) return
             jobsUpdateHandler?.let { handler ->
                 val snapshot = SparseArray<JobStatusResponse>(lastStatus.size)
                 for ((id, st) in lastStatus.entries) {
@@ -453,7 +473,7 @@ class RcloneRcd(
         h.post(runnable)
     }
 
-    fun hasPendingJobs(): Boolean = pendingJobs.isNotEmpty()
+    fun hasPendingJobs(): Boolean = pendingJobs.isNotEmpty() || jobsHandlers.isNotEmpty()
 
     interface JobsUpdateHandler {
         fun onRcdJobsUpdate(status: SparseArray<JobStatusResponse>)
@@ -486,20 +506,35 @@ class RcloneRcd(
         performRcCall("config/dump", NoParamRcOpParam(), object : TypeReference<Map<String, ConfigDumpRemote>>() {})
 
     @Throws(RcdIOException::class)
-    fun isOnline() {
-        performRcCall("rc/noopauth", NoParamRcOpParam(), EmptyOkResponse::class.java)
+    @JvmOverloads
+    fun isOnline(timeoutMs: Long = 1000L) {
+        performRcCallInternal("rc/noopauth", NoParamRcOpParam(), null, EmptyOkResponse::class.java, timeoutMs)
+    }
+
+    private fun registerJob(jobId: Int, handler: JobStatusHandler) {
+        jobsHandlers[jobId] = handler
+        if (stopped) {
+            jobsHandlers.remove(jobId)?.let { h ->
+                mainThread(h, JobStatusResponse().apply {
+                    id = jobId
+                    finished = true
+                    success = false
+                    error = "RCD service stopped"
+                })
+            }
+            return
+        }
+        pendingJobs.add(jobId)
     }
 
     fun sync(srcFs: String, dstFs: String, handler: JobStatusHandler) {
         val response = performRcCall("sync/sync", SyncRcOpParam(srcFs, dstFs), JobIdResponse::class.java)
-        jobsHandlers[response.jobid] = handler
-        pendingJobs.add(response.jobid)
+        registerJob(response.jobid, handler)
     }
 
     fun copy(srcFs: String, dstFs: String, handler: JobStatusHandler) {
         val response = performRcCall("sync/copy", CopyRcOpParam(srcFs, dstFs), JobIdResponse::class.java)
-        jobsHandlers[response.jobid] = handler
-        pendingJobs.add(response.jobid)
+        registerJob(response.jobid, handler)
     }
 
     fun copyFile(
@@ -519,14 +554,12 @@ class RcloneRcd(
             ),
             JobIdResponse::class.java
         )
-        jobsHandlers[response.jobid] = handler
-        pendingJobs.add(response.jobid)
+        registerJob(response.jobid, handler)
     }
 
     fun move(srcFs: String, dstFs: String, handler: JobStatusHandler) {
         val response = performRcCall("sync/move", MoveRcOpParam(srcFs, dstFs, false), JobIdResponse::class.java)
-        jobsHandlers[response.jobid] = handler
-        pendingJobs.add(response.jobid)
+        registerJob(response.jobid, handler)
     }
 
     fun list(remoteName: String, path: String): Array<ListItem>? {
@@ -557,8 +590,7 @@ class RcloneRcd(
             DeleteFileRcOpParam(remoteNameAsFs(remoteName), pathAsPath(remoteName, path)),
             JobIdResponse::class.java
         )
-        jobsHandlers[response.jobid] = handler
-        pendingJobs.add(response.jobid)
+        registerJob(response.jobid, handler)
     }
 
     fun purge(remoteName: String, path: String, handler: JobStatusHandler) {
@@ -567,8 +599,7 @@ class RcloneRcd(
             PurgeRcOpParam(remoteNameAsFs(remoteName), pathAsPath(remoteName, path)),
             JobIdResponse::class.java
         )
-        jobsHandlers[response.jobid] = handler
-        pendingJobs.add(response.jobid)
+        registerJob(response.jobid, handler)
     }
 
     fun getFsInfo(remoteName: String): FsInfoRcOpResponse =
@@ -599,8 +630,7 @@ class RcloneRcd(
             ),
             JobIdResponse::class.java
         )
-        jobsHandlers[response.jobid] = handler
-        pendingJobs.add(response.jobid)
+        registerJob(response.jobid, handler)
     }
 
     fun getPublicLink(remoteName: String, path: String): String? {
@@ -890,8 +920,9 @@ class RcloneRcd(
 
         private fun nextAvailablePort(): Int {
             try {
-                ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { serverSocket ->
+                ServerSocket().use { serverSocket ->
                     serverSocket.reuseAddress = true
+                    serverSocket.bind(java.net.InetSocketAddress("127.0.0.1", 0), 1)
                     return serverSocket.localPort
                 }
             } catch (e: IOException) {

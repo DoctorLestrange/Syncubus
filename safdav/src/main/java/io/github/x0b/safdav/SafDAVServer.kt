@@ -156,7 +156,13 @@ class SafDAVServer : NanoHTTPD {
                 }
             }
         }
-        val stream = itemAccess.readFile(file)
+        val stream = try {
+            itemAccess.readFile(file)
+        } catch (e: ItemNotFoundException) {
+            return notFound("onGet")
+        } catch (e: SafException) {
+            return internalError("onGet")
+        }
         return if (stream != null) {
             if (file.length < 0L) {
                 newChunkedResponse(Response.Status.OK, file.contentType, stream)
@@ -277,7 +283,7 @@ class SafDAVServer : NanoHTTPD {
         Log.d(TAG, "onPut: PUT $path; $mime; $lengthValue byte (chunked=$isChunked)")
         val inputStream = session.inputStream
         val length = when {
-            lengthValue != null -> lengthValue.toLongOrNull() ?: return badRequest("onPut")
+            lengthValue != null -> lengthValue.toLongOrNull()?.takeIf { it >= 0L } ?: return badRequest("onPut")
             isChunked -> -1L
             else -> return badRequest("onPut")
         }
@@ -361,17 +367,20 @@ class SafDAVServer : NanoHTTPD {
         }
 
         var backupUri: Uri? = null
+        var moved = false
         try {
             if (exists) {
                 // Move existing destination aside first so a failed moveItem never destroys dst.
                 val backupName = ".syncubus_move_bak_${UUID.randomUUID()}"
-                val dstParent = dstPath.substringBeforeLast('/', "")
+                val normDst = dstPath.trimEnd('/')
+                val dstParent = normDst.substringBeforeLast('/', "")
                 val backupPath = if (dstParent.isEmpty()) "/$backupName" else "$dstParent/$backupName"
                 val candidateBackup = paths.getUriByMappedPath(backupPath)
                 itemAccess.moveItem(dst, candidateBackup)
                 backupUri = candidateBackup
             }
             itemAccess.moveItem(src, dst)
+            moved = true
             backupUri?.let {
                 try {
                     itemAccess.deleteItem(it)
@@ -380,14 +389,15 @@ class SafDAVServer : NanoHTTPD {
                 }
             }
         } catch (e: ItemNotFoundException) {
-            backupUri?.let { try { itemAccess.moveItem(it, dst) } catch (_: Exception) {} }
             return notFound("onMove")
         } catch (e: IllegalArgumentException) {
-            backupUri?.let { try { itemAccess.moveItem(it, dst) } catch (_: Exception) {} }
             return badRequest("onMove")
         } catch (e: SafException) {
-            backupUri?.let { try { itemAccess.moveItem(it, dst) } catch (_: Exception) {} }
             return internalError("onMove")
+        } finally {
+            if (!moved) {
+                backupUri?.let { try { itemAccess.moveItem(it, dst) } catch (_: Exception) {} }
+            }
         }
 
         return if (exists) {

@@ -154,22 +154,27 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
                         mimeType = "inode/directory"
                         isDirectory = true
                     }
+                    val lastMod = if (cursor.isNull(3)) 0L else cursor.getLong(3)
+                    val size = if (cursor.isNull(4)) -1L else cursor.getLong(4)
                     results.add(
                         SafFastItem(
                             DocumentsContract.buildDocumentUriUsingTree(docUri, documentId),
                             cursor.getString(1),
                             mimeType,
-                            cursor.getLong(3),
-                            cursor.getLong(4),
+                            lastMod,
+                            size,
                             isDirectory
                         )
                     )
                 }
-            }
+            } ?: throw FileAccessError(IllegalStateException("Null cursor listing $childDocsUri"))
         } catch (e: SecurityException) {
+            throw e
+        } catch (e: SafException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Failed query: $e")
+            throw FileAccessError(e)
         }
         return results
     }
@@ -210,12 +215,14 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
                             childItems = list(childUri)
                         }
                     }
+                    val lastMod = if (cursor.isNull(3)) 0L else cursor.getLong(3)
+                    val size = if (cursor.isNull(4)) -1L else cursor.getLong(4)
                     return SafFastItem(
                         DocumentsContract.buildDocumentUriUsingTree(docUri, documentId),
                         cursor.getString(1),
                         mimeType,
-                        cursor.getLong(3),
-                        cursor.getLong(4),
+                        lastMod,
+                        size,
                         isDirectory,
                         childItems
                     )
@@ -305,8 +312,14 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
         }
         if (sep != -1) {
             try {
-                val grantedTreeId = path.substring(6, sep + 1)
-                val volume = URLEncoder.encode(grantedTreeId, "UTF-8").replace("+", "%20")
+                val targetDocPath = path.substring(6)
+                val targetDocId = targetDocPath.trimEnd('/')
+                val bestGrantedTreeId = resolveBestGrantedTreeId(uri.authority, targetDocId)
+                val rawTreeId = bestGrantedTreeId ?: path.substring(6, sep + 1)
+                val encodedTree = URLEncoder.encode(rawTreeId, "UTF-8").replace("+", "%20")
+
+                val volumeRaw = path.substring(6, sep + 1)
+                val encodedVolume = URLEncoder.encode(volumeRaw, "UTF-8").replace("+", "%20")
                 val pathRaw = path.substring(sep + 1).trimStart('/')
                 var mediaPath = if (pathRaw.isEmpty()) "" else encodeMediaPath(pathRaw)
 
@@ -321,12 +334,31 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
                         ""
                     }
                 }
-                return Uri.parse("${uri.scheme}://${uri.authority}/tree/$volume/document/$volume$mediaPath")
+                return Uri.parse("${uri.scheme}://${uri.authority}/tree/$encodedTree/document/$encodedVolume$mediaPath")
             } catch (e: UnsupportedEncodingException) {
                 throw RuntimeException("UTF-8 not available")
             }
         }
         throw SafException("Unsupported DocumentsProvider: $uri")
+    }
+
+    private fun resolveBestGrantedTreeId(authority: String?, targetDocId: String): String? {
+        if (authority == null) return null
+        var best: String? = null
+        for (perm in context.contentResolver.persistedUriPermissions) {
+            val permUri = perm.uri
+            if (permUri.authority != authority) continue
+            val permPath = permUri.path ?: continue
+            if (!permPath.startsWith("/tree/")) continue
+            val candidate = Uri.decode(permPath.substring("/tree/".length)).trimEnd('/')
+            val matches = targetDocId == candidate ||
+                targetDocId.startsWith("$candidate/") ||
+                (candidate.endsWith(":") && targetDocId.startsWith(candidate))
+            if (matches && (best == null || candidate.length > best.length)) {
+                best = candidate
+            }
+        }
+        return best
     }
 
     private fun getDisplayName(uri: Uri): String {

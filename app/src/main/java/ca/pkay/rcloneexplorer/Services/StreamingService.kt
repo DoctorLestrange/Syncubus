@@ -47,6 +47,11 @@ class StreamingService : Service() {
         @Suppress("DEPRECATION")
         val remote = intent.getParcelableExtra<RemoteItem>(REMOTE_ARG)
         val clientSessionId = intent.getLongExtra(EXTRA_SESSION_ID, 0L)
+        if (clientSessionId != 0L && cancelledSessions.remove(clientSessionId) == true) {
+            FLog.d(TAG, "onStartCommand: session %d already cancelled before service started", clientSessionId)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (remote == null || VaultManager.isLocked(this)) {
             FLog.e(TAG, "onStartCommand: missing remote argument or vault locked")
             if (clientSessionId != 0L) {
@@ -137,7 +142,10 @@ class StreamingService : Service() {
             }
             // Guard against a newer session or onDestroy() racing while rclone.serve() was spawning.
             val accepted = synchronized(processLock) {
-                if (globalSessionSeq.get() != myGlobalSession || VaultManager.isLocked(applicationContext)) {
+                if (globalSessionSeq.get() != myGlobalSession ||
+                    (clientSessionId != 0L && cancelledSessions.remove(clientSessionId) != null) ||
+                    VaultManager.isLocked(applicationContext)
+                ) {
                     false
                 } else {
                     activeProcessRef.set(proc)
@@ -148,6 +156,11 @@ class StreamingService : Service() {
                 try {
                     proc.destroy()
                 } catch (_: Exception) {
+                }
+                if (sessionSeq.get() == myInstanceSession) {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                    stopSelf(startId)
                 }
                 return@Thread
             }
@@ -230,6 +243,15 @@ class StreamingService : Service() {
         private val activeProcessRef = AtomicReference<Process?>(null)
         private val lastFailureRef = AtomicReference<FailureInfo?>(null)
         private val globalSessionSeq = AtomicInteger(0)
+        private val cancelledSessions = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
+
+        fun markSessionCancelled(sessionId: Long) {
+            if (sessionId == 0L) return
+            if (cancelledSessions.size > 64) {
+                cancelledSessions.clear()
+            }
+            cancelledSessions[sessionId] = java.lang.Boolean.TRUE
+        }
 
         fun getFailureForSession(sessionId: Long): String? {
             val info = lastFailureRef.get() ?: return null

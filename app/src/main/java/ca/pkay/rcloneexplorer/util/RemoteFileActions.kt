@@ -388,7 +388,10 @@ object RemoteFileActions {
 
             mainHandler.post {
                 Dialogs.dismissSilently(loadingDialog)
-                if (cancelled.get()) return@post
+                if (cancelled.get()) {
+                    File(fileLocation).delete()
+                    return@post
+                }
                 val activeCtx = hostContextProvider()
                 if (!success) {
                     File(fileLocation).delete()
@@ -404,11 +407,13 @@ object RemoteFileActions {
                 }
                 if (activeCtx == null) {
                     FLog.e(TAG, "Cannot provide file %s using dead context", fileLocation)
+                    File(fileLocation).delete()
                     return@post
                 }
                 if (!isActive() || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
                     VaultManager.isLocked(activeCtx)
                 ) {
+                    File(fileLocation).delete()
                     return@post
                 }
                 val sharedFileUri = try {
@@ -513,6 +518,7 @@ object RemoteFileActions {
             }
             tryStartService(appContext, serveIntent)
             if (cancelled.get()) {
+                StreamingService.markSessionCancelled(sessionId)
                 stopStreaming(appContext)
                 mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
                 return@execute
@@ -552,6 +558,10 @@ object RemoteFileActions {
                     FLog.v(TAG, "StreamTask: HEAD %s", uri.toString())
                     val call = streamHttpClient.newCall(request)
                     activeCallRef.set(call)
+                    if (cancelled.get()) {
+                        call.cancel()
+                        break
+                    }
                     call.execute().use { response ->
                         if (BuildConfig.DEBUG) {
                             val headerFields = response.headers.toMultimap()

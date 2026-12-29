@@ -160,7 +160,6 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        isShutdown = false
         if (intent.action == ACTION_STOP_FOREGROUND) {
             FLog.d(TAG, "Removing foreground service")
             shutdown()
@@ -168,6 +167,9 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
             stopForeground(true)
             stopSelf(startId)
         } else {
+            synchronized(availableLock) {
+                isShutdown = false
+            }
             showNotification()
         }
         return START_NOT_STICKY
@@ -293,14 +295,15 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
                         availableLock.wait(remainMs)
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
-                        return available
+                        return false
                     }
                 }
                 continue
             }
             try {
                 // Never hold availableLock across a blocking HTTP call so shutdown() won't ANR.
-                rcd.isOnline()
+                val remainMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).coerceIn(100L, 1000L)
+                rcd.isOnline(remainMs)
                 synchronized(availableLock) {
                     if (rcloneRcd === rcd && !isShutdown) {
                         available = true
@@ -317,12 +320,36 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
                         availableLock.wait(remainMs)
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
-                        return available
+                        return false
+                    }
+                }
+            } catch (_: IllegalArgumentException) {
+                FLog.v(TAG, "rcd port not ready yet")
+                synchronized(availableLock) {
+                    if (isShutdown) return false
+                    try {
+                        val remainMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).coerceIn(1L, 150L)
+                        availableLock.wait(remainMs)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return false
+                    }
+                }
+            } catch (_: IllegalStateException) {
+                FLog.v(TAG, "rcd not yet online")
+                synchronized(availableLock) {
+                    if (isShutdown) return false
+                    try {
+                        val remainMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).coerceIn(1L, 150L)
+                        availableLock.wait(remainMs)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return false
                     }
                 }
             }
         }
-        return available
+        return false
     }
 
     fun getLocalRcd(): RcloneRcd? {
@@ -370,16 +397,7 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
             when (action) {
                 ACTION_STOP_ALL -> {
                     FLog.d(TAG, "Requesting shutdown of RcdService")
-                    val stopIntent = Intent(context, RcdService::class.java).apply {
-                        this.action = ACTION_STOP_FOREGROUND
-                    }
-                    try {
-                        context.startService(stopIntent)
-                    } catch (e: IllegalStateException) {
-                        FLog.w(TAG, "Unable to send stop intent to RcdService from background", e)
-                        stopActiveProcess()
-                        NotificationManagerCompat.from(context).cancel(PERSISTENT_NOTIFICATION_ID)
-                    }
+                    context.stopService(Intent(context, RcdService::class.java))
                 }
                 ACTION_PAUSE -> FLog.w(TAG, "Pause not implemented")
                 else -> FLog.e(TAG, "Unknown action '%s' received. Check your code.", action)

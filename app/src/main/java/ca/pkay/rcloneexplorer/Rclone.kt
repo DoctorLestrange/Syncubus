@@ -196,7 +196,7 @@ class Rclone(private val context: Context) {
             remoteAndPath += path
         }
         @Suppress("DEPRECATION")
-        if (remote.isRemoteType(RemoteItem.SAFW) && safDAVServer == null) {
+        if (remote.isRemoteType(RemoteItem.SAFW) && safDAVServer?.isAlive != true) {
             try {
                 safDAVServer = SafAccessProvider.getServer(context)
             } catch (e: IOException) {
@@ -228,7 +228,8 @@ class Rclone(private val context: Context) {
 
             BufferedInputStream(process.inputStream, 32 * 1024).use { stream ->
                 lsjsonFactory.createParser(stream).use { parser ->
-                    if (parser.nextToken() == JsonToken.START_ARRAY) {
+                    val firstToken = parser.nextToken()
+                    if (firstToken == JsonToken.START_ARRAY) {
                         while (parser.nextToken() == JsonToken.START_OBJECT) {
                             var relPath = ""
                             var fileName = ""
@@ -240,8 +241,13 @@ class Rclone(private val context: Context) {
                             while (true) {
                                 val nextToken = parser.nextToken() ?: break
                                 if (nextToken == JsonToken.END_OBJECT) break
+                                if (nextToken != JsonToken.FIELD_NAME) continue
                                 val field = parser.currentName ?: continue
-                                if (parser.nextToken() == null) break
+                                val valToken = parser.nextToken() ?: break
+                                if (valToken == JsonToken.START_OBJECT || valToken == JsonToken.START_ARRAY) {
+                                    parser.skipChildren()
+                                    continue
+                                }
                                 when (field) {
                                     "Path" -> relPath = parser.valueAsString ?: ""
                                     "Name" -> fileName = parser.valueAsString ?: ""
@@ -249,12 +255,12 @@ class Rclone(private val context: Context) {
                                     "ModTime" -> fileModTime = parser.valueAsString ?: ""
                                     "IsDir" -> fileIsDir = parser.getValueAsBoolean(false)
                                     "MimeType" -> mimeType = parser.valueAsString ?: "application/octet-stream"
-                                    else -> parser.skipChildren()
+                                    else -> Unit
                                 }
                             }
                             if (relPath.isEmpty() && fileName.isEmpty()) continue
                             val filePath = if (isRootListing) relPath else "$path/$relPath"
-                            if (remote.isCrypt) {
+                            if (remote.isCrypt && !fileIsDir) {
                                 val dot = fileName.lastIndexOf('.')
                                 if (dot > 0 && dot < fileName.length - 1) {
                                     val extension = fileName.substring(dot + 1).lowercase(Locale.ROOT)
@@ -265,6 +271,10 @@ class Rclone(private val context: Context) {
                                 FileItem(remote, filePath, fileName, fileSize, fileModTime, mimeType, fileIsDir, startAtRoot)
                             )
                         }
+                    } else if (firstToken != null) {
+                        FLog.e(TAG, "getDirectoryContent: unexpected JSON token %s", firstToken)
+                        process.waitFor()
+                        return null
                     }
                 }
             }
@@ -309,7 +319,13 @@ class Rclone(private val context: Context) {
         return fileItemList
     }
 
-    fun getRemotes(): List<RemoteItem> {
+    fun getRemotes(): List<RemoteItem> = getRemotesOrNull() ?: ArrayList()
+
+    /**
+     * Returns `null` on transient `config dump` failure so callers (like Favorites cleanup
+     * and VCP reload) do not confuse errors with a legitimately empty remote config.
+     */
+    fun getRemotesOrNull(): List<RemoteItem>? {
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
         val pinnedRemotes = sharedPreferences.getStringSet(
             context.getString(R.string.shared_preferences_pinned_remotes),
@@ -321,8 +337,10 @@ class Rclone(private val context: Context) {
         ).orEmpty()
 
         val confFile = File(rcloneConf)
+        val startGen: Long
         val confStamp = currentConfigStamp(confFile)
         val cachedTemplates = synchronized(configCacheLock) {
+            startGen = configCacheGeneration
             if (confStamp != null && cachedRemoteStamp == confStamp && cachedRemoteTemplates != null) {
                 cachedRemoteTemplates
             } else {
@@ -362,22 +380,22 @@ class Rclone(private val context: Context) {
                 if (Looper.myLooper() == Looper.getMainLooper()) {
                     Toasty.error(context, context.getString(R.string.error_getting_remotes), Toast.LENGTH_SHORT, true).show()
                 }
-                return ArrayList()
+                return null
             }
             JSONObject(output.toString())
         } catch (e: IOException) {
             process?.destroy()
             FLog.e(TAG, "getRemotes: error retrieving remotes: %s", e, errOutput.toString().trim())
-            return ArrayList()
+            return null
         } catch (e: InterruptedException) {
             process?.destroy()
             Thread.currentThread().interrupt()
             FLog.e(TAG, "getRemotes: error retrieving remotes: %s", e, errOutput.toString().trim())
-            return ArrayList()
+            return null
         } catch (e: JSONException) {
             process?.destroy()
             FLog.e(TAG, "getRemotes: error retrieving remotes: %s", e, errOutput.toString().trim())
-            return ArrayList()
+            return null
         } finally {
             if (errDrainer != null && errDrainer.isAlive) {
                 try {
@@ -428,7 +446,7 @@ class Rclone(private val context: Context) {
 
         if (confStamp != null) {
             synchronized(configCacheLock) {
-                if (currentConfigStamp(confFile) == confStamp) {
+                if (configCacheGeneration == startGen && currentConfigStamp(confFile) == confStamp) {
                     cachedRemoteStamp = confStamp
                     cachedRemoteTemplates = templates
                 }
@@ -470,7 +488,7 @@ class Rclone(private val context: Context) {
             remoteAndPath += path
         }
         @Suppress("DEPRECATION")
-        if (remote.isRemoteType(RemoteItem.SAFW) && safDAVServer == null) {
+        if (remote.isRemoteType(RemoteItem.SAFW) && safDAVServer?.isAlive != true) {
             try {
                 safDAVServer = SafAccessProvider.getServer(context)
             } catch (e: IOException) {
@@ -481,7 +499,12 @@ class Rclone(private val context: Context) {
         val command = createCommandWithOptions("--ignore-errors", "lsjson", "--recursive", remoteAndPath)
         val env = getRcloneEnv()
         FLog.d(TAG, "startRecursiveListingProcess[ENV]: %s", Arrays.toString(redactEnv(env)))
-        return getRuntimeProcess(command, env)
+        val process = getRuntimeProcess(command, env)
+        try {
+            process.outputStream.close()
+        } catch (_: IOException) {
+        }
+        return process
     }
 
     private fun startStderrDrainer(process: Process, buffer: StringBuffer): Thread =
@@ -810,6 +833,7 @@ class Rclone(private val context: Context) {
         syncDirection: Int,
         useMD5Sum: Boolean
     ): Process? {
+        ensureSafServerStarted(remoteItem)
         val remoteName = remoteItem.name
         val localRemotePath = if (isRawLocal(remoteItem)) "${getLocalRemotePathPrefix(remoteItem, context)}/" else ""
         val remoteSection = if (remotePath == "//$remoteName") {
@@ -1072,14 +1096,18 @@ class Rclone(private val context: Context) {
         fun awaitExit(): Int {
             return try {
                 val exit = process.waitFor()
+                var interrupted = false
                 try {
                     stdoutDrainer?.join(500)
                 } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
+                    interrupted = true
                 }
                 try {
                     errDrainer.join(500)
                 } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+                if (interrupted) {
                     Thread.currentThread().interrupt()
                 }
                 exit
@@ -1411,7 +1439,9 @@ class Rclone(private val context: Context) {
     fun isConfigEncrypted(): Boolean {
         val confFile = File(rcloneConf)
         val confStamp = currentConfigStamp(confFile) ?: return false
+        val startGen: Long
         synchronized(configCacheLock) {
+            startGen = configCacheGeneration
             if (cachedEncryptedStamp == confStamp && cachedIsEncrypted != null) {
                 return cachedIsEncrypted!!
             }
@@ -1420,6 +1450,7 @@ class Rclone(private val context: Context) {
         val errOutput = StringBuffer()
         var proc: Process? = null
         var errDrainer: Thread? = null
+        var cacheable = true
         val encrypted = try {
             proc = getRuntimeProcess(command, getRcloneEnv())
             try {
@@ -1444,6 +1475,7 @@ class Rclone(private val context: Context) {
                 if (err.contains("password") || err.contains("decrypt") || err.contains("encrypted")) {
                     true
                 } else {
+                    cacheable = false
                     FLog.w(TAG, "isConfigEncrypted: non-zero exit (%d) without encryption marker: %s", proc.exitValue(), errOutput.toString().trim())
                     false
                 }
@@ -1466,10 +1498,12 @@ class Rclone(private val context: Context) {
                 }
             }
         }
-        synchronized(configCacheLock) {
-            if (currentConfigStamp(confFile) == confStamp) {
-                cachedEncryptedStamp = confStamp
-                cachedIsEncrypted = encrypted
+        if (cacheable) {
+            synchronized(configCacheLock) {
+                if (configCacheGeneration == startGen && currentConfigStamp(confFile) == confStamp) {
+                    cachedEncryptedStamp = confStamp
+                    cachedIsEncrypted = encrypted
+                }
             }
         }
         return encrypted
@@ -1913,6 +1947,7 @@ class Rclone(private val context: Context) {
         private data class ConfigStamp(val path: String, val lastModified: Long, val length: Long)
 
         private val configCacheLock = Any()
+        private var configCacheGeneration: Long = 0L
         private var cachedRemoteStamp: ConfigStamp? = null
         private var cachedRemoteTemplates: List<RemoteItem>? = null
         private var cachedEncryptedStamp: ConfigStamp? = null
@@ -1924,8 +1959,12 @@ class Rclone(private val context: Context) {
         }
 
         @JvmStatic
+        fun currentConfigCacheGeneration(): Long = synchronized(configCacheLock) { configCacheGeneration }
+
+        @JvmStatic
         fun invalidateConfigCache() {
             synchronized(configCacheLock) {
+                configCacheGeneration++
                 cachedRemoteStamp = null
                 cachedRemoteTemplates = null
                 cachedEncryptedStamp = null

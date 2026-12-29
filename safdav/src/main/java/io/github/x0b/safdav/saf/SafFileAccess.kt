@@ -190,14 +190,13 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
         val path = uri.path ?: return null
         val colon = path.indexOf(':')
         val mediaPath = if (colon >= 0) path.substring(colon + 1) else return null
-        val directories = mediaPath.split("/")
-        for (directory in directories) {
-            if (directory.isEmpty()) continue
+        val directories = mediaPath.split("/").filter { it.isNotEmpty() }
+        for ((index, directory) in directories.withIndex()) {
             val file = subFolder.findFile(directory)
-            if (file == null && parentDirIfNotExist) {
-                return subFolder
+            if (file == null) {
+                return if (parentDirIfNotExist && index == directories.lastIndex) subFolder else null
             }
-            subFolder = file ?: return null
+            subFolder = file
         }
         return subFolder
     }

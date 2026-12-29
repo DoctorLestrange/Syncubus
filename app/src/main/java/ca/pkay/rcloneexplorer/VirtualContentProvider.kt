@@ -60,9 +60,15 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
 
     @Volatile
     private var configModifiedTimestamp: Long = 0L
+    @Volatile
+    private var configFileLength: Long = -1L
+    @Volatile
+    private var configCacheGen: Long = -1L
 
     private val rcdWaitLock = Object()
     private val rcdConnectLock = Any()
+    @Volatile
+    private var connectComplete: Boolean = false
 
     private lateinit var remoteState: FsState
     private lateinit var rclone: Rclone
@@ -84,19 +90,28 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             val binder = service as RcdService.RcdBinder
             val svc = binder.service
             rcdService = svc
-            val localRcd = svc.getLocalRcd()
-            rcd = localRcd
-            rcdAvailable = (localRcd != null)
             synchronized(rcdWaitLock) {
+                connectComplete = true
                 rcdWaitLock.notifyAll()
             }
-            asyncExc?.execute { reloadRemotesIfRequired() }
+            asyncExc?.execute {
+                try {
+                    val localRcd = svc.getLocalRcd()
+                    rcd = localRcd
+                    rcdAvailable = (localRcd != null)
+                } catch (e: RuntimeException) {
+                    FLog.e(TAG, "onServiceConnected: failed starting rcd", e)
+                    rcdAvailable = false
+                }
+                reloadRemotesIfRequired()
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
             FLog.d(TAG, "onServiceDisconnected: service disconnected")
             rcdAvailable = false
             synchronized(rcdWaitLock) {
+                connectComplete = true
                 rcdWaitLock.notifyAll()
             }
         }
@@ -110,7 +125,12 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
 
         val existingSvc = rcdService
         if (existingSvc != null && !existingSvc.isShutdown) {
-            val refreshed = existingSvc.getLocalRcd()
+            val refreshed = try {
+                existingSvc.getLocalRcd()
+            } catch (e: RuntimeException) {
+                FLog.e(TAG, "acquireRcd: failed starting local rcd", e)
+                null
+            }
             if (refreshed != null && refreshed.isAlive) {
                 rcd = refreshed
                 rcdAvailable = true
@@ -130,8 +150,22 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             rcd = null
             rcdAvailable = false
         }
+        synchronized(rcdWaitLock) {
+            connectComplete = false
+        }
         startBindService(ctx)
         awaitRcdService()
+        val boundSvc = rcdService
+        if (boundSvc != null && !boundSvc.isShutdown && (rcd == null || rcd?.isAlive != true)) {
+            val started = try {
+                boundSvc.getLocalRcd()
+            } catch (e: RuntimeException) {
+                FLog.e(TAG, "acquireRcd: failed starting rcd after bind", e)
+                null
+            }
+            rcd = started
+            rcdAvailable = (started != null && started.isAlive)
+        }
         if (rcdService == null || rcd == null || !rcdAvailable) {
             FLog.w(TAG, "acquireRcd: rcd not ready in time")
             return false
@@ -157,7 +191,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
     private fun awaitRcdService() {
         val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500L)
         synchronized(rcdWaitLock) {
-            while (rcdService == null || !rcdAvailable) {
+            while (!connectComplete) {
                 val remainingNs = deadlineNs - System.nanoTime()
                 if (remainingNs <= 0L) break
                 val waitMs = (remainingNs / 1_000_000L).coerceAtLeast(1L)
@@ -355,14 +389,21 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         sortOrder: String?
     ): Cursor {
         FLog.v(TAG, "queryChildDocuments(): parent=%s", rawParentDocumentId)
+        val ctx = context ?: throw FileNotFoundException("Context unavailable")
+        if (VaultManager.isLocked(ctx) || !preferences.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false)) {
+            throw FileNotFoundException("Provider locked or disabled")
+        }
         if (sortOrder != null && sortOrder != "_display_name ASC") {
             FLog.w(TAG, "Specified sort order not supported, using default")
         }
         if (ROOT_DOC_ID == rawParentDocumentId) {
             return getRemotesAsCursor(projection ?: DEFAULT_REMOTE_PROJECTION, null)
         }
+        if (!rawParentDocumentId.startsWith(ROOT_DOC_PREFIX)) {
+            throw FileNotFoundException("Invalid document id: $rawParentDocumentId")
+        }
         val cols = projection ?: DEFAULT_DOCUMENT_PROJECTION
-        val parentDocumentId = rawParentDocumentId.substring(ROOT_DOC_ID.length + 1)
+        val parentDocumentId = rawParentDocumentId.substring(ROOT_DOC_PREFIX.length)
         val remoteName = getRemoteName(getShortId(rawParentDocumentId))
         val remoteItem = getRemoteItem(remoteName)
         val idx = parentDocumentId.indexOf("/")
@@ -513,11 +554,13 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         if (displayName.isEmpty() || displayName == "." || displayName == "..") {
             throw IllegalArgumentException("Invalid display name")
         }
-        var documentId = "$parentDocumentId/$displayName"
+        var resolvedName = displayName
+        var documentId = "$parentDocumentId/$resolvedName"
         var existingItem = getFileItem(getNoRootId(documentId))
         var noConflictId = 2
         while (existingItem != null) {
-            documentId = "$parentDocumentId/$displayName (${noConflictId++})"
+            resolvedName = "$displayName (${noConflictId++})"
+            documentId = "$parentDocumentId/$resolvedName"
             existingItem = getFileItem(getNoRootId(documentId))
         }
         FLog.v(TAG, "createDocument: %s", documentId)
@@ -526,7 +569,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         val rclonePath = getRclonePath(documentId)
         val item = ListItem().apply {
             path = rclonePath
-            name = displayName
+            name = resolvedName
             lastModified = System.currentTimeMillis()
             this.mimeType = mimeType
             isDir = MIME_TYPE_DIR == mimeType
@@ -584,8 +627,14 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 latch.countDown()
             }
         }
+        val cacheId = getNoRootId(documentId)
+        val isDir = getFileItem(cacheId)?.isDir == true
         return try {
-            activeRcd.moveFile(remoteName, srcPath, remoteName, dstPath, listener)
+            if (isDir) {
+                activeRcd.move(getRcloneFullPath(cacheId), getRcloneFullPath(getNoRootId(targetDocId)), listener)
+            } else {
+                activeRcd.moveFile(remoteName, srcPath, remoteName, dstPath, listener)
+            }
             val completed = try {
                 latch.await(30_000, java.util.concurrent.TimeUnit.MILLISECONDS)
             } catch (e: InterruptedException) {
@@ -597,8 +646,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 FLog.w(TAG, "renameDocument: failed to rename %s to %s (completed=%s, err=%s)", srcPath, dstPath, completed, resp?.error)
                 throw FileNotFoundException(resp?.error ?: "Rename failed or timed out")
             }
-            val cacheId = getNoRootId(documentId)
-            remoteState.remove(cacheId)
+            if (isDir) remoteState.removeSubtree(cacheId) else remoteState.remove(cacheId)
             notifyChange(documentId)
             notifyChange(targetDocId)
             targetDocId
@@ -650,7 +698,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             if (!completed || resp == null || !resp.success) {
                 throw FileNotFoundException(resp?.error ?: "Delete failed or timed out")
             }
-            remoteState.remove(documentId)
+            if (document.isDir) remoteState.removeSubtree(documentId) else remoteState.remove(documentId)
             revokeDocumentPermission(rootedDocumentId)
             notifyChange(rootedDocumentId)
         } catch (e: RcloneRcd.RcdOpException) {
@@ -764,7 +812,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             if (!completed || resp == null || !resp.success) {
                 throw FileNotFoundException(resp?.error ?: "Move failed or timed out")
             }
-            remoteState.remove(sourceDocumentId)
+            if (document.isDir) remoteState.removeSubtree(sourceDocumentId) else remoteState.remove(sourceDocumentId)
             revokeDocumentPermission(rootedSrcDocId)
             notifyChange(rootedSrcDocId)
             notifyChange(targetDocumentId)
@@ -917,76 +965,88 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 val descriptors = try {
                     ParcelFileDescriptor.createReliablePipe()
                 } catch (e: IOException) {
-                    throw IllegalArgumentException(e)
+                    throw FileNotFoundException(e.message ?: "Failed to create pipe")
                 }
                 val consumer = descriptors[0]
                 val producer = descriptors[1]
+                var pipe: Rclone.DownloadPipeHandle? = null
                 try {
-                    val pipe = rclone.downloadToPipeHandle(rcloneFullPath)
+                    pipe = rclone.downloadToPipeHandle(rcloneFullPath)
+                    val activePipe = pipe
                     val thread = PipeTransferThread(
-                        input = pipe.inputStream,
+                        input = activePipe.inputStream,
                         output = ParcelFileDescriptor.AutoCloseOutputStream(producer),
                         cancellationSignal = signal,
                         streamLength = len,
                         errorProducer = producer,
-                        onCancel = { pipe.destroy() },
+                        onCancel = { activePipe.destroy() },
                         verifyProcessExit = {
-                            val exit = pipe.awaitExit()
-                            if (exit != 0) pipe.errorText().ifEmpty { "rclone cat failed (exit $exit)" } else null
+                            val exit = activePipe.awaitExit()
+                            if (exit != 0) activePipe.errorText().ifEmpty { "rclone cat failed (exit $exit)" } else null
                         }
                     )
                     signal.setOnCancelListener {
                         thread.interrupt()
-                        pipe.destroy()
+                        activePipe.destroy()
                     }
                     thread.start()
                     return consumer
-                } catch (e: IOException) {
+                } catch (t: Throwable) {
+                    pipe?.destroy()
                     try { consumer.close() } catch (_: IOException) {}
                     try { producer.close() } catch (_: IOException) {}
-                    throw IllegalArgumentException(e)
+                    if (t is IOException) throw FileNotFoundException(t.message ?: "Failed opening remote stream")
+                    throw t
                 }
             }
             "w", "wt" -> {
                 val descriptors = try {
                     ParcelFileDescriptor.createReliablePipe()
                 } catch (e: IOException) {
-                    throw IllegalArgumentException(e)
+                    throw FileNotFoundException(e.message ?: "Failed to create pipe")
                 }
                 val consumer = descriptors[0]
                 val producer = descriptors[1]
+                var pipe: Rclone.UploadPipeHandle? = null
                 try {
-                    val pipe = rclone.uploadFromPipeHandle(rcloneFullPath)
+                    pipe = rclone.uploadFromPipeHandle(rcloneFullPath)
+                    val activePipe = pipe
+                    val cancelAction = {
+                        activePipe.destroy()
+                        try { consumer.close() } catch (_: IOException) {}
+                    }
                     val thread = PipeTransferThread(
                         input = ParcelFileDescriptor.AutoCloseInputStream(consumer),
-                        output = pipe.outputStream,
+                        output = activePipe.outputStream,
                         cancellationSignal = signal,
                         streamLength = len,
-                        onCancel = { pipe.destroy() },
+                        onCancel = cancelAction,
                         onFinish = {
-                            val exit = pipe.awaitExit()
+                            val exit = activePipe.awaitExit()
                             if (exit == 0) {
-                                // Clear sticky placeholder once real remote object is written.
-                                val current = remoteState.get(documentId).item
-                                if (current != null) {
-                                    remoteState.put(documentId, current, FsStateNode.CACHED)
-                                }
+                                // Clear sticky placeholder and cache so next lookup fetches real size/mtime.
+                                remoteState.remove(documentId)
+                                notifyChange(documentId)
                             } else {
-                                FLog.w(TAG, "openDocument upload failed (exit %d): %s", exit, pipe.errorText())
+                                if (remoteState.get(documentId).flags and FsStateNode.STICKY != 0) {
+                                    remoteState.remove(documentId)
+                                }
+                                FLog.w(TAG, "openDocument upload failed (exit %d): %s", exit, activePipe.errorText())
                             }
-                            notifyChange(documentId)
                         }
                     )
                     signal.setOnCancelListener {
                         thread.interrupt()
-                        pipe.destroy()
+                        cancelAction()
                     }
                     thread.start()
                     return producer
-                } catch (e: IOException) {
+                } catch (t: Throwable) {
+                    pipe?.destroy()
                     try { consumer.close() } catch (_: IOException) {}
                     try { producer.close() } catch (_: IOException) {}
-                    throw IllegalArgumentException(e)
+                    if (t is IOException) throw FileNotFoundException(t.message ?: "Failed opening remote upload")
+                    throw t
                 }
             }
             else -> throw UnsupportedOperationException()
@@ -1035,19 +1095,27 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
     internal fun reloadRemotesIfRequired(): Boolean {
         val map = remotes ?: return false
         synchronized(configFile) {
-            val lastModified = configFile.lastModified()
-            if (lastModified == 0L && !configFile.exists()) {
+            val exists = configFile.exists()
+            val lastModified = if (exists) configFile.lastModified() else 0L
+            val length = if (exists) configFile.length() else -1L
+            val cacheGen = Rclone.currentConfigCacheGeneration()
+            if (!exists) {
                 val hadEntries = map.isNotEmpty()
                 configModifiedTimestamp = 0L
+                configFileLength = -1L
+                configCacheGen = cacheGen
                 map.clear()
                 return hadEntries
             }
-            if (lastModified > configModifiedTimestamp) {
-                configModifiedTimestamp = lastModified
+            if (lastModified != configModifiedTimestamp || length != configFileLength || cacheGen != configCacheGen) {
                 FLog.d(TAG, "reloadRemotesIfRequired(): requesting new remote config data")
+                val fetched = rclone.getRemotesOrNull() ?: run {
+                    FLog.w(TAG, "reloadRemotesIfRequired(): transient failure; retaining existing remotes")
+                    return false
+                }
                 val oldKeys = HashSet(map.keys)
                 val newRemotes = HashSet<String>()
-                for (remoteItem in rclone.getRemotes()) {
+                for (remoteItem in fetched) {
                     @Suppress("DEPRECATION")
                     if (RemoteItem.SAFW == remoteItem.type || RemoteItem.LOCAL == remoteItem.type) {
                         continue
@@ -1060,6 +1128,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                         map.remove(key)
                     }
                 }
+                configModifiedTimestamp = lastModified
+                configFileLength = length
+                configCacheGen = cacheGen
                 FLog.v(TAG, "reloadRemotesIfRequired(): remote config data updated")
                 return oldKeys != newRemotes
             }
@@ -1081,6 +1152,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 stickyMap[noRootId] = FsStateNode(item, flags)
             } else {
                 FLog.v(TAG, "storing cached: %s", noRootId)
+                stickyMap.remove(noRootId)
                 fsCache.put(noRootId, item)
             }
         }
@@ -1092,8 +1164,18 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
 
         fun remove(noRootId: String) {
             FLog.v(TAG, "removing node: %s", noRootId)
-            if (stickyMap.remove(noRootId) == null) {
-                fsCache.remove(noRootId)
+            stickyMap.remove(noRootId)
+            fsCache.remove(noRootId)
+        }
+
+        fun removeSubtree(noRootDirId: String) {
+            val trimmed = noRootDirId.trimEnd('/')
+            val prefix = "$trimmed/"
+            stickyMap.keys.removeAll { it == trimmed || it.startsWith(prefix) }
+            for (key in fsCache.snapshot().keys) {
+                if (key == trimmed || key.startsWith(prefix)) {
+                    fsCache.remove(key)
+                }
             }
         }
 

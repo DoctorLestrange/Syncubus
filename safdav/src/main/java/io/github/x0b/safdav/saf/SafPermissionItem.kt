@@ -38,7 +38,11 @@ class SafPermissionItem : SafItem {
     }
 
     override val link: String
-        get() = if (permission == null) "" else getPathForUri(uri)
+        get() {
+            if (permission == null) return ""
+            val seg = getPathForUri(uri).trimEnd('/')
+            return java.net.URLEncoder.encode(seg, "UTF-8").replace("+", "%20") + "/"
+        }
 
     override val lastModified: String
         get() {
