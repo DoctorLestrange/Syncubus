@@ -139,50 +139,25 @@ object FavoritesRepository {
     }
 
     fun getAllFavorites(context: Context): List<FavoriteItem> {
-        val db = DatabaseHandler(context.applicationContext)
-        return try {
-            db.allFavorites
-        } finally {
-            db.close()
-        }
+        return DatabaseHandler.getInstance(context.applicationContext).allFavorites
     }
 
     fun getFavoritePathsForRemote(context: Context, remoteName: String): Set<String> {
-        val db = DatabaseHandler(context.applicationContext)
-        return try {
-            db.getFavoritePathsForRemote(remoteName)
-        } finally {
-            db.close()
-        }
+        return DatabaseHandler.getInstance(context.applicationContext).getFavoritePathsForRemote(remoteName)
     }
 
     fun getAllFavoriteKeys(context: Context): Set<Pair<String, String>> {
-        val db = DatabaseHandler(context.applicationContext)
-        return try {
-            db.getAllFavoriteKeys()
-        } finally {
-            db.close()
-        }
+        return DatabaseHandler.getInstance(context.applicationContext).getAllFavoriteKeys()
     }
 
     fun isFavorite(context: Context, remoteName: String, path: String): Boolean {
-        val db = DatabaseHandler(context.applicationContext)
-        return try {
-            db.isFavorite(remoteName, path)
-        } finally {
-            db.close()
-        }
+        return DatabaseHandler.getInstance(context.applicationContext).isFavorite(remoteName, path)
     }
 
     fun addOrUpdate(context: Context, item: FavoriteItem): FavoriteItem? {
         val appCtx = context.applicationContext
         if (VaultManager.isLocked(appCtx)) return null
-        val db = DatabaseHandler(appCtx)
-        val saved = try {
-            db.upsertFavorite(item)
-        } finally {
-            db.close()
-        }
+        val saved = DatabaseHandler.getInstance(appCtx).upsertFavorite(item)
         syncVaultAsync(appCtx)
         return saved
     }
@@ -190,12 +165,7 @@ object FavoritesRepository {
     fun remove(context: Context, remoteName: String, path: String): Boolean {
         val appCtx = context.applicationContext
         if (VaultManager.isLocked(appCtx)) return false
-        val db = DatabaseHandler(appCtx)
-        val deleted = try {
-            db.deleteFavorite(remoteName, path)
-        } finally {
-            db.close()
-        }
+        val deleted = DatabaseHandler.getInstance(appCtx).deleteFavorite(remoteName, path)
         if (deleted > 0) {
             syncVaultAsync(appCtx)
         }
@@ -208,17 +178,13 @@ object FavoritesRepository {
     fun toggle(context: Context, item: FavoriteItem): Boolean {
         val appCtx = context.applicationContext
         if (VaultManager.isLocked(appCtx)) return false
-        val db = DatabaseHandler(appCtx)
-        val nowFavorited = try {
-            if (db.isFavorite(item.remoteName, item.path)) {
-                db.deleteFavorite(item.remoteName, item.path)
-                false
-            } else {
-                db.upsertFavorite(item)
-                true
-            }
-        } finally {
-            db.close()
+        val db = DatabaseHandler.getInstance(appCtx)
+        val nowFavorited = if (db.isFavorite(item.remoteName, item.path)) {
+            db.deleteFavorite(item.remoteName, item.path)
+            false
+        } else {
+            db.upsertFavorite(item)
+            true
         }
         syncVaultAsync(appCtx)
         return nowFavorited
@@ -227,12 +193,7 @@ object FavoritesRepository {
     fun removeUnavailable(context: Context, validRemoteNames: Set<String>): Int {
         val appCtx = context.applicationContext
         if (VaultManager.isLocked(appCtx)) return 0
-        val db = DatabaseHandler(appCtx)
-        val deleted = try {
-            db.deleteFavoritesByRemoteNamesNotIn(validRemoteNames)
-        } finally {
-            db.close()
-        }
+        val deleted = DatabaseHandler.getInstance(appCtx).deleteFavoritesByRemoteNamesNotIn(validRemoteNames)
         if (deleted > 0) {
             syncVaultAsync(appCtx)
         }
@@ -242,12 +203,7 @@ object FavoritesRepository {
     fun clearAll(context: Context): Int {
         val appCtx = context.applicationContext
         if (VaultManager.isLocked(appCtx)) return 0
-        val db = DatabaseHandler(appCtx)
-        val deleted = try {
-            db.clearAllFavorites()
-        } finally {
-            db.close()
-        }
+        val deleted = DatabaseHandler.getInstance(appCtx).clearAllFavorites()
         if (deleted > 0) {
             syncVaultAsync(appCtx)
         }
@@ -264,12 +220,8 @@ object FavoritesRepository {
     ) {
         val appCtx = context.applicationContext
         if (VaultManager.isLocked(appCtx)) return
-        val db = DatabaseHandler(appCtx)
-        val changed = try {
-            db.renameOrMoveFavorite(remoteName, oldPath, newPath, newName, isDir)
-        } finally {
-            db.close()
-        }
+        val changed = DatabaseHandler.getInstance(appCtx)
+            .renameOrMoveFavorite(remoteName, oldPath, newPath, newName, isDir)
         if (changed) {
             syncVaultAsync(appCtx)
         }
@@ -295,12 +247,7 @@ object FavoritesRepository {
     ) {
         val appCtx = context.applicationContext
         if (VaultManager.isLocked(appCtx)) return
-        val db = DatabaseHandler(appCtx)
-        val deleted = try {
-            db.deleteFavoritesByPath(remoteName, path, isDir)
-        } finally {
-            db.close()
-        }
+        val deleted = DatabaseHandler.getInstance(appCtx).deleteFavoritesByPath(remoteName, path, isDir)
         if (deleted > 0) {
             syncVaultAsync(appCtx)
         }
@@ -309,12 +256,7 @@ object FavoritesRepository {
     fun handleRemoteDeleted(context: Context, remoteName: String) {
         val appCtx = context.applicationContext
         if (VaultManager.isLocked(appCtx)) return
-        val db = DatabaseHandler(appCtx)
-        val deleted = try {
-            db.deleteFavoritesForRemote(remoteName)
-        } finally {
-            db.close()
-        }
+        val deleted = DatabaseHandler.getInstance(appCtx).deleteFavoritesForRemote(remoteName)
         if (deleted > 0) {
             syncVaultAsync(appCtx)
         }

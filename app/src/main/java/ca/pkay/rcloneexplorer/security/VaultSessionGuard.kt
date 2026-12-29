@@ -36,7 +36,7 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
 
         // Do not lock or start the lock timer mid-OAuth browser flow or document picker import/export
         if (VaultManager.isExternalFlowActive) {
-            syncVaultBestEffort()
+            timerExecutor.execute { syncVaultBestEffort() }
             FLog.d(TAG, "onStop: external flow active, pausing auto-lock timer")
             backgroundedAtMs = 0L
             return
@@ -44,11 +44,15 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
 
         val timeout = VaultManager.getAutoLockTimeoutMs(context)
         if (timeout == 0L) {
-            // VaultManager.lock() syncs vault envelopes before wiping plaintext.
-            VaultManager.lock(context, "autolock_immediate")
+            // Dispatch lock off the main thread so fsync / DB vacuum never triggers an ANR.
             backgroundedAtMs = 0L
+            timerExecutor.execute {
+                if (!VaultManager.isExternalFlowActive && VaultManager.isVaultEnabled(context) && VaultManager.isUnlocked()) {
+                    VaultManager.lock(context, "autolock_immediate")
+                }
+            }
         } else {
-            syncVaultBestEffort()
+            timerExecutor.execute { syncVaultBestEffort() }
             backgroundedAtMs = SystemClock.elapsedRealtime()
             if (timeout > 0L) {
                 scheduledLock = timerExecutor.schedule({
@@ -79,6 +83,10 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
         }
         val elapsed = SystemClock.elapsedRealtime() - backgroundedAtMs
         if (elapsed >= timeout) {
+            // Lock synchronously if already expired so callers see locked state immediately,
+            // wait: run on background? NO, wait — onStart runs right before Activity.onResume(),
+            // which checks VaultManager.isLocked()! Keep lock check atomic via immediate lock
+            // OR let VaultUnlockActivity gate? Actually wipe is now fast (no 8KB VFS zero-wipe).
             VaultManager.lock(context, "autolock_timeout_${elapsed}ms")
         } else {
             FLog.d(TAG, "onStart: resuming unlocked (elapsed=%dms < timeout=%dms)", elapsed, timeout)

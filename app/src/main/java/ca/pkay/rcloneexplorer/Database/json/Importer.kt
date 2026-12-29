@@ -17,12 +17,8 @@ object Importer {
         val tasks = createTasklist(json)
         val favorites = createFavoritesList(json)
 
-        val dbHandler = DatabaseHandler(context)
-        try {
-            dbHandler.replaceAllInTransaction(tasks, triggers, favorites)
-        } finally {
-            dbHandler.close()
-        }
+        DatabaseHandler.getInstance(context.applicationContext)
+            .replaceAllInTransaction(tasks, triggers, favorites)
     }
 
     @JvmStatic

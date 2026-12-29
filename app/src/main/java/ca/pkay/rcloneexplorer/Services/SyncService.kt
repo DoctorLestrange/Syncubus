@@ -33,12 +33,7 @@ class SyncService : Service() {
                 executor.execute {
                     try {
                         if (VaultManager.isLocked(appCtx)) return@execute
-                        val db = DatabaseHandler(appCtx)
-                        val task = try {
-                            db.getTask(taskId)
-                        } finally {
-                            db.close()
-                        }
+                        val task = DatabaseHandler.getInstance(appCtx).getTask(taskId)
                         if (task != null) {
                             SyncManager(appCtx).queue(task)
                         }

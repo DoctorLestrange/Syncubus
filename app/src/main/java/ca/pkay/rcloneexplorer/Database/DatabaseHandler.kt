@@ -7,6 +7,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.DATABASE_NAME
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.DATABASE_VERSION
+import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_CREATE_INDEX_FAVORITES_ADDED_AT
+import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_CREATE_INDEX_TRIGGER_TARGET
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_CREATE_TABLES_TASKS
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_CREATE_TABLE_FAVORITES
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_CREATE_TABLE_TRIGGER
@@ -22,6 +24,17 @@ import java.util.ArrayList
 class DatabaseHandler(context: Context?) :
     SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
 
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.enableWriteAheadLogging()
+        try {
+            db.rawQuery("PRAGMA busy_timeout=5000", null).use { cursor ->
+                cursor.moveToFirst()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onCreate(sqLiteDatabase: SQLiteDatabase) {
         sqLiteDatabase.execSQL(SQL_CREATE_TABLES_TASKS)
         sqLiteDatabase.execSQL(SQL_CREATE_TABLE_TRIGGER)
@@ -29,6 +42,8 @@ class DatabaseHandler(context: Context?) :
         sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_WIFI)
         sqLiteDatabase.execSQL(SQL_UPDATE_TRIGGER_ADD_TYPE)
         sqLiteDatabase.execSQL(SQL_CREATE_TABLE_FAVORITES)
+        sqLiteDatabase.execSQL(SQL_CREATE_INDEX_TRIGGER_TARGET)
+        sqLiteDatabase.execSQL(SQL_CREATE_INDEX_FAVORITES_ADDED_AT)
     }
 
     override fun onUpgrade(sqLiteDatabase: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -44,6 +59,22 @@ class DatabaseHandler(context: Context?) :
         }
         if (oldVersion < 5) {
             sqLiteDatabase.execSQL(SQL_CREATE_TABLE_FAVORITES)
+        }
+        if (oldVersion < 6) {
+            sqLiteDatabase.execSQL(SQL_CREATE_INDEX_TRIGGER_TARGET)
+            sqLiteDatabase.execSQL(SQL_CREATE_INDEX_FAVORITES_ADDED_AT)
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var instance: DatabaseHandler? = null
+
+        @JvmStatic
+        fun getInstance(context: Context): DatabaseHandler {
+            return instance ?: synchronized(this) {
+                instance ?: DatabaseHandler(context.applicationContext).also { instance = it }
+            }
         }
     }
 

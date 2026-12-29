@@ -31,7 +31,8 @@ class SyncubusApplication : Application() {
             }
 
             override fun onActivityResumed(activity: Activity) {
-                applySecureWindowFlag(activity)
+                val locked = VaultManager.isLocked(this@SyncubusApplication)
+                applySecureWindowFlag(activity, locked)
                 if (activity.isFinishing || activity.isDestroyed) {
                     return
                 }
@@ -39,7 +40,7 @@ class SyncubusApplication : Application() {
                 if (activity !is VaultUnlockActivity
                     && activity !is OnboardingActivity
                     && activity !is ShortcutServiceActivity
-                    && VaultManager.isLocked(this@SyncubusApplication)
+                    && locked
                 ) {
                     val intent = Intent(activity, VaultUnlockActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -60,21 +61,27 @@ class SyncubusApplication : Application() {
         val maxCrashBytes = 16 * 1024
         val crashFile = File(filesDir, "last_crash.txt")
         if (crashFile.exists()) {
-            try {
-                val report = crashFile.inputStream().bufferedReader(Charsets.UTF_8).use { reader ->
-                    val buf = CharArray(maxCrashBytes)
-                    val read = reader.read(buf)
-                    if (read > 0) String(buf, 0, read) else ""
+            val appCtx = applicationContext
+            Thread({
+                try {
+                    val report = crashFile.inputStream().bufferedReader(Charsets.UTF_8).use { reader ->
+                        val buf = CharArray(maxCrashBytes)
+                        val read = reader.read(buf)
+                        if (read > 0) String(buf, 0, read) else ""
+                    }
+                    android.util.Log.e("SyncubusApp", "Recovered from previous uncaught crash:\n$report")
+                    val logsEnabled = androidx.preference.PreferenceManager.getDefaultSharedPreferences(appCtx)
+                        .getBoolean(appCtx.getString(R.string.pref_key_logs), false)
+                    if (logsEnabled) {
+                        Log2File(appCtx).log("CRASH:\n$report")
+                    }
+                    SyncLog.error(appCtx, "Crash recovered", report.take(4000))
+                    crashFile.delete()
+                } catch (_: Exception) {
                 }
-                android.util.Log.e("SyncubusApp", "Recovered from previous uncaught crash:\n$report")
-                val logsEnabled = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
-                    .getBoolean(getString(R.string.pref_key_logs), false)
-                if (logsEnabled) {
-                    Log2File(this).log("CRASH:\n$report")
-                }
-                SyncLog.error(this, "Crash recovered", report.take(4000))
-                crashFile.delete()
-            } catch (_: Exception) {
+            }, "crash-log-recovery").apply {
+                isDaemon = true
+                start()
             }
         }
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
@@ -89,8 +96,8 @@ class SyncubusApplication : Application() {
         }
     }
 
-    private fun applySecureWindowFlag(activity: Activity) {
-        if (activity is VaultUnlockActivity || VaultManager.isFlagSecureEnabled(this) || VaultManager.isLocked(this)) {
+    private fun applySecureWindowFlag(activity: Activity, locked: Boolean = VaultManager.isLocked(this)) {
+        if (activity is VaultUnlockActivity || VaultManager.isFlagSecureEnabled(this) || locked) {
             activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)

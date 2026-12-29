@@ -11,6 +11,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 
 object SyncLog {
@@ -58,21 +59,26 @@ object SyncLog {
         val log = File(c.filesDir.path, "sync.log")
         try {
             if (log.exists() && log.length() > MAX_LOG_BYTES) {
-                val lines = log.readLines(StandardCharsets.UTF_8).filter { it.isNotBlank() }
-                val kept = ArrayDeque<String>()
-                var bytes = 0L
-                for (i in lines.indices.reversed()) {
-                    val line = lines[i]
-                    val lineBytes = line.toByteArray(StandardCharsets.UTF_8).size + 1L
-                    if (bytes + lineBytes > RETAIN_TARGET_BYTES && kept.isNotEmpty()) break
-                    kept.addFirst(line)
-                    bytes += lineBytes
-                }
-                BufferedWriter(OutputStreamWriter(FileOutputStream(log, false), StandardCharsets.UTF_8)).use { writer ->
-                    for (line in kept) {
-                        writer.write(line)
-                        writer.newLine()
+                val tailBytes = RandomAccessFile(log, "r").use { raf ->
+                    val len = raf.length()
+                    val start = (len - RETAIN_TARGET_BYTES).coerceAtLeast(0L)
+                    raf.seek(start)
+                    val buf = ByteArray((len - start).toInt())
+                    raf.readFully(buf)
+                    // Drop partial first line if we started mid-file.
+                    if (start > 0L) {
+                        val firstNl = buf.indexOf('\n'.code.toByte())
+                        if (firstNl >= 0 && firstNl + 1 < buf.size) {
+                            buf.copyOfRange(firstNl + 1, buf.size)
+                        } else {
+                            ByteArray(0)
+                        }
+                    } else {
+                        buf
                     }
+                }
+                FileOutputStream(log, false).use { fos ->
+                    fos.write(tailBytes)
                 }
             }
             BufferedWriter(OutputStreamWriter(FileOutputStream(log, true), StandardCharsets.UTF_8)).use { writer ->

@@ -9,7 +9,7 @@ class DatabaseInfo {
     companion object {
 
         // If you change the database schema, you must increment the database version.
-        const val DATABASE_VERSION = 5
+        const val DATABASE_VERSION = 6
         const val DATABASE_NAME = "rcloneExplorer.db"
 
 
@@ -47,6 +47,12 @@ class DatabaseInfo {
                 FavoriteItem.COLUMN_NAME_START_AT_ROOT + " INTEGER," +
                 FavoriteItem.COLUMN_NAME_ADDED_AT + " INTEGER," +
                 "UNIQUE(" + FavoriteItem.COLUMN_NAME_REMOTE_NAME + ", " + FavoriteItem.COLUMN_NAME_PATH + "))"
+
+        val SQL_CREATE_INDEX_TRIGGER_TARGET =
+            "CREATE INDEX IF NOT EXISTS idx_trigger_target ON ${Trigger.TABLE_NAME} (${Trigger.COLUMN_NAME_TARGET})"
+
+        val SQL_CREATE_INDEX_FAVORITES_ADDED_AT =
+            "CREATE INDEX IF NOT EXISTS idx_favorites_added_at ON ${FavoriteItem.TABLE_NAME} (${FavoriteItem.COLUMN_NAME_ADDED_AT} DESC)"
 
     }
 }

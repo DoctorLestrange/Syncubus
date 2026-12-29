@@ -259,7 +259,7 @@ object VaultCrypto {
             val length = file.length()
             if (length > 0) {
                 RandomAccessFile(file, "rw").use { raf ->
-                    val zeros = ByteArray(8192)
+                    val zeros = ByteArray(64 * 1024)
                     var remaining = length
                     raf.seek(0)
                     while (remaining > 0) {

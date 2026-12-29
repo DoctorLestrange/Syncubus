@@ -44,12 +44,7 @@ class TriggerReciever : BroadcastReceiver() {
                     )
                     return@Thread
                 }
-                val db = DatabaseHandler(appCtx)
-                val trigger = try {
-                    db.getTrigger(id)
-                } finally {
-                    db.close()
-                }
+                val trigger = DatabaseHandler.getInstance(appCtx).getTrigger(id)
                 if (trigger != null) {
                     val triggerService = TriggerService(appCtx)
                     triggerService.startTask(trigger)

@@ -1,35 +1,32 @@
 package ca.pkay.rcloneexplorer
 
-import android.annotation.SuppressLint
 import android.content.Context
 import ca.pkay.rcloneexplorer.util.FLog
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
-class Log2File(private val context: Context) {
+class Log2File(context: Context) {
+    private val appContext: Context = context.applicationContext
 
     fun log(message: String) {
-        val path = context.getExternalFilesDir("logs") ?: File(context.filesDir, "logs")
-        if (!path.exists()) {
-            path.mkdirs()
-        }
-        val logFile = File(path, "log.txt")
-
-        clearLogsIfTooBig(logFile)
-
-        @SuppressLint("SimpleDateFormat")
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss")
-        val currentDateTime = dateFormat.format(Date())
-        val logMessage = "$currentDateTime - $message\n"
-
+        val timestampMs = System.currentTimeMillis()
         executor.execute {
             try {
+                val path = resolveLogDir(appContext)
+                if (!path.exists()) {
+                    path.mkdirs()
+                }
+                val logFile = File(path, "log.txt")
+                clearLogsIfTooBig(logFile)
+                val logMessage = "${dateFormat.format(Date(timestampMs))} - $message\n"
                 FileOutputStream(logFile, true).use { stream ->
-                    stream.write(logMessage.toByteArray())
+                    stream.write(logMessage.toByteArray(StandardCharsets.UTF_8))
                 }
             } catch (e: IOException) {
                 FLog.e(TAG, "Could not write log file", e)
@@ -46,6 +43,17 @@ class Log2File(private val context: Context) {
 
     companion object {
         private const val TAG = "Log2File"
-        private val executor = Executors.newSingleThreadExecutor()
+        private val executor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "log2file-writer").apply { isDaemon = true }
+        }
+        // Only accessed on the single-thread executor above.
+        private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+
+        @Volatile
+        private var cachedDir: File? = null
+
+        private fun resolveLogDir(appCtx: Context): File =
+            cachedDir ?: (appCtx.getExternalFilesDir("logs") ?: File(appCtx.filesDir, "logs"))
+                .also { cachedDir = it }
     }
 }

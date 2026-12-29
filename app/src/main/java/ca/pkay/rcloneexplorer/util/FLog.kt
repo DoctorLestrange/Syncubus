@@ -57,9 +57,8 @@ object FLog {
 
     @JvmStatic
     fun e(tag: String, message: String, e: Throwable?, vararg args: Any?) {
-        val formatted = applyFormatting(message, args)
         if (isLoggable(tag, Log.ERROR)) {
-            Log.e(tag, formatted, e)
+            Log.e(tag, applyFormatting(message, args), e)
         }
     }
 

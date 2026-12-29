@@ -27,20 +27,15 @@ import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import java.util.Calendar
 
 class TriggerService() : Service() {
-    private lateinit var dbHandler: DatabaseHandler
     private lateinit var serviceContext: Context
 
     constructor(context: Context) : this() {
-        this.dbHandler = DatabaseHandler(context)
-        this.serviceContext = context
+        this.serviceContext = context.applicationContext
     }
 
     fun queueTrigger() {
-        val triggers = try {
-            dbHandler.allTrigger
-        } finally {
-            dbHandler.close()
-        }
+        if (VaultManager.isLocked(serviceContext)) return
+        val triggers = DatabaseHandler.getInstance(serviceContext).allTrigger
         for (t in triggers) {
             queueSingleTrigger(t)
         }
@@ -153,7 +148,6 @@ class TriggerService() : Service() {
             return START_NOT_STICKY
         }
         val id = intent.getLongExtra(TRIGGER_ID, -1L)
-        dbHandler = DatabaseHandler(baseContext)
         serviceContext = baseContext
 
         if (VaultManager.isLocked(serviceContext)) {
@@ -171,11 +165,7 @@ class TriggerService() : Service() {
             return START_NOT_STICKY
         }
 
-        val t = try {
-            dbHandler.getTrigger(id)
-        } finally {
-            dbHandler.close()
-        }
+        val t = DatabaseHandler.getInstance(serviceContext).getTrigger(id)
         if (t == null) {
             @Suppress("DEPRECATION")
             stopForeground(true)
