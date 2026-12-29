@@ -5,24 +5,21 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.fragment.app.Fragment
-import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.R
-import com.google.android.material.color.DynamicColors
 import es.dmoral.toasty.Toasty
 
 object ActivityHelper {
     private const val TAG = "ActivityHelper"
 
-    const val FOLLOW_SYSTEM = 0
-    const val DARK = 1
-    const val LIGHT = 2
-    const val PREF_DYNAMIC_COLORS = "pref_dynamic_colors"
+    const val FOLLOW_SYSTEM = ThemeEngine.MODE_FOLLOW_SYSTEM
+    const val DARK = ThemeEngine.MODE_DARK
+    const val LIGHT = ThemeEngine.MODE_LIGHT
+    const val AMOLED = ThemeEngine.MODE_AMOLED
+    const val PREF_DYNAMIC_COLORS = ThemeEngine.PREF_DYNAMIC_COLORS
 
     @JvmStatic
     @SuppressLint("CheckResult")
@@ -101,37 +98,14 @@ object ActivityHelper {
 
     @JvmStatic
     fun applyTheme(activity: Activity) {
-        applyDarkMode(activity)
-        if (PreferenceManager.getDefaultSharedPreferences(activity).getBoolean(PREF_DYNAMIC_COLORS, false)) {
-            DynamicColors.applyToActivityIfAvailable(activity)
-        }
+        ThemeEngine.applyTheme(activity)
     }
 
     @JvmStatic
-    fun isDarkTheme(context: Context): Boolean {
-        val mode = PreferenceManager.getDefaultSharedPreferences(context)
-            .getString(context.getString(R.string.pref_key_theme), FOLLOW_SYSTEM.toString())
-        return when (mode) {
-            LIGHT.toString() -> false
-            DARK.toString() -> true
-            else -> {
-                val config = context.applicationContext.resources.configuration
-                when (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) {
-                    Configuration.UI_MODE_NIGHT_YES -> true
-                    else -> false
-                }
-            }
-        }
-    }
+    fun isDarkTheme(context: Context): Boolean = ThemeEngine.isDarkTheme(context)
 
     @JvmStatic
     fun applyDarkMode(activity: Activity) {
-        val mode = PreferenceManager.getDefaultSharedPreferences(activity)
-            .getString(activity.getString(R.string.pref_key_theme), FOLLOW_SYSTEM.toString())
-        when (mode) {
-            LIGHT.toString() -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
-            DARK.toString() -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
-            else -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
-        }
+        ThemeEngine.applyNightMode(activity)
     }
 }

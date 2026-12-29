@@ -81,4 +81,16 @@
 
     <color name="dividerColor">@color/md_theme_light_outline</color>
     <color name="fabOverlayColor">@color/md_theme_light_primary</color>
+
+    <!-- Pure black AMOLED palette tokens -->
+    <color name="amoled_black">#000000</color>
+    <color name="amoled_surface_container_low">#050506</color>
+    <color name="amoled_surface_container">#0A0A0C</color>
+    <color name="amoled_surface_variant">#0C0C0E</color>
+    <color name="amoled_surface_container_high">#111114</color>
+    <color name="amoled_surface_container_highest">#18181C</color>
+    <color name="amoled_outline">#26262A</color>
+    <color name="amoled_outline_variant">#1C1C20</color>
+    <color name="amoled_on_surface">#F0F0F2</color>
+    <color name="amoled_on_surface_variant">#A0A4AE</color>
 </resources>

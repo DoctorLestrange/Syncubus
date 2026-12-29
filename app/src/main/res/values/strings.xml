@@ -715,8 +715,32 @@
     <string name="vault_biometric_unlock_required">Unlock the vault with your master password before changing biometric settings.</string>
 
     <!-- Theme -->
-    <string name="pref_dynamic_colors_title">Dynamic Colors (Material You)</string>
-    <string name="pref_dynamic_colors_summary">Use wallpaper colors on Android 12+ instead of the default neutral Syncubus theme</string>
+    <string name="amoled_theme">AMOLED</string>
+    <string name="pref_category_appearance">Appearance</string>
+    <string name="pref_category_display">Display</string>
+    <string name="pref_dynamic_colors_title">Material You (Dynamic Colors)</string>
+    <string name="pref_dynamic_colors_summary">Use wallpaper colors on Android 12+ (accent colors are disabled)</string>
+    <string name="pref_dynamic_colors_summary_on">Active — using wallpaper colors (accent colors disabled)</string>
+    <string name="pref_material_you_mode_title">Material You mode</string>
+    <string name="pref_amoled_in_auto_title">AMOLED for dark system theme</string>
+    <string name="pref_amoled_in_auto_summary">Use pure black background when following system dark mode</string>
+    <string name="pref_accent_color_title">Accent color</string>
+    <string name="pref_accent_picker_title">Choose accent color</string>
+    <string name="pref_accent_reset">Reset to default</string>
+    <string name="theme_preview_label">Live preview</string>
+    <string name="theme_preview_mode_material_you">Material You · %1$s</string>
+    <string name="theme_preview_mode_accent">%1$s · %2$s</string>
+    <string name="theme_preview_auto_suffix">Auto (%1$s)</string>
+    <string name="accent_slate_teal">Slate Teal</string>
+    <string name="accent_ocean_blue">Ocean Blue</string>
+    <string name="accent_emerald">Emerald</string>
+    <string name="accent_indigo">Indigo</string>
+    <string name="accent_violet">Violet</string>
+    <string name="accent_rose">Rose</string>
+    <string name="accent_amber">Amber</string>
+    <string name="accent_coral">Coral</string>
+    <string name="accent_sky">Sky</string>
+    <string name="accent_graphite">Graphite</string>
 
     <!-- Config Import Feedback -->
     <string name="import_config_empty_warning">Config imported, but no remotes were found in it.</string>

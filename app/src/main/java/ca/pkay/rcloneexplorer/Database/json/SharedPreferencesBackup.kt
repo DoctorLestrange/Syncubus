@@ -6,6 +6,7 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.ActivityHelper.DARK
 import ca.pkay.rcloneexplorer.util.ActivityHelper.FOLLOW_SYSTEM
 import ca.pkay.rcloneexplorer.util.ActivityHelper.LIGHT
+import ca.pkay.rcloneexplorer.util.ThemeEngine
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -43,6 +44,16 @@ object SharedPreferencesBackup {
             context.getString(R.string.pref_key_theme),
             oldTheme.toString()
         )
+        val amoledInAuto = sharedPreferences.getBoolean(ThemeEngine.PREF_AMOLED_IN_AUTO, false)
+        val useDynamicColors = sharedPreferences.getBoolean(ThemeEngine.PREF_DYNAMIC_COLORS, false)
+        val materialYouMode = sharedPreferences.getString(
+            ThemeEngine.PREF_MATERIAL_YOU_MODE,
+            ThemeEngine.MaterialYouMode.DARK.prefValue
+        )
+        val accentColor = sharedPreferences.getString(
+            ThemeEngine.PREF_ACCENT_COLOR,
+            ThemeEngine.AccentPalette.DEFAULT.prefValue
+        )
         val isWrapFilenames = sharedPreferences.getBoolean(context.getString(R.string.pref_key_wrap_filenames), true)
         val appUpdates = sharedPreferences.getBoolean(context.getString(R.string.pref_key_app_updates), false)
         val useLogs = sharedPreferences.getBoolean(context.getString(R.string.pref_key_logs), false)
@@ -61,6 +72,10 @@ object SharedPreferencesBackup {
             put("vcpDeclareLocal", vcpDeclareLocal)
             put("vcpGrantAll", vcpGrantAll)
             put("isDarkTheme", newTheme)
+            put("amoledInAuto", amoledInAuto)
+            put("useDynamicColors", useDynamicColors)
+            put("materialYouMode", materialYouMode)
+            put("accentColor", accentColor)
             put("isWrapFilenames", isWrapFilenames)
             put("appUpdates", appUpdates)
             put("useLogs", useLogs)
@@ -155,7 +170,34 @@ object SharedPreferencesBackup {
                 is Number -> darkTheme.toInt()
                 else -> FOLLOW_SYSTEM
             }
-            editor.putString(context.getString(R.string.pref_key_theme), valueForTheme.toString())
+            val safeTheme = if (valueForTheme in 0..3) valueForTheme else FOLLOW_SYSTEM
+            editor.putString(context.getString(R.string.pref_key_theme), safeTheme.toString())
+        }
+        if (jsonObject.has("amoledInAuto")) {
+            editor.putBoolean(
+                ThemeEngine.PREF_AMOLED_IN_AUTO,
+                jsonObject.optBoolean("amoledInAuto", false)
+            )
+        }
+        if (jsonObject.has("useDynamicColors")) {
+            editor.putBoolean(
+                ThemeEngine.PREF_DYNAMIC_COLORS,
+                jsonObject.optBoolean("useDynamicColors", false)
+            )
+        }
+        if (jsonObject.has("materialYouMode")) {
+            val raw = jsonObject.optString("materialYouMode", "")
+            val valid = ThemeEngine.MaterialYouMode.entries.firstOrNull { it.prefValue == raw }
+            if (valid != null) {
+                editor.putString(ThemeEngine.PREF_MATERIAL_YOU_MODE, valid.prefValue)
+            }
+        }
+        if (jsonObject.has("accentColor")) {
+            val raw = jsonObject.optString("accentColor", "")
+            val valid = ThemeEngine.AccentPalette.entries.firstOrNull { it.prefValue == raw }
+            if (valid != null) {
+                editor.putString(ThemeEngine.PREF_ACCENT_COLOR, valid.prefValue)
+            }
         }
 
         if (jsonObject.has("isWrapFilenames")) {

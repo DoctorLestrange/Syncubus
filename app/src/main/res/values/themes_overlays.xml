@@ -1,0 +1,194 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Pure black AMOLED neutral surface overlay (preserves whichever accent or Material You palette is active) -->
+    <style name="ThemeOverlay.Syncubus.Amoled" parent="">
+        <item name="android:colorBackground">@color/amoled_black</item>
+        <item name="android:windowBackground">@color/amoled_black</item>
+        <item name="colorOnBackground">@color/amoled_on_surface</item>
+        <item name="colorSurface">@color/amoled_black</item>
+        <item name="colorOnSurface">@color/amoled_on_surface</item>
+        <item name="colorSurfaceVariant">@color/amoled_surface_variant</item>
+        <item name="colorOnSurfaceVariant">@color/amoled_on_surface_variant</item>
+        <item name="colorSurfaceContainerLowest">@color/amoled_black</item>
+        <item name="colorSurfaceContainerLow">@color/amoled_surface_container_low</item>
+        <item name="colorSurfaceContainer">@color/amoled_surface_container</item>
+        <item name="colorSurfaceContainerHigh">@color/amoled_surface_container_high</item>
+        <item name="colorSurfaceContainerHighest">@color/amoled_surface_container_highest</item>
+        <item name="colorOutline">@color/amoled_outline</item>
+        <item name="colorOutlineVariant">@color/amoled_outline_variant</item>
+        <item name="android:statusBarColor">@color/amoled_black</item>
+        <item name="android:navigationBarColor">@color/amoled_black</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <!-- Light Accent Color Overlays (neutral backgrounds remain untouched) -->
+    <style name="ThemeOverlay.Syncubus.Accent.SlateTeal" parent="">
+        <item name="colorPrimary">#0E7490</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#D7EFF4</item>
+        <item name="colorOnPrimaryContainer">#083344</item>
+        <item name="colorSecondary">#475569</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#E2E8F0</item>
+        <item name="colorOnSecondaryContainer">#1E293B</item>
+        <item name="colorTertiary">#0F766E</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#CCFBF1</item>
+        <item name="colorOnTertiaryContainer">#134E4A</item>
+        <item name="colorPrimaryInverse">#67C7D6</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+    </style>
+
+    <style name="ThemeOverlay.Syncubus.Accent.OceanBlue" parent="">
+        <item name="colorPrimary">#1D4ED8</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#DBEAFE</item>
+        <item name="colorOnPrimaryContainer">#1E3A8A</item>
+        <item name="colorSecondary">#475569</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#E2E8F0</item>
+        <item name="colorOnSecondaryContainer">#1E293B</item>
+        <item name="colorTertiary">#0369A1</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#E0F2FE</item>
+        <item name="colorOnTertiaryContainer">#0C4A6E</item>
+        <item name="colorPrimaryInverse">#8AB4F8</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+    </style>
+
+    <style name="ThemeOverlay.Syncubus.Accent.Emerald" parent="">
+        <item name="colorPrimary">#047857</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#D1FAE5</item>
+        <item name="colorOnPrimaryContainer">#064E3B</item>
+        <item name="colorSecondary">#475569</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#E2E8F0</item>
+        <item name="colorOnSecondaryContainer">#1E293B</item>
+        <item name="colorTertiary">#0F766E</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#CCFBF1</item>
+        <item name="colorOnTertiaryContainer">#134E4A</item>
+        <item name="colorPrimaryInverse">#6EE7B7</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+    </style>
+
+    <style name="ThemeOverlay.Syncubus.Accent.Indigo" parent="">
+        <item name="colorPrimary">#4338CA</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#E0E7FF</item>
+        <item name="colorOnPrimaryContainer">#312E81</item>
+        <item name="colorSecondary">#475569</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#E2E8F0</item>
+        <item name="colorOnSecondaryContainer">#1E293B</item>
+        <item name="colorTertiary">#0369A1</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#E0F2FE</item>
+        <item name="colorOnTertiaryContainer">#0C4A6E</item>
+        <item name="colorPrimaryInverse">#A5B4FC</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+    </style>
+
+    <style name="ThemeOverlay.Syncubus.Accent.Violet" parent="">
+        <item name="colorPrimary">#7C3AED</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#EDE9FE</item>
+        <item name="colorOnPrimaryContainer">#4C1D95</item>
+        <item name="colorSecondary">#475569</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#E2E8F0</item>
+        <item name="colorOnSecondaryContainer">#1E293B</item>
+        <item name="colorTertiary">#9333EA</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#F3E8FF</item>
+        <item name="colorOnTertiaryContainer">#581C87</item>
+        <item name="colorPrimaryInverse">#C4B5FD</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+    </style>
+
+    <style name="ThemeOverlay.Syncubus.Accent.Rose" parent="">
+        <item name="colorPrimary">#BE123C</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#FFE4E6</item>
+        <item name="colorOnPrimaryContainer">#881337</item>
+        <item name="colorSecondary">#475569</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#E2E8F0</item>
+        <item name="colorOnSecondaryContainer">#1E293B</item>
+        <item name="colorTertiary">#B45309</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#FEF3C7</item>
+        <item name="colorOnTertiaryContainer">#78350F</item>
+        <item name="colorPrimaryInverse">#FDA4AF</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+    </style>
+
+    <style name="ThemeOverlay.Syncubus.Accent.Amber" parent="">
+        <item name="colorPrimary">#B45309</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#FEF3C7</item>
+        <item name="colorOnPrimaryContainer">#78350F</item>
+        <item name="colorSecondary">#57534E</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#E7E5E4</item>
+        <item name="colorOnSecondaryContainer">#292524</item>
+        <item name="colorTertiary">#C2410C</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#FFEDD5</item>
+        <item name="colorOnTertiaryContainer">#7C2D12</item>
+        <item name="colorPrimaryInverse">#FCD34D</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+    </style>
+
+    <style name="ThemeOverlay.Syncubus.Accent.Coral" parent="">
+        <item name="colorPrimary">#C2410C</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#FFEDD5</item>
+        <item name="colorOnPrimaryContainer">#7C2D12</item>
+        <item name="colorSecondary">#57534E</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#E7E5E4</item>
+        <item name="colorOnSecondaryContainer">#292524</item>
+        <item name="colorTertiary">#B45309</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#FEF3C7</item>
+        <item name="colorOnTertiaryContainer">#78350F</item>
+        <item name="colorPrimaryInverse">#FDBA74</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+    </style>
+
+    <style name="ThemeOverlay.Syncubus.Accent.Sky" parent="">
+        <item name="colorPrimary">#0369A1</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#E0F2FE</item>
+        <item name="colorOnPrimaryContainer">#0C4A6E</item>
+        <item name="colorSecondary">#475569</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#E2E8F0</item>
+        <item name="colorOnSecondaryContainer">#1E293B</item>
+        <item name="colorTertiary">#0E7490</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#CFFAFE</item>
+        <item name="colorOnTertiaryContainer">#164E63</item>
+        <item name="colorPrimaryInverse">#7DD3FC</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+    </style>
+
+    <style name="ThemeOverlay.Syncubus.Accent.Graphite" parent="">
+        <item name="colorPrimary">#334155</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#E2E8F0</item>
+        <item name="colorOnPrimaryContainer">#0F172A</item>
+        <item name="colorSecondary">#52525B</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#E4E4E7</item>
+        <item name="colorOnSecondaryContainer">#18181B</item>
+        <item name="colorTertiary">#475569</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#F1F5F9</item>
+        <item name="colorOnTertiaryContainer">#1E293B</item>
+        <item name="colorPrimaryInverse">#CBD5E1</item>
+        <item name="colorAccent">?attr/colorPrimary</item>
+    </style>
+</resources>
