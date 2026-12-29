@@ -46,10 +46,12 @@ class UpdateWorker(private var mContext: Context, workerParams: WorkerParameters
 
         private val jsonMapper = ObjectMapper()
 
-        private val httpClient: OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .build()
+        private val httpClient: OkHttpClient by lazy {
+            ca.pkay.rcloneexplorer.util.SharedHttpClient.base.newBuilder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .build()
+        }
 
         @JvmStatic
         fun getChangelog(context: Context): String {

@@ -61,31 +61,40 @@ abstract class WorkerNotification(var mContext: Context) {
 
     companion object {
         const val CANCEL_ID_NOTSET = "CANCEL_ID_NOTSET"
+        private val discardDone = java.util.concurrent.atomic.AtomicBoolean(false)
+        private val initializedChannels = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     }
 
 
 
     private var mCancelUnsetId: UUID = UUID.randomUUID()
     private var mCancelId: UUID = mCancelUnsetId
+    private var cachedCancelIntent: PendingIntent? = null
 
 
     fun generateChannels() {
-        DiscardChannels.discard(mContext)
-        GenericSyncNotification(mContext).setNotificationChannel(
+        if (discardDone.compareAndSet(false, true)) {
+            DiscardChannels.discard(mContext)
+        }
+        if (initializedChannels.putIfAbsent(CHANNEL_ID, java.lang.Boolean.TRUE) != null) {
+            return
+        }
+        val helper = GenericSyncNotification(mContext)
+        helper.setNotificationChannel(
                 CHANNEL_ID,
                 channel_ongoing_title,
                 channel_ongoing_description,
                 GROUP_ID,
                 GROUP_DESCRIPTION
         )
-        GenericSyncNotification(mContext).setNotificationChannel(
+        helper.setNotificationChannel(
                 CHANNEL_SUCCESS_ID,
                 channel_success_title,
                 channel_success_description,
                 GROUP_ID,
                 GROUP_DESCRIPTION
         )
-        GenericSyncNotification(mContext).setNotificationChannel(
+        helper.setNotificationChannel(
                 CHANNEL_FAIL_ID,
                 channel_failed_title,
                 channel_failed_description,
@@ -96,7 +105,10 @@ abstract class WorkerNotification(var mContext: Context) {
 
 
     fun setCancelId(id: UUID) {
-        mCancelId = id
+        if (mCancelId != id) {
+            mCancelId = id
+            cachedCancelIntent = null
+        }
     }
 
     fun showFailedNotification(
@@ -206,9 +218,9 @@ abstract class WorkerNotification(var mContext: Context) {
         )
 
         if (mCancelId != mCancelUnsetId) {
-
-            val intent = WorkManager.getInstance(mContext)
-                    .createCancelPendingIntent(mCancelId)
+            val intent = cachedCancelIntent ?: WorkManager.getInstance(mContext)
+                .createCancelPendingIntent(mCancelId)
+                .also { cachedCancelIntent = it }
 
             builder.clearActions()
             builder.addAction(

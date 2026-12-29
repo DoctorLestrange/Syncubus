@@ -46,7 +46,9 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         const val TASK_ID = "TASK_ID"
         const val TASK_EPHEMERAL = "TASK_EPHEMERAL"
         private const val TAG = "SyncWorker"
+        private const val MIN_PROGRESS_NOTIFY_INTERVAL_MS = 750L
         private val completionNotificationSeq = AtomicInteger(100_000)
+        private val channelsInitialized = java.util.concurrent.atomic.AtomicBoolean(false)
 
         //those Extras do not follow the above schema, because they are exposed to external applications
         //That means shorter values make it easier to use. There is no other technical reason
@@ -65,7 +67,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     }
 
     // Objects
-    private var mRclone = Rclone(mContext)
+    private val mRclone by lazy { Rclone(mContext) }
     private var mNotificationManager = SyncServiceNotifications(mContext)
     private val mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext)
 
@@ -125,12 +127,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
         if (inputData.keyValueMap.containsKey(TASK_ID)) {
             val id = inputData.getLong(TASK_ID, -1)
-            val db = DatabaseHandler(mContext)
-            ephemeralTask = try {
-                db.getTask(id)
-            } finally {
-                db.close()
-            }
+            ephemeralTask = DatabaseHandler.getInstance(mContext).getTask(id)
         }
 
         if(inputData.keyValueMap.containsKey(TASK_EPHEMERAL)){
@@ -163,9 +160,10 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
     override fun onStopped() {
         super.onStopped()
+        failureReason = FAILURE_REASON.CANCELLED
+        sRcloneProcess?.destroy()
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_sync_cancelled))
         SyncLog.info(mContext, mTitle, statusObject.toString())
-        failureReason = FAILURE_REASON.CANCELLED
         finishWork()
     }
 
@@ -238,6 +236,8 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                 isDaemon = true
                 start()
             }
+            var lastNotifyMs = 0L
+            var lastNotifiedPercent = -1
             try {
                 BufferedReader(InputStreamReader(localProcessReference.errorStream)).use { reader ->
                     val iterator = reader.lineSequence().iterator()
@@ -246,22 +246,31 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                         try {
                             val logline = JSONObject(line)
                             val level = logline.optString("level")
+                            val hasStats = logline.has("stats")
                             if (level == "error") {
                                 if (sIsLoggingEnabled) {
                                     log2File?.log(line)
                                 }
                                 statusObject.parseLoglineToStatusObject(logline)
-                            } else if (level == "warning" || level == "notice" || logline.has("stats")) {
+                            } else if (hasStats) {
                                 statusObject.parseLoglineToStatusObject(logline)
                             }
 
-                            updateForegroundNotification(mNotificationManager.updateSyncNotification(
-                                title,
-                                statusObject.notificationContent,
-                                statusObject.notificationBigText,
-                                statusObject.notificationPercent,
-                                ongoingNotificationID
-                            ))
+                            if (hasStats) {
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                val pct = statusObject.notificationPercent
+                                if (now - lastNotifyMs >= MIN_PROGRESS_NOTIFY_INTERVAL_MS || (pct == 100 && lastNotifiedPercent != 100)) {
+                                    lastNotifyMs = now
+                                    lastNotifiedPercent = pct
+                                    updateForegroundNotification(mNotificationManager.updateSyncNotification(
+                                        title,
+                                        statusObject.notificationContent,
+                                        statusObject.notificationBigText,
+                                        pct,
+                                        ongoingNotificationID
+                                    ))
+                                }
+                            }
                         } catch (e: JSONException) {
                             FLog.e(TAG, "SyncService-Error: the offending line: $line")
                         }
@@ -434,36 +443,38 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     }
 
     private fun prepareNotifications() {
-
-        GenericSyncNotification(mContext).setNotificationChannel(
+        if (!channelsInitialized.compareAndSet(false, true)) {
+            return
+        }
+        val helper = GenericSyncNotification(mContext)
+        helper.setNotificationChannel(
                 SyncServiceNotifications.CHANNEL_ID,
                 getString(R.string.sync_service_notification_channel_title),
                 getString(R.string.sync_service_notification_channel_description),
                 GROUP_ID,
                 getString(R.string.sync_service_notification_group)
         )
-        GenericSyncNotification(mContext).setNotificationChannel(
+        helper.setNotificationChannel(
             SyncServiceNotifications.CHANNEL_SUCCESS_ID,
             getString(R.string.sync_service_notification_channel_success_title),
             getString(R.string.sync_service_notification_channel_success_description),
                 GROUP_ID,
                 getString(R.string.sync_service_notification_group)
         )
-        GenericSyncNotification(mContext).setNotificationChannel(
+        helper.setNotificationChannel(
             SyncServiceNotifications.CHANNEL_FAIL_ID,
             getString(R.string.sync_service_notification_channel_fail_title),
             getString(R.string.sync_service_notification_channel_fail_description),
                 GROUP_ID,
                 getString(R.string.sync_service_notification_group)
         )
-        GenericSyncNotification(mContext).setNotificationChannel(
+        helper.setNotificationChannel(
             ReportNotifications.CHANNEL_REPORT_ID,
             getString(R.string.sync_service_notification_channel_report_title),
             getString(R.string.sync_service_notification_channel_report_description),
                 GROUP_ID,
                 getString(R.string.sync_service_notification_group)
         )
-
     }
 
     private fun sendUploadFinishedBroadcast(remote: String, path: String?) {

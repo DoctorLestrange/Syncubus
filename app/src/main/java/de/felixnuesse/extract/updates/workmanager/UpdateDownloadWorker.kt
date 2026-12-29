@@ -38,18 +38,50 @@ class UpdateDownloadWorker(
 
         private const val MAX_REDIRECTS = 5
         private const val MAX_CHECKSUM_FILE_BYTES = 1024 * 1024L
+        private val WHITESPACE_REGEX = Regex("\\s+")
+        private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
+        private val APK_NAME_REGEX = Regex("^[A-Za-z0-9._-]+\\.apk$")
+        private val HEX_CHARS = "0123456789abcdef".toCharArray()
         private val ALLOWED_HOSTS = setOf(
             "github.com",
             "objects.githubusercontent.com",
             "release-assets.githubusercontent.com"
         )
 
-        private val httpClient: OkHttpClient = OkHttpClient.Builder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .build()
+        private val httpClient: OkHttpClient by lazy {
+            ca.pkay.rcloneexplorer.util.SharedHttpClient.base.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .build()
+        }
+
+        internal fun toHex(bytes: ByteArray): String {
+            val out = CharArray(bytes.size * 2)
+            for (i in bytes.indices) {
+                val v = bytes[i].toInt() and 0xFF
+                out[i * 2] = HEX_CHARS[v ushr 4]
+                out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+            }
+            return String(out)
+        }
+
+        internal fun readUtf8Capped(input: java.io.InputStream, maxBytes: Long): String {
+            val buffer = ByteArray(8 * 1024)
+            val out = java.io.ByteArrayOutputStream()
+            var total = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) {
+                    throw IOException("Checksum file unexpectedly large: >$maxBytes bytes")
+                }
+                out.write(buffer, 0, read)
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
 
         internal fun isAllowedDownloadUrl(rawUrl: String): Boolean {
             val url = rawUrl.toHttpUrlOrNull() ?: return false
@@ -60,11 +92,11 @@ class UpdateDownloadWorker(
             for (rawLine in checksumsContent.lineSequence()) {
                 val line = rawLine.trim()
                 if (line.isEmpty() || line.startsWith("#")) continue
-                val parts = line.split(Regex("\\s+"), limit = 2)
+                val parts = line.split(WHITESPACE_REGEX, limit = 2)
                 if (parts.size < 2) continue
                 val hash = parts[0].lowercase()
                 val fileName = parts[1].trim().removePrefix("*").removePrefix("./")
-                if (fileName == targetFileName && hash.matches(Regex("^[0-9a-f]{64}$"))) {
+                if (fileName == targetFileName && hash.matches(SHA256_REGEX)) {
                     return hash
                 }
             }
@@ -80,7 +112,7 @@ class UpdateDownloadWorker(
 
         val notifier = AppUpdateNotification(appContext)
         if (version.isEmpty() || apkName.isEmpty() ||
-            !apkName.matches(Regex("^[A-Za-z0-9._-]+\\.apk$")) ||
+            !apkName.matches(APK_NAME_REGEX) ||
             !isAllowedDownloadUrl(apkUrl) ||
             !isAllowedDownloadUrl(checksumsUrl)
         ) {
@@ -111,11 +143,14 @@ class UpdateDownloadWorker(
                 if (!resp.isSuccessful) {
                     throw IOException("Checksum file HTTP ${resp.code}")
                 }
-                val contentLen = resp.body?.contentLength() ?: -1L
+                val body = resp.body ?: return@use ""
+                val contentLen = body.contentLength()
                 if (contentLen > MAX_CHECKSUM_FILE_BYTES) {
                     throw IOException("Checksum file unexpectedly large: $contentLen")
                 }
-                resp.body?.string().orEmpty()
+                body.byteStream().use { input ->
+                    readUtf8Capped(input, MAX_CHECKSUM_FILE_BYTES)
+                }
             }
             val expectedSha256 = parseExpectedSha256(checksumsText, apkName)
                 ?: throw SecurityException("SHA-256 entry not found for $apkName in SHA256SUMS.txt")
@@ -152,7 +187,7 @@ class UpdateDownloadWorker(
             }
 
             // 3. Verify SHA-256 checksum matches SHA256SUMS.txt.
-            val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+            val actualSha256 = toHex(digest.digest())
             if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
                 throw SecurityException("APK SHA-256 mismatch (expected $expectedSha256, got $actualSha256)")
             }
@@ -285,7 +320,7 @@ class UpdateDownloadWorker(
         val md = MessageDigest.getInstance("SHA-256")
         return signatures.map { sig ->
             md.reset()
-            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+            toHex(md.digest(sig.toByteArray()))
         }.toSet()
     }
 }

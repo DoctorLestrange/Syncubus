@@ -40,9 +40,13 @@ class SyncServiceNotifications(var mContext: Context) {
 
     private var mCancelUnsetId: UUID = UUID.randomUUID()
     private var mCancelId: UUID = mCancelUnsetId
+    private var cachedCancelIntent: PendingIntent? = null
 
     fun setCancelId(id: UUID) {
-        mCancelId = id
+        if (mCancelId != id) {
+            mCancelId = id
+            cachedCancelIntent = null
+        }
     }
 
     private fun useReports(): Boolean {
@@ -213,9 +217,9 @@ class SyncServiceNotifications(var mContext: Context) {
         )
 
         if(mCancelId != mCancelUnsetId) {
-
-            val intent = WorkManager.getInstance(mContext)
+            val intent = cachedCancelIntent ?: WorkManager.getInstance(mContext)
                 .createCancelPendingIntent(mCancelId)
+                .also { cachedCancelIntent = it }
 
             builder.clearActions()
             builder.addAction(

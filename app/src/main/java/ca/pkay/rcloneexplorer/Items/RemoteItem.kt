@@ -6,7 +6,6 @@ import android.os.Parcelable
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.R
 import io.github.x0b.safdav.file.SafConstants
-import java.util.Objects
 
 class RemoteItem : Comparable<RemoteItem>, Parcelable {
     val name: String
@@ -217,13 +216,13 @@ class RemoteItem : Comparable<RemoteItem>, Parcelable {
     override fun compareTo(other: RemoteItem): Int {
         if (isPinned && !other.isPinned) return -1
         if (!isPinned && other.isPinned) return 1
-        return displayName.lowercase().compareTo(other.displayName.lowercase())
+        return displayName.compareTo(other.displayName, ignoreCase = true)
     }
 
     override fun equals(other: Any?): Boolean =
         other is RemoteItem && other.name == name && other.type == type
 
-    override fun hashCode(): Int = Objects.hash(name, type)
+    override fun hashCode(): Int = 31 * name.hashCode() + type
 
     override fun describeContents(): Int = 0
 

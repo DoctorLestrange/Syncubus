@@ -18,13 +18,25 @@ class FileItem : Parcelable {
     private val rawPath: String
     val name: String
     val size: Long
-    val humanReadableSize: String
     val modTime: Long
-    val humanReadableModTime: String
-    val formattedModTime: String
     val mimeType: String?
     val isDir: Boolean
     private val startAtRoot: Boolean
+
+    private var _humanReadableSize: String? = null
+    val humanReadableSize: String
+        get() = _humanReadableSize ?: sizeToHumanReadable(size).also { _humanReadableSize = it }
+
+    private var _humanReadableModTime: String? = null
+    val humanReadableModTime: String
+        get() = _humanReadableModTime ?: modTimeToHumanReadable(modTime).also { _humanReadableModTime = it }
+
+    private var _formattedModTime: String? = null
+    val formattedModTime: String
+        get() = _formattedModTime
+            ?: (if (modTime < 1L) "" else DateFormat.getDateTimeInstance().format(modTime)).also {
+                _formattedModTime = it
+            }
 
     constructor(
         remote: RemoteItem?,
@@ -40,7 +52,6 @@ class FileItem : Parcelable {
         this.rawPath = path
         this.name = name
         this.size = size
-        this.humanReadableSize = sizeToHumanReadable(size)
         this.modTime = try {
             if (!modTime.isNullOrEmpty()) {
                 rfc3339Parser.parseCalendar(modTime).timeInMillis
@@ -50,8 +61,6 @@ class FileItem : Parcelable {
         } catch (e: Exception) {
             -1L
         }
-        this.humanReadableModTime = modTimeToHumanReadable(this.modTime)
-        this.formattedModTime = if (this.modTime < 1L) "" else DateFormat.getDateTimeInstance().format(this.modTime)
         this.mimeType = if (isDir) mimeType else getMimeType(mimeType, path)
         this.isDir = isDir
         this.startAtRoot = startAtRoot
@@ -62,10 +71,10 @@ class FileItem : Parcelable {
         rawPath: String,
         name: String,
         size: Long,
-        humanReadableSize: String,
+        humanReadableSize: String?,
         modTime: Long,
-        humanReadableModTime: String,
-        formattedModTime: String,
+        humanReadableModTime: String?,
+        formattedModTime: String?,
         mimeType: String?,
         isDir: Boolean,
         startAtRoot: Boolean
@@ -74,11 +83,11 @@ class FileItem : Parcelable {
         this.rawPath = rawPath
         this.name = name
         this.size = size
-        this.humanReadableSize = humanReadableSize
+        this._humanReadableSize = humanReadableSize
         this.modTime = modTime
-        this.humanReadableModTime = humanReadableModTime
-        this.formattedModTime = formattedModTime
-        this.mimeType = if (isDir) mimeType else getMimeType(mimeType, rawPath)
+        this._humanReadableModTime = humanReadableModTime
+        this._formattedModTime = formattedModTime
+        this.mimeType = mimeType
         this.isDir = isDir
         this.startAtRoot = startAtRoot
     }
@@ -88,11 +97,11 @@ class FileItem : Parcelable {
         rawPath = newPath,
         name = newName,
         size = size,
-        humanReadableSize = humanReadableSize,
+        humanReadableSize = _humanReadableSize,
         modTime = modTime,
-        humanReadableModTime = humanReadableModTime,
-        formattedModTime = formattedModTime,
-        mimeType = mimeType,
+        humanReadableModTime = _humanReadableModTime,
+        formattedModTime = _formattedModTime,
+        mimeType = if (isDir) mimeType else getMimeType(mimeType, newPath),
         isDir = isDir,
         startAtRoot = startAtRoot
     )
@@ -103,10 +112,10 @@ class FileItem : Parcelable {
         rawPath = parcel.readString() ?: ""
         name = parcel.readString() ?: ""
         size = parcel.readLong()
-        humanReadableSize = parcel.readString() ?: ""
+        _humanReadableSize = parcel.readString()?.ifEmpty { null }
         modTime = parcel.readLong()
-        humanReadableModTime = parcel.readString() ?: ""
-        formattedModTime = parcel.readString() ?: ""
+        _humanReadableModTime = parcel.readString()?.ifEmpty { null }
+        _formattedModTime = parcel.readString()?.ifEmpty { null }
         mimeType = parcel.readString()
         isDir = parcel.readByte().toInt() != 0
         startAtRoot = parcel.readByte().toInt() != 0
@@ -157,10 +166,10 @@ class FileItem : Parcelable {
         dest.writeString(rawPath)
         dest.writeString(name)
         dest.writeLong(size)
-        dest.writeString(humanReadableSize)
+        dest.writeString(_humanReadableSize ?: "")
         dest.writeLong(modTime)
-        dest.writeString(humanReadableModTime)
-        dest.writeString(formattedModTime)
+        dest.writeString(_humanReadableModTime ?: "")
+        dest.writeString(_formattedModTime ?: "")
         dest.writeString(mimeType)
         dest.writeByte(if (isDir) 1 else 0)
         dest.writeByte(if (startAtRoot) 1 else 0)
@@ -185,55 +194,41 @@ class FileItem : Parcelable {
             mimeType: String?,
             isDir: Boolean,
             startAtRoot: Boolean
-        ): FileItem {
-            val humanTime = if (modTimeMs < 1L) {
-                ""
-            } else {
-                val now = System.currentTimeMillis()
-                val rel = DateUtils.getRelativeTimeSpanString(modTimeMs, now, DateUtils.MINUTE_IN_MILLIS).toString()
-                if (rel.startsWith("In") || rel.startsWith("0")) "Now" else rel
-            }
-            val formattedTime = if (modTimeMs < 1L) "" else DateFormat.getDateTimeInstance().format(modTimeMs)
-            val humanSize = if (size < 0) {
-                ""
-            } else if (size < 1000) {
-                "$size B"
-            } else {
-                var exp = (ln(size.toDouble()) / ln(1000.0)).toInt()
-                val prefixes = "kMGTPE"
-                exp = max(1, min(exp, prefixes.length))
-                String.format(Locale.US, "%.1f %sB", size / 1000.0.pow(exp.toDouble()), prefixes[exp - 1])
-            }
-            return FileItem(
-                remote = remote,
-                rawPath = rawPath,
-                name = name,
-                size = size,
-                humanReadableSize = humanSize,
-                modTime = modTimeMs,
-                humanReadableModTime = humanTime,
-                formattedModTime = formattedTime,
-                mimeType = mimeType,
-                isDir = isDir,
-                startAtRoot = startAtRoot
-            )
-        }
+        ): FileItem = FileItem(
+            remote = remote,
+            rawPath = rawPath,
+            name = name,
+            size = size,
+            humanReadableSize = null,
+            modTime = modTimeMs,
+            humanReadableModTime = null,
+            formattedModTime = null,
+            mimeType = if (isDir) mimeType else getMimeType(mimeType, rawPath),
+            isDir = isDir,
+            startAtRoot = startAtRoot
+        )
 
         @JvmStatic
         fun getMimeType(mimeType: String?, path: String?): String? {
             var resolved = mimeType
             if ((resolved.isNullOrEmpty() || resolved == "application/octet-stream") && path != null) {
-                var extension = MimeTypeMap.getFileExtensionFromUrl(path)
                 val dot = path.lastIndexOf('.')
                 val lastSlash = path.lastIndexOf('/')
-                if (extension.isNullOrEmpty() && dot > lastSlash && dot < path.length - 1) {
-                    extension = path.substring(dot + 1)
-                }
-                if (!extension.isNullOrEmpty()) {
-                    val mimeQueryResult = MimeTypeMap.getSingleton()
-                        .getMimeTypeFromExtension(extension.lowercase(Locale.ROOT))
-                    if (mimeQueryResult != null) {
-                        resolved = mimeQueryResult
+                if (dot > lastSlash && dot < path.length - 1) {
+                    var extension = path.substring(dot + 1)
+                    val queryIdx = extension.indexOf('?')
+                    if (queryIdx >= 0) extension = extension.substring(0, queryIdx)
+                    val fragIdx = extension.indexOf('#')
+                    if (fragIdx >= 0) extension = extension.substring(0, fragIdx)
+                    if (extension.isEmpty()) {
+                        extension = MimeTypeMap.getFileExtensionFromUrl(path)
+                    }
+                    if (!extension.isNullOrEmpty()) {
+                        val mimeQueryResult = MimeTypeMap.getSingleton()
+                            .getMimeTypeFromExtension(extension.lowercase(Locale.ROOT))
+                        if (mimeQueryResult != null) {
+                            resolved = mimeQueryResult
+                        }
                     }
                 }
             }

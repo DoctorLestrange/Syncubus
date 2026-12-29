@@ -61,6 +61,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         const val MOVE_TARGETPATH = "MOVE_TARGETPATH"
 
         const val DELETE_FILE = "DELETE_FILE"
+        private const val MIN_PROGRESS_NOTIFY_INTERVAL_MS = 750L
         private val completionNotificationSeq = AtomicInteger(200_000)
     }
 
@@ -246,9 +247,10 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
 
     override fun onStopped() {
         super.onStopped()
+        failureReason = FAILURE_REASON.CANCELLED
+        sRcloneProcess?.destroy()
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_sync_cancelled))
         SyncLog.info(mContext, mTitle, statusObject.toString())
-        failureReason = FAILURE_REASON.CANCELLED
         finishWork()
     }
 
@@ -296,6 +298,8 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                 isDaemon = true
                 start()
             }
+            var lastNotifyMs = 0L
+            var lastNotifiedPercent = -1
             try {
                 BufferedReader(InputStreamReader(localProcessReference.errorStream)).use { reader ->
                     val iterator = reader.lineSequence().iterator()
@@ -304,22 +308,31 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                         try {
                             val logline = JSONObject(line)
                             val level = logline.optString("level")
+                            val hasStats = logline.has("stats")
                             if (level == "error") {
                                 if (sIsLoggingEnabled) {
                                     log2File?.log(line)
                                 }
                                 statusObject.parseLoglineToStatusObject(logline)
-                            } else if (level == "warning" || level == "notice" || logline.has("stats")) {
+                            } else if (hasStats) {
                                 statusObject.parseLoglineToStatusObject(logline)
                             }
 
-                            updateForegroundNotification(mNotificationManager?.updateNotification(
-                                title,
-                                statusObject.notificationContent,
-                                statusObject.notificationBigText,
-                                statusObject.notificationPercent,
-                                ongoingNotificationID
-                            ))
+                            if (hasStats) {
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                val pct = statusObject.notificationPercent
+                                if (now - lastNotifyMs >= MIN_PROGRESS_NOTIFY_INTERVAL_MS || (pct == 100 && lastNotifiedPercent != 100)) {
+                                    lastNotifyMs = now
+                                    lastNotifiedPercent = pct
+                                    updateForegroundNotification(mNotificationManager?.updateNotification(
+                                        title,
+                                        statusObject.notificationContent,
+                                        statusObject.notificationBigText,
+                                        pct,
+                                        ongoingNotificationID
+                                    ))
+                                }
+                            }
                         } catch (e: JSONException) {
                             Log.e(tag(), "Error: the offending line: $line")
                         }

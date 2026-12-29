@@ -69,4 +69,26 @@ class UpdateDownloadWorkerTest {
             UpdateDownloadWorker.parseExpectedSha256(content, "missing.apk")
         )
     }
+
+    @Test
+    fun toHex_formatsLowercaseHex() {
+        val bytes = byteArrayOf(0x00, 0x0f, 0x10, 0xab.toByte(), 0xff.toByte())
+        assertEquals("000f10abff", UpdateDownloadWorker.toHex(bytes))
+    }
+
+    @Test
+    fun readUtf8Capped_readsWithinLimit() {
+        val payload = "abc123  syncubus.apk\n"
+        val result = UpdateDownloadWorker.readUtf8Capped(
+            payload.toByteArray(Charsets.UTF_8).inputStream(),
+            64L
+        )
+        assertEquals(payload, result)
+    }
+
+    @Test(expected = java.io.IOException::class)
+    fun readUtf8Capped_rejectsOversizedStream() {
+        val payload = ByteArray(128) { 'x'.code.toByte() }
+        UpdateDownloadWorker.readUtf8Capped(payload.inputStream(), 64L)
+    }
 }
