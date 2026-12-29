@@ -129,7 +129,7 @@ Use **Tasks** to automate recurring backups and folder synchronizations between 
 ### Scheduling with Triggers
 Attach a **Trigger** to any task to run it automatically:
 - **Scheduled time:** Run at a specific time on selected weekdays.
-- **Interval:** Repeat every **15**, **30**, **60**, or **120 minutes** on selected weekdays.
+- **Interval:** Repeat every **15**, **30**, **60**, or **120 minutes**.
 
 For reliable background execution:
 - Open **Settings → General → Background work** to configure:

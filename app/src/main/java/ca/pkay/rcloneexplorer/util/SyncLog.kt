@@ -77,9 +77,23 @@ object SyncLog {
                         buf
                     }
                 }
-                FileOutputStream(log, false).use { fos ->
+                val tmp = File(log.parentFile, "${log.name}.tmp")
+                FileOutputStream(tmp, false).use { fos ->
                     fos.write(tailBytes)
+                    val lineBytes = (entry + "\n").toByteArray(StandardCharsets.UTF_8)
+                    fos.write(lineBytes)
+                    fos.flush()
+                    fos.fd.sync()
                 }
+                if (!tmp.renameTo(log)) {
+                    FileOutputStream(log, false).use { fos ->
+                        tmp.inputStream().use { it.copyTo(fos) }
+                        fos.flush()
+                        fos.fd.sync()
+                    }
+                    tmp.delete()
+                }
+                return@synchronized
             }
             BufferedWriter(OutputStreamWriter(FileOutputStream(log, true), StandardCharsets.UTF_8)).use { writer ->
                 writer.write(entry)

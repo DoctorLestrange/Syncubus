@@ -18,9 +18,10 @@ class Log2File(context: Context) {
         val timestampMs = System.currentTimeMillis()
         executor.execute {
             try {
-                val path = resolveLogDir(appContext)
-                if (!path.exists()) {
-                    path.mkdirs()
+                var path = resolveLogDir(appContext)
+                if (!path.exists() && !path.mkdirs()) {
+                    cachedDir = null
+                    path = File(appContext.filesDir, "logs").apply { mkdirs() }
                 }
                 val logFile = File(path, "log.txt")
                 clearLogsIfTooBig(logFile)
@@ -29,6 +30,7 @@ class Log2File(context: Context) {
                     stream.write(logMessage.toByteArray(StandardCharsets.UTF_8))
                 }
             } catch (e: IOException) {
+                cachedDir = null
                 FLog.e(TAG, "Could not write log file", e)
             }
         }

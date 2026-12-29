@@ -303,6 +303,11 @@ class UpdateDownloadWorker(
             throw SecurityException("APK package mismatch: ${archiveInfo.packageName}")
         }
         val installedInfo = pm.getPackageInfo(BuildConfig.APPLICATION_ID, flags)
+        val archiveVersionCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(archiveInfo)
+        val installedVersionCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(installedInfo)
+        if (archiveVersionCode <= installedVersionCode) {
+            throw SecurityException("APK versionCode rollback/equal blocked ($archiveVersionCode <= $installedVersionCode)")
+        }
         val archiveSigners = extractSignerDigests(archiveInfo)
         val installedSigners = extractSignerDigests(installedInfo)
         if (archiveSigners.isEmpty() || archiveSigners != installedSigners) {

@@ -74,14 +74,16 @@ class StatusObject(var mContext: Context){
     }
 
     fun getErrorMessage(): String {
-        if (mLogline.has("msg") && mLogline.optString("level") == "error") {
+        val level = mLogline.optString("level")
+        if (mLogline.has("msg") && (level == "error" || level == "critical")) {
             return mLogline.optString("msg", "")
         }
         return ""
     }
 
     fun getErrorObject(): String {
-        if (mLogline.has("msg") && mLogline.optString("level") == "error") {
+        val level = mLogline.optString("level")
+        if (mLogline.has("msg") && (level == "error" || level == "critical")) {
             return mLogline.optString("object", "")
         }
         return ""
@@ -89,7 +91,7 @@ class StatusObject(var mContext: Context){
 
     @Synchronized
     fun parseLoglineToStatusObject(logLine: JSONObject) {
-        if (logLine.optString("level") == "error") {
+        if (logLine.optString("level") == "error" || logLine.optString("level") == "critical") {
             mLogline = logLine
 
             val error = ErrorObject(getErrorObject(), getErrorMessage())
@@ -100,22 +102,19 @@ class StatusObject(var mContext: Context){
         }
 
         if(logLine.has("stats")) {
+            val prevPercent = notificationPercent
+            val prevContent = notificationContent
             clearObject()
             mLogline = logLine
             mStats = mLogline.getJSONObject("stats")
 
-            //available stats:
-            //bytes,checks,deletedDirs,deletes,elapsedTime,errors,eta,fatalError,renames,retryError
-            //speed,totalBytes,totalChecks,totalTransfers,transferTime,transfers
+            val transferringArr = mStats.optJSONArray("transferring")
+            val hasActiveTransfers = (transferringArr != null && transferringArr.length() > 0) ||
+                mStats.optLong("bytes", 0L) > 0L
 
-            //available stats:
-            //bytes,checks,deletedDirs,deletes,elapsedTime,errors,eta,fatalError,renames,retryError
-            //speed,totalBytes,totalChecks,totalTransfers,transferTime,transfers
-
-
-            // when we check stuff, dont show the other messages.
+            // Only show "checking" mode when nothing is actively transferring yet.
             val checks = mStats.optJSONArray("checking")
-            if (checks != null && checks.length() > 0) {
+            if (!hasActiveTransfers && checks != null && checks.length() > 0) {
                 val filename = checks.optString(0, "")
                 if (filename.isNotEmpty()) {
                     notificationBigText.add(
@@ -131,11 +130,13 @@ class StatusObject(var mContext: Context){
                         )
                     )
                     notificationContent = filename
+                    return
+                } else {
+                    notificationContent = prevContent
+                    notificationPercent = prevPercent
                 }
-                return
             }
 
-            val transferringArr = mStats.optJSONArray("transferring")
             if (transferringArr != null && transferringArr.length() > 0) {
                 val transferring = transferringArr.optJSONObject(0)
                 if (transferring != null) {
@@ -155,11 +156,12 @@ class StatusObject(var mContext: Context){
             val allsize = getTotalSize()
             val percent: Double = getPercentage()
 
+        val etaSeconds = if (mStats.isNull("eta")) -1 else mStats.optInt("eta", -1)
             notificationContent = String.format(
                 mContext.getString(R.string.sync_notification_short),
                 size,
                 allsize,
-                prettyPrintDuration(mStats.optInt("eta", 0))
+                prettyPrintDuration(etaSeconds)
             )
             notificationBigText.clear()
             notificationBigText.add(
@@ -189,7 +191,7 @@ class StatusObject(var mContext: Context){
             notificationBigText.add(
                 String.format(
                     mContext.getString(R.string.sync_notification_remaining),
-                    prettyPrintDuration(mStats.optInt("eta", 0))
+                    prettyPrintDuration(etaSeconds)
                 )
             )
             if (mStats.optInt("errors", 0) > 0) {
@@ -293,9 +295,9 @@ class StatusObject(var mContext: Context){
 
         //if the time is longer than an hour, dont show seconds
         return if (60*60 < secondDuration) {
-            "$daysText$hoursText$minutesText"
+            "$daysText$hoursText$minutesText".trimEnd(',', ' ')
         } else {
-            "$daysText$hoursText$minutesText$secondsText"
+            "$daysText$hoursText$minutesText$secondsText".trimEnd(',', ' ')
         }
     }
 }

@@ -47,8 +47,12 @@ class TriggerReciever : BroadcastReceiver() {
                 val trigger = DatabaseHandler.getInstance(appCtx).getTrigger(id)
                 if (trigger != null) {
                     val triggerService = TriggerService(appCtx)
-                    triggerService.startTask(trigger)
-                    triggerService.queueSingleTrigger(trigger)
+                    if (!trigger.isEnabled) {
+                        triggerService.cancelTrigger(trigger.id)
+                    } else {
+                        triggerService.startTask(trigger)
+                        triggerService.queueSingleTrigger(trigger)
+                    }
                 }
             } catch (e: Exception) {
                 FLog.e(TAG, "Failed to handle trigger $id", e)

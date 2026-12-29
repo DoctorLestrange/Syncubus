@@ -28,7 +28,7 @@ class GenericSyncNotification(var mContext: Context) {
         val bigText = StringBuilder()
         for (i in bigTextArray.indices) {
             bigText.append(bigTextArray[i])
-            if (i < 4) {
+            if (i < bigTextArray.lastIndex) {
                 bigText.append("\n")
             }
         }

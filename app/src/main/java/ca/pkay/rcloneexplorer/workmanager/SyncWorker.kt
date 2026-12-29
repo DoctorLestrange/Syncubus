@@ -30,7 +30,6 @@ import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.SyncLog
 import ca.pkay.rcloneexplorer.util.WifiConnectivitiyUtil
-import kotlinx.serialization.json.Json
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -89,14 +88,18 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     @Volatile
     private var failureReason = FAILURE_REASON.NO_FAILURE
     private val endNotificationAlreadyPosted = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val completedSuccessfully = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile
     private var foregroundPromoted = false
+    @Volatile
+    private var foregroundPromotionFailed = false
     private var silentRun = false
     private val ongoingNotificationID = Random().nextInt(Int.MAX_VALUE - 1) + 1
 
 
     // Task
     private lateinit var mTask: Task
+    @Volatile
     private var mTitle: String = mContext.getString(R.string.sync_service_notification_startingsync)
 
 
@@ -134,7 +137,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             val taskString = inputData.getString(TASK_EPHEMERAL) ?: ""
             if(taskString.isNotEmpty()) {
                 try {
-                    ephemeralTask = Json.decodeFromString<Task>(taskString)
+                    ephemeralTask = Task.fromString(taskString)
                 } catch (e: Exception) {
                     log("Could not deserialize")
                 }
@@ -160,8 +163,12 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
     override fun onStopped() {
         super.onStopped()
+        if (completedSuccessfully.get()) {
+            return
+        }
         failureReason = FAILURE_REASON.CANCELLED
         sRcloneProcess?.destroy()
+        mNotificationManager.cancelSyncNotification(ongoingNotificationID)
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_sync_cancelled))
         SyncLog.info(mContext, mTitle, statusObject.toString())
         finishWork()
@@ -247,7 +254,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                             val logline = JSONObject(line)
                             val level = logline.optString("level")
                             val hasStats = logline.has("stats")
-                            if (level == "error") {
+                            if (level == "error" || level == "critical") {
                                 if (sIsLoggingEnabled) {
                                     log2File?.log(line)
                                 }
@@ -283,7 +290,9 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             }
             try {
                 val exitCode = localProcessReference.waitFor()
-                if (exitCode != 0 && failureReason == FAILURE_REASON.NO_FAILURE) {
+                if (exitCode == 0 && failureReason == FAILURE_REASON.NO_FAILURE) {
+                    completedSuccessfully.set(true)
+                } else if (exitCode != 0 && failureReason == FAILURE_REASON.NO_FAILURE) {
                     failureReason = FAILURE_REASON.RCLONE_ERROR
                 }
             } catch (e: InterruptedException) {
@@ -489,7 +498,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     // ongoing notification.
     private fun updateForegroundNotification(notification: Notification?) {
         notification?.let {
-            if (!foregroundPromoted) {
+            if (!foregroundPromoted && !foregroundPromotionFailed) {
                 val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
                 } else {
@@ -498,12 +507,13 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                 try {
                     setForegroundAsync(info).get()
                     foregroundPromoted = true
+                    return
                 } catch (e: Exception) {
-                    FLog.w(TAG, "Failed promoting SyncWorker to foreground", e)
+                    foregroundPromotionFailed = true
+                    FLog.w(TAG, "Failed promoting SyncWorker to foreground; falling back to standard notification", e)
                 }
-            } else {
-                ca.pkay.rcloneexplorer.util.NotificationUtils.createNotification(mContext, ongoingNotificationID, it)
             }
+            ca.pkay.rcloneexplorer.util.NotificationUtils.createNotification(mContext, ongoingNotificationID, it)
         }
     }
 

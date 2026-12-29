@@ -73,10 +73,16 @@ object FLog {
             }
         }
 
-    private fun isLoggable(tag: String, level: Int): Boolean =
-        if (BuildConfig.DEBUG) {
-            Log.isLoggable(tag, level) || (level != Log.INFO && Log.isLoggable(LOGGING_MIN_LEVEL_TAG, level))
+    private fun isLoggable(tag: String, level: Int): Boolean {
+        val safeTag = if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N && tag.length > 23) {
+            tag.substring(0, 23)
         } else {
-            Log.isLoggable(tag, level)
+            tag
         }
+        return if (BuildConfig.DEBUG) {
+            Log.isLoggable(safeTag, level) || (level != Log.INFO && Log.isLoggable(LOGGING_MIN_LEVEL_TAG, level))
+        } else {
+            Log.isLoggable(safeTag, level)
+        }
+    }
 }

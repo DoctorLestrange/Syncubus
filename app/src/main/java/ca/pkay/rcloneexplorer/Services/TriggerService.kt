@@ -42,6 +42,10 @@ class TriggerService() : Service() {
     }
 
     fun queueSingleTrigger(trigger: Trigger) {
+        if (!trigger.isEnabled) {
+            cancelTrigger(trigger.id)
+            return
+        }
         if (trigger.type == Trigger.TRIGGER_TYPE_SCHEDULE) {
             queueSingleScheduleTrigger(trigger)
         } else {
@@ -114,6 +118,10 @@ class TriggerService() : Service() {
     }
 
     internal fun startTask(trigger: Trigger) {
+        if (!trigger.isEnabled) {
+            cancelTrigger(trigger.id)
+            return
+        }
         if (trigger.type == Trigger.TRIGGER_TYPE_SCHEDULE) {
             val day = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 2
             val skipBecauseOfWeekday = if (day == -1) {
@@ -166,7 +174,8 @@ class TriggerService() : Service() {
         }
 
         val t = DatabaseHandler.getInstance(serviceContext).getTrigger(id)
-        if (t == null) {
+        if (t == null || !t.isEnabled) {
+            if (id != -1L) cancelTrigger(id)
             @Suppress("DEPRECATION")
             stopForeground(true)
             stopSelf(startId)

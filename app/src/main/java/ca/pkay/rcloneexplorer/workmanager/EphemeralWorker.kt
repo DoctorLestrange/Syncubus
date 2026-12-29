@@ -90,12 +90,16 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     @Volatile
     private var failureReason = FAILURE_REASON.NO_FAILURE
     private val endNotificationAlreadyPosted = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val completedSuccessfully = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile
     private var foregroundPromoted = false
+    @Volatile
+    private var foregroundPromotionFailed = false
     private var silentRun = false
     private val ongoingNotificationID = Random.nextInt(1, Int.MAX_VALUE)
 
 
+    @Volatile
     private var mTitle: String = mNotificationManager?.initialTitle ?: ""
 
     override fun doWork(): Result {
@@ -138,6 +142,8 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             val remoteItem = getRemoteitemFromParcel(REMOTE)
             if (remoteItem == null) {
                 log("$REMOTE: No valid remote was passed!")
+                failureReason = FAILURE_REASON.NO_TASK
+                postSync()
                 return Result.failure()
             }
 
@@ -151,9 +157,14 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                 // It will immediately run!
                 var affectedItem: FileItem? = null
                 var moveTarget: String? = null
+                var broadcastPath: String? = null
                 val proc = when (type) {
                     Type.DOWNLOAD -> {
-                        val target = inputData.getString(DOWNLOAD_TARGETPATH) ?: return Result.failure()
+                        val target = inputData.getString(DOWNLOAD_TARGETPATH) ?: run {
+                            failureReason = FAILURE_REASON.NO_TASK
+                            postSync()
+                            return Result.failure()
+                        }
                         val fileItem = getFileitemFromParcel(DOWNLOAD_SOURCE) ?: run {
                             failureReason = FAILURE_REASON.NO_TASK
                             postSync()
@@ -166,8 +177,17 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                         )
                     }
                     Type.UPLOAD -> {
-                        val target = inputData.getString(UPLOAD_TARGETPATH) ?: return Result.failure()
-                        val file = inputData.getString(UPLOAD_FILE) ?: return Result.failure()
+                        val target = inputData.getString(UPLOAD_TARGETPATH) ?: run {
+                            failureReason = FAILURE_REASON.NO_TASK
+                            postSync()
+                            return Result.failure()
+                        }
+                        val file = inputData.getString(UPLOAD_FILE) ?: run {
+                            failureReason = FAILURE_REASON.NO_TASK
+                            postSync()
+                            return Result.failure()
+                        }
+                        broadcastPath = target
                         Rclone(mContext).uploadFile(
                             remoteItem,
                             target,
@@ -175,7 +195,11 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                         )
                     }
                     Type.MOVE -> {
-                        val target = inputData.getString(MOVE_TARGETPATH) ?: return Result.failure()
+                        val target = inputData.getString(MOVE_TARGETPATH) ?: run {
+                            failureReason = FAILURE_REASON.NO_TASK
+                            postSync()
+                            return Result.failure()
+                        }
                         val fileItem = getFileitemFromParcel(MOVE_FILE) ?: run {
                             failureReason = FAILURE_REASON.NO_TASK
                             postSync()
@@ -183,6 +207,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                         }
                         affectedItem = fileItem
                         moveTarget = target
+                        broadcastPath = target
                         Rclone(mContext).moveTo(
                             remoteItem,
                             fileItem,
@@ -196,6 +221,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                             return Result.failure()
                         }
                         affectedItem = fileItem
+                        broadcastPath = ca.pkay.rcloneexplorer.util.RemoteFileActions.resolveParentPathForMove(remoteItem.name, fileItem.path)
                         Rclone(mContext).deleteItems(
                             remoteItem,
                             fileItem
@@ -210,25 +236,30 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                     return Result.failure()
                 }
                 handleSync(mTitle)
-                if (failureReason == FAILURE_REASON.NO_FAILURE && affectedItem != null && !VaultManager.isLocked(mContext)) {
-                    when (type) {
-                        Type.MOVE -> moveTarget?.let { target ->
-                            FavoritesRepository.handleItemMoved(
+                if (failureReason == FAILURE_REASON.NO_FAILURE) {
+                    if (broadcastPath != null) {
+                        sendUploadFinishedBroadcast(remoteItem.name, broadcastPath)
+                    }
+                    if (affectedItem != null && statusObject.mErrorList.isEmpty() && !VaultManager.isLocked(mContext)) {
+                        when (type) {
+                            Type.MOVE -> moveTarget?.let { target ->
+                                FavoritesRepository.handleItemMoved(
+                                    mContext,
+                                    remoteItem.name,
+                                    affectedItem.path,
+                                    target,
+                                    affectedItem.name,
+                                    affectedItem.isDir
+                                )
+                            }
+                            Type.DELETE -> FavoritesRepository.handleItemDeleted(
                                 mContext,
                                 remoteItem.name,
                                 affectedItem.path,
-                                target,
-                                affectedItem.name,
                                 affectedItem.isDir
                             )
+                            else -> Unit
                         }
-                        Type.DELETE -> FavoritesRepository.handleItemDeleted(
-                            mContext,
-                            remoteItem.name,
-                            affectedItem.path,
-                            affectedItem.isDir
-                        )
-                        else -> Unit
                     }
                 }
             } else {
@@ -247,8 +278,12 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
 
     override fun onStopped() {
         super.onStopped()
+        if (completedSuccessfully.get()) {
+            return
+        }
         failureReason = FAILURE_REASON.CANCELLED
         sRcloneProcess?.destroy()
+        mNotificationManager?.cancelSyncNotification(ongoingNotificationID)
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_sync_cancelled))
         SyncLog.info(mContext, mTitle, statusObject.toString())
         finishWork()
@@ -309,7 +344,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                             val logline = JSONObject(line)
                             val level = logline.optString("level")
                             val hasStats = logline.has("stats")
-                            if (level == "error") {
+                            if (level == "error" || level == "critical") {
                                 if (sIsLoggingEnabled) {
                                     log2File?.log(line)
                                 }
@@ -345,7 +380,9 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             }
             try {
                 val exitCode = localProcessReference.waitFor()
-                if (exitCode != 0 && failureReason == FAILURE_REASON.NO_FAILURE) {
+                if (exitCode == 0 && failureReason == FAILURE_REASON.NO_FAILURE) {
+                    completedSuccessfully.set(true)
+                } else if (exitCode != 0 && failureReason == FAILURE_REASON.NO_FAILURE) {
                     failureReason = FAILURE_REASON.RCLONE_ERROR
                 }
             } catch (e: InterruptedException) {
@@ -498,7 +535,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     // ongoing notification.
     private fun updateForegroundNotification(notification: Notification?) {
         notification?.let {
-            if (!foregroundPromoted) {
+            if (!foregroundPromoted && !foregroundPromotionFailed) {
                 val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
                 } else {
@@ -507,12 +544,13 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                 try {
                     setForegroundAsync(info).get()
                     foregroundPromoted = true
+                    return
                 } catch (e: Exception) {
-                    FLog.w(tag(), "Failed promoting EphemeralWorker to foreground", e)
+                    foregroundPromotionFailed = true
+                    FLog.w(tag(), "Failed promoting EphemeralWorker to foreground; falling back to standard notification", e)
                 }
-            } else {
-                ca.pkay.rcloneexplorer.util.NotificationUtils.createNotification(mContext, ongoingNotificationID, it)
             }
+            ca.pkay.rcloneexplorer.util.NotificationUtils.createNotification(mContext, ongoingNotificationID, it)
         }
     }
 
@@ -582,9 +620,8 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     }
 
     private fun getRemoteitemFromParcel(key: String): RemoteItem? {
-
         val sourceParcelByteArray = inputData.getByteArray(key)
-        if(sourceParcelByteArray == null){
+        if (sourceParcelByteArray == null || sourceParcelByteArray.isEmpty()) {
             log("No valid target was passed!")
             return null
         }
@@ -594,6 +631,9 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             parcel.unmarshall(sourceParcelByteArray, 0, sourceParcelByteArray.size)
             parcel.setDataPosition(0)
             RemoteItem.CREATOR.createFromParcel(parcel)
+        } catch (e: Exception) {
+            FLog.e(tag(), "Corrupt RemoteItem parcel for key=$key", e)
+            null
         } finally {
             parcel.recycle()
         }
