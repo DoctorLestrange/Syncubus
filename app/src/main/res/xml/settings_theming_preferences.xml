@@ -1,22 +1,57 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
-    <ListPreference
-        android:defaultValue="0"
-        app:useSimpleSummaryProvider="true"
-        android:entries="@array/theme_userfacing"
-        android:entryValues="@array/theme_ids"
-        android:key="@string/pref_key_theme"
-        android:title="@string/theme_title" />
 
-    <SwitchPreference
-        android:defaultValue="false"
-        android:key="pref_dynamic_colors"
-        android:title="@string/pref_dynamic_colors_title"
-        app:summary="@string/pref_dynamic_colors_summary" />
+    <ca.pkay.rcloneexplorer.Settings.ThemePreviewPreference
+        android:key="pref_theme_preview"
+        android:layout="@layout/pref_theme_preview"
+        android:persistent="false"
+        android:selectable="false" />
 
-    <SwitchPreference
-        android:defaultValue="true"
-        android:key="@string/pref_key_wrap_filenames"
-        android:title="@string/wrap_filenames"
-        app:summary="@string/wrap_filenames_summary" />
+    <PreferenceCategory
+        android:title="@string/pref_category_appearance">
+
+        <SwitchPreference
+            android:defaultValue="false"
+            android:key="pref_dynamic_colors"
+            android:title="@string/pref_dynamic_colors_title"
+            app:summary="@string/pref_dynamic_colors_summary" />
+
+        <ListPreference
+            android:defaultValue="dark"
+            android:entries="@array/material_you_mode_userfacing"
+            android:entryValues="@array/material_you_mode_ids"
+            android:key="@string/pref_key_material_you_mode"
+            android:title="@string/pref_material_you_mode_title"
+            app:useSimpleSummaryProvider="true" />
+
+        <ListPreference
+            android:defaultValue="0"
+            android:entries="@array/theme_userfacing"
+            android:entryValues="@array/theme_ids"
+            android:key="@string/pref_key_theme"
+            android:title="@string/theme_title"
+            app:useSimpleSummaryProvider="true" />
+
+        <SwitchPreference
+            android:defaultValue="false"
+            android:key="@string/pref_key_amoled_in_auto"
+            android:summary="@string/pref_amoled_in_auto_summary"
+            android:title="@string/pref_amoled_in_auto_title" />
+
+        <ca.pkay.rcloneexplorer.Settings.AccentSwatchPreference
+            android:key="@string/pref_key_accent_color"
+            android:persistent="false"
+            android:title="@string/pref_accent_color_title"
+            android:widgetLayout="@layout/pref_accent_color_widget" />
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        android:title="@string/pref_category_display">
+
+        <SwitchPreference
+            android:defaultValue="true"
+            android:key="@string/pref_key_wrap_filenames"
+            android:title="@string/wrap_filenames"
+            app:summary="@string/wrap_filenames_summary" />
+    </PreferenceCategory>
 </PreferenceScreen>
