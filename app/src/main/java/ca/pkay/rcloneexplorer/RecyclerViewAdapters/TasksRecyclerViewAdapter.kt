@@ -142,8 +142,10 @@ class TasksRecyclerViewAdapter(
             val newTask = DatabaseHandler.getInstance(appCtx).createTask(copy)
             VaultManager.syncTasksToVault(appCtx)
             mainHandler.post {
-                tasks.add(newTask)
-                notifyItemInserted(tasks.size - 1)
+                if (tasks.none { it.id == newTask.id }) {
+                    tasks.add(newTask)
+                    notifyItemInserted(tasks.size - 1)
+                }
             }
         }
     }

@@ -90,7 +90,7 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
         // i forcefully reset the appupdate check, so that it will be off, going forward.
         // later we ask for permission again.
 
-        if(v1_12_0 && !v2_5_2) {
+        if (savedInstanceState == null && v1_12_0 && !v2_5_2) {
             // only if the app has been set up, and before v2.5.2.
             mPreferences.edit().putBoolean(getString(R.string.pref_key_app_updates), false).apply()
         }

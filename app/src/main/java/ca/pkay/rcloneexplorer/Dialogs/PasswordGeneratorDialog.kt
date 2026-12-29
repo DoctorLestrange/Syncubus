@@ -100,7 +100,12 @@ class PasswordGeneratorDialog : DialogFragment() {
         }
 
         builder.setView(view)
-        return builder.create()
+        val dialog = builder.create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.isEnabled =
+                generatedPassword.isNotEmpty()
+        }
+        return dialog
     }
 
     override fun onAttach(context: Context) {
@@ -127,6 +132,8 @@ class PasswordGeneratorDialog : DialogFragment() {
         if (pool.isEmpty()) {
             generatedPassword = ""
             passwordDisplay.text = ""
+            (dialog as? androidx.appcompat.app.AlertDialog)
+                ?.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.isEnabled = false
             return
         }
 
@@ -137,6 +144,8 @@ class PasswordGeneratorDialog : DialogFragment() {
         }
         generatedPassword = sb.toString()
         passwordDisplay.text = generatedPassword
+        (dialog as? androidx.appcompat.app.AlertDialog)
+            ?.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.isEnabled = true
     }
 
     companion object {

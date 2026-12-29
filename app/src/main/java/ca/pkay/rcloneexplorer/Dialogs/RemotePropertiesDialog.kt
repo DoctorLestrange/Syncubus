@@ -195,6 +195,7 @@ class RemotePropertiesDialog : DialogFragment() {
         val ctx = context ?: hostContext
         val appContext = ctx.applicationContext
         val authUrlRef = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val userCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
 
         remoteAuthStatus?.setText(R.string.remote_auth_starting)
         val progress = MaterialAlertDialogBuilder(ctx, R.style.RoundedCornersDialog)
@@ -202,6 +203,7 @@ class RemotePropertiesDialog : DialogFragment() {
             .setMessage(if (useBrowser) R.string.remote_auth_starting else R.string.working)
             .setCancelable(false)
             .setNegativeButton(R.string.cancel) { _, _ ->
+                userCancelled.set(true)
                 OauthHelper.cancelPending()
                 remoteAuthStatus?.setText(R.string.remote_properties_authorize_tap)
             }
@@ -273,6 +275,10 @@ class RemotePropertiesDialog : DialogFragment() {
                                     Toast.LENGTH_SHORT,
                                     true
                                 ).show()
+                            } else if (userCancelled.get()) {
+                                if (isAdded) {
+                                    remoteAuthStatus?.setText(R.string.remote_properties_authorize_tap)
+                                }
                             } else {
                                 if (isAdded) {
                                     remoteAuthStatus?.setText(R.string.remote_properties_authorize_tap)

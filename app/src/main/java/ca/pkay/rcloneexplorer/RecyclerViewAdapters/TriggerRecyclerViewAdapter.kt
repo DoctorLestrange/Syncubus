@@ -94,14 +94,22 @@ class TriggerRecyclerViewAdapter(
         val newEnabled = !trigger.isEnabled
         trigger.isEnabled = newEnabled
         updateStatusIcon(trigger, button)
+        val snapshot = Trigger(trigger.id).apply {
+            title = trigger.title
+            isEnabled = newEnabled
+            setWeekdays(trigger.getWeekdays().toByte())
+            time = trigger.time
+            triggerTarget = trigger.triggerTarget
+            type = trigger.type
+        }
         val appCtx = context.applicationContext
         ioExecutor.execute {
-            DatabaseHandler.getInstance(appCtx).updateTrigger(trigger)
+            DatabaseHandler.getInstance(appCtx).updateTrigger(snapshot)
             VaultManager.syncTasksToVault(appCtx)
             if (newEnabled) {
-                TriggerService(appCtx).queueSingleTrigger(trigger)
+                TriggerService(appCtx).queueSingleTrigger(snapshot)
             } else {
-                TriggerService(appCtx).cancelTrigger(trigger.id)
+                TriggerService(appCtx).cancelTrigger(snapshot.id)
             }
             mainHandler.post {
                 val messageRes = if (newEnabled) R.string.message_trigger_enabled else R.string.message_trigger_disabled
@@ -142,8 +150,10 @@ class TriggerRecyclerViewAdapter(
             val newTrigger = DatabaseHandler.getInstance(appCtx).createTrigger(copy)
             VaultManager.syncTasksToVault(appCtx)
             mainHandler.post {
-                triggers.add(newTrigger)
-                notifyItemInserted(triggers.size - 1)
+                if (triggers.none { it.id == newTrigger.id }) {
+                    triggers.add(newTrigger)
+                    notifyItemInserted(triggers.size - 1)
+                }
             }
         }
     }

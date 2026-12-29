@@ -74,6 +74,9 @@ class FileExplorerRecyclerViewAdapter(
         holder.fileItem = item
 
         if (item.isDir) {
+            if (showThumbnails) {
+                Glide.with(context.applicationContext).clear(holder.fileIcon)
+            }
             holder.dirIcon.visibility = View.VISIBLE
             holder.fileIcon.visibility = View.GONE
             holder.fileSize.visibility = View.GONE
@@ -214,6 +217,7 @@ class FileExplorerRecyclerViewAdapter(
                 .into(holder.fileIcon)
         } catch (e: FileAccessError) {
             FLog.e(TAG, "onBindViewHolder: SAF error", e)
+            Glide.with(context.applicationContext).clear(holder.fileIcon)
             holder.fileIcon.setImageResource(R.drawable.ic_file)
         }
     }
@@ -238,6 +242,10 @@ class FileExplorerRecyclerViewAdapter(
 
     fun showThumbnails(showThumbnails: Boolean) {
         this.showThumbnails = showThumbnails
+    }
+
+    fun invalidateThumbnailServerParams() {
+        cachedServerParams = null
     }
 
     fun getCurrentContent(): List<FileItem> = ArrayList(files)

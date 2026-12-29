@@ -11,6 +11,8 @@
 
     <include layout="@layout/empty_directory_state" />
 
+    <include layout="@layout/no_search_results" />
+
     <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
         android:id="@+id/file_explorer_srl"
         android:layout_width="match_parent"

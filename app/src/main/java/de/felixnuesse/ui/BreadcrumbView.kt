@@ -51,22 +51,27 @@ class BreadcrumbView : HorizontalScrollView {
             addCrumb("/", "/")
             return
         }
+        val existingRootPath = crumbStack.firstOrNull()?.getPath()
         var index = if (trimmed.startsWith("//")) 2 else if (trimmed.startsWith("/")) 1 else 0
         while (index < trimmed.length) {
             val slash = trimmed.indexOf("/", index)
             if (slash < 0) break
             val fullPath = trimmed.substring(0, slash)
-            val prevSlash = fullPath.lastIndexOf("/")
-            val displayPath = if (prevSlash >= 0) fullPath.substring(prevSlash + 1) else fullPath
-            if (displayPath.isNotEmpty()) {
-                addCrumb(displayPath, fullPath)
+            if (fullPath != existingRootPath) {
+                val prevSlash = fullPath.lastIndexOf("/")
+                val displayPath = if (prevSlash >= 0) fullPath.substring(prevSlash + 1) else fullPath
+                if (displayPath.isNotEmpty()) {
+                    addCrumb(displayPath, fullPath)
+                }
             }
             index = slash + 1
         }
-        val lastSlash = trimmed.lastIndexOf("/")
-        val displayName = if (lastSlash >= 0) trimmed.substring(lastSlash + 1) else trimmed
-        if (displayName.isNotEmpty()) {
-            addCrumb(displayName, trimmed)
+        if (trimmed != existingRootPath) {
+            val lastSlash = trimmed.lastIndexOf("/")
+            val displayName = if (lastSlash >= 0) trimmed.substring(lastSlash + 1) else trimmed
+            if (displayName.isNotEmpty()) {
+                addCrumb(displayName, trimmed)
+            }
         }
     }
 

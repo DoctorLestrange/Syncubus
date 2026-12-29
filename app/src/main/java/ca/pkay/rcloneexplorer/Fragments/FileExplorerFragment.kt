@@ -471,8 +471,17 @@ class FileExplorerFragment : Fragment(),
         setBottomBarClickListeners(view)
 
         if (savedInstanceState != null && savedInstanceState.getBoolean(savedSearchModeKey, false)) {
-            searchString = savedInstanceState.getString(savedSearchStringKey)
+            val savedQuery = savedInstanceState.getString(savedSearchStringKey).orEmpty()
+            searchString = savedQuery
             searchClicked()
+            if (savedQuery.isNotEmpty()) {
+                val field = searchBar?.findViewById<EditText>(R.id.search_field)
+                val watcher = searchTextWatcher
+                if (watcher != null) field?.removeTextChangedListener(watcher)
+                field?.setText(savedQuery)
+                if (watcher != null) field?.addTextChangedListener(watcher)
+                searchDirContent(savedQuery)
+            }
         }
 
         if (savedInstanceState == null) {
@@ -509,7 +518,7 @@ class FileExplorerFragment : Fragment(),
             }
         }
 
-        if (dir.isContentValid) {
+        if (dir.isContentValid || fetchDirectoryFuture?.isDone == false) {
             return
         }
         cancelFetchDirectory()
@@ -874,6 +883,7 @@ class FileExplorerFragment : Fragment(),
             putExtra(ThumbnailsLoadingService.HIDDEN_PATH, thumbnailServerAuth)
             putExtra(ThumbnailsLoadingService.SERVER_PORT, thumbnailServerPort)
         }
+        recyclerViewAdapter?.invalidateThumbnailServerParams()
         tryStartService(ctx, serveIntent)
         isThumbnailsServiceRunning = true
     }
@@ -1000,14 +1010,14 @@ class FileExplorerFragment : Fragment(),
     }
 
     private fun cancelRecursiveSearch() {
-        searchGeneration++
+        synchronized(pendingSearchMatches) {
+            searchGeneration++
+            pendingSearchMatches.clear()
+        }
         pendingSearchRunnable?.let { searchDebounceHandler?.removeCallbacks(it) }
         pendingSearchRunnable = null
         searchFlushRunnable?.let { searchDebounceHandler?.removeCallbacks(it) }
         searchFlushRunnable = null
-        synchronized(pendingSearchMatches) {
-            pendingSearchMatches.clear()
-        }
         hasFlushedRecursiveBatch = false
         remoteSearchEngine?.cancel()
         searchProgress?.visibility = View.GONE
@@ -1124,6 +1134,7 @@ class FileExplorerFragment : Fragment(),
                 override fun onMatch(item: FileItem, relativeParentPath: String) {
                     val handler = searchDebounceHandler ?: return
                     synchronized(pendingSearchMatches) {
+                        if (generation != searchGeneration) return
                         pendingSearchMatches.add(item to relativeParentPath)
                     }
                     handler.post {
@@ -1973,17 +1984,14 @@ class FileExplorerFragment : Fragment(),
                 }
                 swipeRefreshLayout?.isRefreshing = false
                 val ctx = context ?: return@post
-                val resolvedItems = if (fileItems == null) {
-                    if (silentFetch) {
-                        return@post
+                if (fileItems == null) {
+                    if (!silentFetch) {
+                        Toasty.error(ctx, getString(R.string.error_getting_dir_content), Toast.LENGTH_SHORT, true).show()
                     }
-                    Toasty.error(ctx, getString(R.string.error_getting_dir_content), Toast.LENGTH_SHORT, true).show()
-                    ArrayList()
-                } else {
-                    fileItems
+                    return@post
                 }
 
-                dir.setContent(resolvedItems)
+                dir.setContent(fileItems)
                 sortDirectory()
 
                 val currentQuery = searchString

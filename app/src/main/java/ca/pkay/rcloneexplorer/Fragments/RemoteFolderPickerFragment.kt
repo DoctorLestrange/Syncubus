@@ -184,8 +184,15 @@ class RemoteFolderPickerFragment :
         }
 
         if (showThumbnails) {
-            initializeThumbnailParams()
-            startThumbnailService()
+            try {
+                initializeThumbnailParams()
+                if (!isThumbnailsServiceRunning) {
+                    startThumbnailService()
+                }
+            } catch (e: IllegalStateException) {
+                FLog.e(TAG, "onCreateView: disabling thumbnails, no port available", e)
+                showThumbnails = false
+            }
         }
 
         val refreshLayout = view.findViewById<SwipeRefreshLayout>(R.id.file_explorer_srl)
@@ -232,7 +239,10 @@ class RemoteFolderPickerFragment :
                 if (savedInstanceState == null) {
                     directoryObject.setPath(mInitialPath)
                 }
-                buildBreadCrumbsFromPath(currentRemote.displayName + directoryObject.currentPath)
+                addCrumb(currentRemote.displayName, "//$remoteName")
+                if (directoryObject.currentPath != "//$remoteName") {
+                    buildBreadCrumbsFromPath(directoryObject.currentPath)
+                }
             } else {
                 addCrumb(currentRemote.displayName, "//$remoteName")
                 if (savedInstanceState != null && directoryObject.currentPath != "//$remoteName") {
@@ -265,10 +275,18 @@ class RemoteFolderPickerFragment :
     override fun onStart() {
         super.onStart()
         registerReceivers()
-        if (showThumbnails) {
-            startThumbnailService()
+        if (showThumbnails && !isThumbnailsServiceRunning) {
+            try {
+                if (thumbnailServerAuth.isEmpty() || thumbnailServerPort <= 0) {
+                    initializeThumbnailParams()
+                }
+                startThumbnailService()
+            } catch (e: IllegalStateException) {
+                FLog.e(TAG, "onStart: disabling thumbnails, no port available", e)
+                showThumbnails = false
+            }
         }
-        if (directoryObject.isContentValid) return
+        if (directoryObject.isContentValid || fetchDirectoryFuture?.isDone == false) return
         fetchDirectoryFuture?.cancel(true)
         fetchDirectoryContent(true)
     }
@@ -738,10 +756,11 @@ class RemoteFolderPickerFragment :
                     return@post
                 }
                 val list = fileItems ?: run {
-                    if (silentFetch) return@post
-                    FLog.w(TAG, "FetchDirectoryContent/onPostExecute: ${getString(R.string.error_getting_dir_content)}")
-                    Toasty.error(ctx, getString(R.string.error_getting_dir_content), Toast.LENGTH_SHORT, true).show()
-                    emptyList()
+                    if (!silentFetch) {
+                        FLog.w(TAG, "FetchDirectoryContent/onPostExecute: ${getString(R.string.error_getting_dir_content)}")
+                        Toasty.error(ctx, getString(R.string.error_getting_dir_content), Toast.LENGTH_SHORT, true).show()
+                    }
+                    return@post
                 }
                 directoryObject.setContent(list)
                 sortDirectory()

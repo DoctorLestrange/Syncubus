@@ -373,6 +373,7 @@ class MainActivity : AppCompatActivity(),
             val saved = savedInstanceStateForVault
             savedInstanceStateForVault = null
             completeUnlockedInit(PreferenceManager.getDefaultSharedPreferences(this), intent, saved)
+            requestPermissions()
             pendingImportUri?.let { uriToImport ->
                 pendingImportUri = null
                 runCopyConfigFile(uriToImport)
@@ -495,24 +496,6 @@ class MainActivity : AppCompatActivity(),
         mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
         backgroundExecutor.shutdown()
-        if (!isChangingConfigurations && isFinishing) {
-            val extCache = externalCacheDir
-            val vfsCache = File(cacheDir, "rclone_vfs")
-            val shouldWipeVfs = VaultManager.isLocked(this)
-            Thread({
-                if (extCache != null && extCache.isDirectory) {
-                    extCache.list()?.forEach { child ->
-                        File(extCache, child).delete()
-                    }
-                }
-                if (shouldWipeVfs && vfsCache.exists()) {
-                    vfsCache.deleteRecursively()
-                }
-            }, "syncubus-exit-cleanup").apply {
-                isDaemon = true
-                start()
-            }
-        }
     }
 
     override fun onNavigationItemSelected(item: MenuItem): Boolean {
@@ -841,11 +824,25 @@ class MainActivity : AppCompatActivity(),
                 mime == "application/x-zip-compressed" ||
                 (uri.lastPathSegment?.lowercase(Locale.ROOT)?.endsWith(".zip") == true)
 
+            if (VaultManager.isLocked(context)) {
+                mainHandler.post {
+                    Dialogs.dismissSilently(loadingDialog)
+                    if (!isFinishing && !isDestroyed) {
+                        pendingImportUri = uri
+                        startActivity(Intent(this, VaultUnlockActivity::class.java))
+                    }
+                }
+                return@execute
+            }
+
             val success = if (isZip) {
                 // Validate database JSON & prefs BEFORE overwriting rclone.conf so corrupt ZIPs
                 // cannot leave half-imported state.
                 val dbJson: String?
                 val prefsJson: String?
+                val confFile = File(context.filesDir, "rclone.conf")
+                val backupConf = File(context.filesDir, "rclone.conf.import.bak")
+                var hadPriorConf = false
                 try {
                     dbJson = rclone.readDatabaseJson(uri)
                     prefsJson = rclone.readSharedPrefs(uri)
@@ -854,25 +851,54 @@ class MainActivity : AppCompatActivity(),
                     Importer.createTasklist(dbJson)
                     Importer.createFavoritesList(dbJson)
                     JSONObject(prefsJson)
-                    val validRclone = try {
-                        rclone.copyConfigFileFromZip(uri)
-                    } catch (e: Exception) {
-                        statusCode = failureZipMissingConf
-                        false
-                    }
-                    if (statusCode == failureZipMissingConf) {
-                        false
-                    } else if (!validRclone) {
-                        statusCode = failureZipInvalidConf
+                    if (VaultManager.isLocked(context)) {
+                        statusCode = failureUnspecified
                         false
                     } else {
-                        statusCode = successImport
-                        Importer.importJson(dbJson, context)
-                        SharedPreferencesBackup.importJson(prefsJson, context)
-                        VaultManager.syncRcloneConfToVault(context)
-                        VaultManager.syncTasksToVault(context)
-                        VaultManager.syncPrefsToVault(context)
-                        true
+                        if (confFile.exists()) {
+                            hadPriorConf = confFile.copyTo(backupConf, overwrite = true).exists()
+                        }
+                        val validRclone = try {
+                            rclone.copyConfigFileFromZip(uri)
+                        } catch (e: Exception) {
+                            statusCode = failureZipMissingConf
+                            false
+                        }
+                        if (statusCode == failureZipMissingConf) {
+                            false
+                        } else if (!validRclone) {
+                            statusCode = failureZipInvalidConf
+                            false
+                        } else {
+                            try {
+                                val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+                                prefs.edit()
+                                    .remove(getString(R.string.shared_preferences_pinned_remotes))
+                                    .remove(getString(R.string.shared_preferences_drawer_pinned_remotes))
+                                    .remove(getString(R.string.shared_preferences_hidden_remotes))
+                                    .remove(getString(R.string.pref_key_accessible_storage_locations))
+                                    .apply()
+                                Importer.importJson(dbJson, context)
+                                SharedPreferencesBackup.importJson(prefsJson, context)
+                                Rclone.invalidateConfigCache()
+                                VaultManager.syncRcloneConfToVault(context)
+                                VaultManager.syncTasksToVault(context)
+                                VaultManager.syncPrefsToVault(context)
+                                statusCode = successImport
+                                true
+                            } catch (e: Exception) {
+                                if (hadPriorConf && backupConf.exists()) {
+                                    try {
+                                        backupConf.copyTo(confFile, overwrite = true)
+                                        Rclone.invalidateConfigCache()
+                                        VaultManager.syncRcloneConfToVault(context)
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                                statusCode = failureZipInvalidJson
+                                false
+                            }
+                        }
                     }
                 } catch (e: JSONException) {
                     statusCode = failureZipInvalidJson
@@ -880,10 +906,23 @@ class MainActivity : AppCompatActivity(),
                 } catch (e: Exception) {
                     statusCode = failureZipNoJson
                     false
+                } finally {
+                    if (backupConf.exists()) {
+                        ca.pkay.rcloneexplorer.security.VaultCrypto.secureDelete(backupConf)
+                    }
                 }
             } else {
                 try {
                     if (rclone.copyConfigFile(uri)) {
+                        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+                        prefs.edit()
+                            .remove(getString(R.string.shared_preferences_pinned_remotes))
+                            .remove(getString(R.string.shared_preferences_drawer_pinned_remotes))
+                            .remove(getString(R.string.shared_preferences_hidden_remotes))
+                            .remove(getString(R.string.pref_key_accessible_storage_locations))
+                            .apply()
+                        Rclone.invalidateConfigCache()
+                        VaultManager.syncRcloneConfToVault(context)
                         statusCode = successImport
                         true
                     } else {
@@ -899,13 +938,6 @@ class MainActivity : AppCompatActivity(),
             var importedIsEncrypted = false
             var importedRemotes: List<RemoteItem> = emptyList()
             if (success) {
-                val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-                prefs.edit()
-                    .remove(getString(R.string.shared_preferences_pinned_remotes))
-                    .remove(getString(R.string.shared_preferences_drawer_pinned_remotes))
-                    .remove(getString(R.string.shared_preferences_hidden_remotes))
-                    .remove(getString(R.string.pref_key_accessible_storage_locations))
-                    .apply()
                 importedIsEncrypted = rclone.isConfigEncrypted()
                 if (!importedIsEncrypted) {
                     importedRemotes = rclone.getRemotes()
@@ -1007,6 +1039,7 @@ class MainActivity : AppCompatActivity(),
                 val editor = pref.edit()
                 for (remote in generated) {
                     rclone.deleteRemote(remote)
+                    ca.pkay.rcloneexplorer.util.FavoritesRepository.handleRemoteDeleted(context.applicationContext, remote)
                     renamed.remove(remote)
                     editor.remove(getString(R.string.pref_key_renamed_remote_prefix, remote))
                 }
@@ -1115,6 +1148,7 @@ class MainActivity : AppCompatActivity(),
                 .putStringSet(getString(R.string.shared_preferences_drawer_pinned_remotes), pinnedRemotes)
                 .putStringSet(getString(R.string.pref_key_local_alias_remotes), generatedRemotes)
                 .apply()
+            Rclone.invalidateConfigCache()
             VaultManager.syncRcloneConfToVault(context)
         }
     }

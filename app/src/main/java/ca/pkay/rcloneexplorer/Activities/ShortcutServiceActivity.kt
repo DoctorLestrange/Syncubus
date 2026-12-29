@@ -28,14 +28,14 @@ class ShortcutServiceActivity : AppCompatActivity() {
 
         if (intent?.action == TASK_SYNC_ACTION) {
             Log.d(TAG, "Received valid intent.")
-            if (intent.hasExtra(EXTRA_TASK_ID)) {
-                val id = intent.getLongExtra(EXTRA_TASK_ID, -1L)
-                if (id != -1L) {
-                    SyncManager(this.baseContext).queue(id)
-                    Toast.makeText(this, getString(R.string.shortcut_start_service), Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, getString(R.string.shortcut_missing_id), Toast.LENGTH_SHORT).show()
-                }
+            val id = try {
+                if (intent.hasExtra(EXTRA_TASK_ID)) intent.getLongExtra(EXTRA_TASK_ID, -1L) else -1L
+            } catch (_: RuntimeException) {
+                -1L
+            }
+            if (id != -1L) {
+                SyncManager(this.baseContext).queue(id)
+                Toast.makeText(this, getString(R.string.shortcut_start_service), Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(this, getString(R.string.shortcut_missing_id), Toast.LENGTH_SHORT).show()
             }

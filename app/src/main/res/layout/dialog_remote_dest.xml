@@ -115,4 +115,7 @@
         android:layout_height="match_parent"
         android:layout_gravity="center"
         android:visibility="invisible" />
+
+    <include
+        layout="@layout/no_search_results" />
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

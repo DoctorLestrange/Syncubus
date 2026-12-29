@@ -48,6 +48,7 @@ class SharingActivity :
     private var copySucceeded: Boolean = false
     private var pendingShareIntent: Intent? = null
     private var copyStarted: Boolean = false
+    private var uploadQueued: Boolean = false
     private var uploadFuture: Future<*>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newCachedThreadPool()
@@ -85,6 +86,21 @@ class SharingActivity :
             return
         }
 
+        if (savedInstanceState != null) {
+            copyStarted = savedInstanceState.getBoolean(SAVED_COPY_STARTED, false)
+            savedInstanceState.getStringArrayList(SAVED_UPLOAD_LIST)?.let {
+                synchronized(uploadList) {
+                    uploadList.clear()
+                    uploadList.addAll(it)
+                }
+                if (copyStarted && it.isNotEmpty()) {
+                    copySucceeded = true
+                    dataReadyLatch.countDown()
+                }
+            }
+            fragment = supportFragmentManager.findFragmentById(R.id.flFragment)
+        }
+
         // Never copy shared files into unencrypted cache before the vault is unlocked.
         if (VaultManager.isLocked(this)) {
             pendingShareIntent = incoming
@@ -95,8 +111,22 @@ class SharingActivity :
         if (finishIfUnconfigured(rclone)) {
             return
         }
-        startCopyFromIntent(incoming)
-        startRemotesFragment()
+        if (!copyStarted) {
+            startCopyFromIntent(incoming)
+        }
+        if (fragment == null) {
+            startRemotesFragment()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(SAVED_COPY_STARTED, copyStarted)
+        synchronized(uploadList) {
+            if (uploadList.isNotEmpty()) {
+                outState.putStringArrayList(SAVED_UPLOAD_LIST, ArrayList(uploadList))
+            }
+        }
     }
 
     private fun finishIfUnconfigured(rclone: Rclone): Boolean {
@@ -196,6 +226,7 @@ class SharingActivity :
             mainHandler.post {
                 Dialogs.dismissSilently(loadingDialog)
                 if (cancelled.get() || isFinishing || isDestroyed) return@post
+                uploadQueued = true
                 for (uploadFile in filesSnapshot) {
                     EphemeralTaskManager.queueUpload(this, remote, uploadFile, path)
                 }
@@ -282,6 +313,9 @@ class SharingActivity :
                                 val buf = ByteArray(64 * 1024)
                                 var len: Int
                                 while (ins.read(buf).also { len = it } > 0) {
+                                    if (Thread.currentThread().isInterrupted) {
+                                        throw IOException("Share copy cancelled")
+                                    }
                                     out.write(buf, 0, len)
                                 }
                                 out.flush()
@@ -293,6 +327,10 @@ class SharingActivity :
                                 uploadList.add(outFile.absolutePath)
                             }
                         }
+                    } catch (e: SecurityException) {
+                        outFile.delete()
+                        FLog.e(TAG, "Copy security error: ", e)
+                        success = false
                     } catch (e: IOException) {
                         outFile.delete()
                         FLog.e(TAG, "Copy error: ", e)
@@ -325,7 +363,18 @@ class SharingActivity :
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
         uploadFuture?.cancel(true)
-        executor.shutdownNow()
+        if (!isChangingConfigurations) {
+            executor.shutdownNow()
+            if (isFinishing && !uploadQueued) {
+                val toDelete = synchronized(uploadList) { ArrayList(uploadList).also { uploadList.clear() } }
+                for (path in toDelete) {
+                    try {
+                        File(path).delete()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
         super.onDestroy()
     }
 
@@ -355,5 +404,7 @@ class SharingActivity :
 
     companion object {
         private const val TAG = "SharingActivity"
+        private const val SAVED_COPY_STARTED = "saved_share_copy_started"
+        private const val SAVED_UPLOAD_LIST = "saved_share_upload_list"
     }
 }

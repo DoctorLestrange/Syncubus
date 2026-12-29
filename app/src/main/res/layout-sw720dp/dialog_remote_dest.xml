@@ -16,6 +16,9 @@
         android:layout_gravity="center"
         layout="@layout/empty_directory_state" />
 
+    <include
+        layout="@layout/no_search_results" />
+
     <com.google.android.material.appbar.AppBarLayout
         android:layout_width="match_parent"
         android:layout_height="@dimen/actionBarSize">

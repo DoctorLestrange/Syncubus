@@ -20,6 +20,7 @@ class SyncubusApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ca.pkay.rcloneexplorer.util.ThemeEngine.applyNightMode(this)
         installCrashRecorder()
         // If process previously crashed/died while unlocked, ensure no plaintext rclone.conf lingers.
         VaultManager.wipeOrphanedPlaintextIfLocked(this)

@@ -32,6 +32,7 @@ class TriggerActivity : AppCompatActivity() {
     companion object {
         const val ID_EXTRA = "TRIGGER_EDIT_ID"
         private const val SAVED_TRIGGER_JSON = "saved_trigger_json"
+        private const val SAVED_IS_SAVING = "saved_is_saving"
     }
 
     private lateinit var mTrigger: Trigger
@@ -91,6 +92,7 @@ class TriggerActivity : AppCompatActivity() {
 
         dbHandler = DatabaseHandler.getInstance(applicationContext)
         mTaskList = dbHandler.allTasks
+        isSaving = savedInstanceState?.getBoolean(SAVED_IS_SAVING, false) ?: false
 
         val extras = intent.extras
         var loadedTrigger: Trigger? = null
@@ -121,6 +123,7 @@ class TriggerActivity : AppCompatActivity() {
         }
         
         val saveButton = findViewById<FloatingActionButton>(R.id.saveButton)
+        saveButton.isEnabled = !isSaving
         saveButton.setOnClickListener { saveTrigger() }
         setUpTargetsDropdown()
 
@@ -224,8 +227,9 @@ class TriggerActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         if (::mTrigger.isInitialized) {
-            outState.putString(SAVED_TRIGGER_JSON, mTrigger.toString())
+            outState.putString(SAVED_TRIGGER_JSON, mTrigger.asJSON().toString())
         }
+        outState.putBoolean(SAVED_IS_SAVING, isSaving)
     }
 
     override fun onDestroy() {
@@ -333,14 +337,21 @@ class TriggerActivity : AppCompatActivity() {
         if (isSaving) return
         isSaving = true
         findViewById<FloatingActionButton>(R.id.saveButton)?.isEnabled = false
-        val triggerToSave = mTrigger
+        val triggerSnapshot = Trigger(mTrigger.id).apply {
+            title = mTrigger.title
+            isEnabled = mTrigger.isEnabled
+            setWeekdays(mTrigger.getWeekdays().toByte())
+            time = mTrigger.time
+            triggerTarget = mTrigger.triggerTarget
+            type = mTrigger.type
+        }
         val appCtx = applicationContext
         ioExecutor.execute {
-            val saved = if (triggerToSave.id == Trigger.TRIGGER_ID_DOESNTEXIST) {
-                dbHandler.createTrigger(triggerToSave)
+            val saved = if (triggerSnapshot.id == Trigger.TRIGGER_ID_DOESNTEXIST) {
+                dbHandler.createTrigger(triggerSnapshot)
             } else {
-                dbHandler.updateTrigger(triggerToSave)
-                triggerToSave
+                dbHandler.updateTrigger(triggerSnapshot)
+                triggerSnapshot
             }
             VaultManager.syncTasksToVault(appCtx)
             runOnUiThread {

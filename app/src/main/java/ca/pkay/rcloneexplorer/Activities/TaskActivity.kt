@@ -35,6 +35,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
     private var cachedRemotes: List<RemoteItem> = emptyList()
     private var cachedRemoteNames: Array<String> = emptyArray()
     private var isSaving = false
+    private var dataLoaded = false
 
     private lateinit var syncDescription: TextView
     private lateinit var remotePath: EditText
@@ -74,9 +75,11 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
                 if (path.startsWith(provider)) {
                     val parts = path.substring(provider.length).split(":", limit = 2)
                     if (parts.size >= 2) {
+                        remotePathHolder = parts[1]
                         remotePath.setText(parts[1])
                         val index = remoteItems.indexOf(parts[0])
                         if (index >= 0) {
+                            lastSelectedRemotePos = index
                             remoteDropdown.setSelection(index)
                         }
                     } else {
@@ -114,7 +117,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
         val saveFab = findViewById<FloatingActionButton>(R.id.saveButton)
         saveFab.isEnabled = false
         saveFab.setOnClickListener {
-            if (isSaving) return@setOnClickListener
+            if (!dataLoaded || isSaving) return@setOnClickListener
             if (existingTask == null) {
                 saveTask()
             } else {
@@ -142,7 +145,10 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
         prepareSyncDirectionDropdown()
         prepareLocal()
         prepareRemote(savedInstanceState)
+        localPath.isEnabled = false
+        remotePath.isEnabled = false
 
+        val isFreshCreate = savedInstanceState == null
         ioExecutor.execute {
             val loadedTask = if (taskId != 0L) dbHandler.getTask(taskId) else null
             val loadedRemotes = rcloneInstance.getRemotes()
@@ -160,12 +166,17 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
                 existingTask = loadedTask
                 cachedRemotes = loadedRemotes
                 cachedRemoteNames = names
-                findViewById<TextView>(R.id.task_title_textfield).text = loadedTask?.title
-                switchWifi.isChecked = loadedTask?.wifionly ?: false
-                switchMD5sum.isChecked = loadedTask?.md5sum ?: false
-                if (loadedTask != null) {
-                    localPath.setText(loadedTask.localPath)
-                    syncDirection.setSelection((loadedTask.direction - 1).coerceAtLeast(0))
+                dataLoaded = true
+                localPath.isEnabled = true
+                remotePath.isEnabled = true
+                if (isFreshCreate) {
+                    findViewById<TextView>(R.id.task_title_textfield).text = loadedTask?.title
+                    switchWifi.isChecked = loadedTask?.wifionly ?: false
+                    switchMD5sum.isChecked = loadedTask?.md5sum ?: false
+                    if (loadedTask != null) {
+                        localPath.setText(loadedTask.localPath)
+                        syncDirection.setSelection((loadedTask.direction - 1).coerceAtLeast(0))
+                    }
                 }
                 bindRemoteDropdown(savedInstanceState)
                 saveFab.isEnabled = true
@@ -314,11 +325,17 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
                 }
                 isRestoringState = false
                 if (lastSelectedRemotePos == -1 || position != lastSelectedRemotePos) {
+                    val userChanged = lastSelectedRemotePos != -1
                     lastSelectedRemotePos = position
-                    remotePath.setText("")
                     val remotename = remoteDropdown.selectedItem?.toString() ?: return
-                    if (existingTask?.remoteId == remotename) {
+                    if (userChanged && existingTask?.remoteId != remotename) {
+                        remotePathHolder = ""
+                        remotePath.setText("")
+                    } else if (existingTask?.remoteId == remotename && remotePathHolder.isNotEmpty()) {
                         remotePath.setText(remotePathHolder)
+                    } else if (userChanged) {
+                        remotePathHolder = ""
+                        remotePath.setText("")
                     }
                 }
             }
@@ -344,16 +361,18 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
     }
 
     private fun bindRemoteDropdown(savedInstanceState: Bundle?) {
-        remotePathHolder = savedInstanceState?.getString(SAVED_REMOTE_PATH_HOLDER)
-            ?: existingTask?.remotePath.orEmpty()
+        val savedPath = savedInstanceState?.getString(SAVED_REMOTE_PATH_HOLDER)
+        remotePathHolder = if (!savedPath.isNullOrEmpty()) {
+            savedPath
+        } else {
+            existingTask?.remotePath.orEmpty()
+        }
         remoteDropdown.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, cachedRemoteNames)
 
-        if (savedInstanceState != null) {
-            val savedPos = savedInstanceState.getInt(SAVED_REMOTE_SPINNER_POS, -1)
-            if (savedPos in cachedRemoteNames.indices) {
-                lastSelectedRemotePos = savedPos
-                remoteDropdown.setSelection(savedPos)
-            }
+        val savedPos = savedInstanceState?.getInt(SAVED_REMOTE_SPINNER_POS, -1) ?: -1
+        if (savedPos in cachedRemoteNames.indices) {
+            lastSelectedRemotePos = savedPos
+            remoteDropdown.setSelection(savedPos)
         } else if (existingTask != null) {
             val idx = cachedRemoteNames.indexOf(existingTask?.remoteId)
             if (idx >= 0) {

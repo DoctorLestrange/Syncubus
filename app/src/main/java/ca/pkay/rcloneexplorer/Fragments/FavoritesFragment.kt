@@ -91,6 +91,8 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
     private var isPopulatingRemoteChips = false
     private var lastDistinctRemotes: List<Pair<String, String>> = emptyList()
     private var searchDebounceRunnable: Runnable? = null
+    private val loadSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private var remotesLoadSucceeded: Boolean = false
     private var hostContext: Context? = null
 
     override fun onAttach(context: Context) {
@@ -192,7 +194,7 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
     }
 
     private fun updateMenuItemVisibility() {
-        cleanupMenuItem?.isVisible = unavailableCount > 0
+        cleanupMenuItem?.isVisible = remotesLoadSucceeded && unavailableCount > 0
         clearMenuItem?.isVisible = allEntries.isNotEmpty()
     }
 
@@ -266,8 +268,11 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
         val ctx = hostContext ?: context ?: return
         val appCtx = ctx.applicationContext
         if (backgroundExecutor.isShutdown || VaultManager.isLocked(appCtx)) return
+        val seq = loadSeq.incrementAndGet()
         backgroundExecutor.execute {
-            val remoteList = Rclone(appCtx).getRemotes().toMutableList()
+            val loadedRemotes = Rclone(appCtx).getRemotesOrNull()
+            val loadOk = loadedRemotes != null
+            val remoteList = loadedRemotes?.toMutableList() ?: mutableListOf()
             RemoteItem.prepareDisplay(appCtx, remoteList)
             val remoteMap = remoteList.associateBy { it.name }
             val favorites = FavoritesRepository.getAllFavorites(appCtx)
@@ -276,13 +281,14 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
                 val fileItem = remote?.let { fav.toFileItem(it) }
                 FavoritesRepository.FavoriteDisplayEntry(fav, remote, fileItem)
             }
-            val missingCount = entries.count { !it.isRemoteAvailable }
+            val missingCount = if (loadOk) entries.count { !it.isRemoteAvailable } else 0
             val remoteKeys = remoteMap.keys
 
             mainHandler.post {
-                if (!isAdded || view == null) return@post
+                if (!isAdded || view == null || seq != loadSeq.get()) return@post
+                remotesLoadSucceeded = loadOk
                 allEntries = entries
-                validRemoteNames = remoteKeys
+                validRemoteNames = if (loadOk) remoteKeys else emptySet()
                 unavailableCount = missingCount
                 rebuildRemoteChips(entries)
                 updateMenuItemVisibility()
@@ -300,7 +306,9 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
         if (distinctRemotes.size < 2) {
             selectedRemoteName = null
             remoteChipsScroll.visibility = View.GONE
+            isPopulatingRemoteChips = true
             remoteChipGroup.removeAllViews()
+            isPopulatingRemoteChips = false
             lastDistinctRemotes = emptyList()
             return
         }
@@ -487,14 +495,13 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
         val ctx = hostContext ?: context ?: return
         val appCtx = ctx.applicationContext
         val fav = entry.favorite
-        val rootView = view
         if (backgroundExecutor.isShutdown) return
         backgroundExecutor.execute {
             FavoritesRepository.remove(appCtx, fav.remoteName, fav.path)
             mainHandler.post {
                 if (!isAdded || view == null) return@post
                 loadFavorites()
-                val snackAnchor = rootView ?: view ?: return@post
+                val snackAnchor = view ?: return@post
                 Snackbar.make(
                     snackAnchor,
                     getString(R.string.favorite_removed_named, fav.name),
@@ -566,8 +573,9 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
                     val removed = FavoritesRepository.removeUnavailable(appCtx, snapshotValid)
                     mainHandler.post {
                         if (!isAdded || view == null) return@post
+                        val activeCtx = hostContext ?: context ?: return@post
                         Toasty.info(
-                            ctx,
+                            activeCtx,
                             resources.getQuantityString(R.plurals.favorites_removed_count, removed, removed),
                             Toast.LENGTH_SHORT,
                             true
@@ -721,7 +729,6 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
     override fun onDestroyView() {
         searchDebounceRunnable?.let { mainHandler.removeCallbacks(it) }
         searchDebounceRunnable = null
-        mainHandler.removeCallbacksAndMessages(null)
         lastDistinctRemotes = emptyList()
         super.onDestroyView()
     }

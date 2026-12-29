@@ -33,7 +33,16 @@ class LogRecyclerViewAdapter(
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val selectedTrigger = entries?.get(position) ?: return
         try {
-            val timestamp = selectedTrigger.optString(SyncLog.TIMESTAMP).toLongOrNull() ?: return
+            val timestamp = selectedTrigger.optString(SyncLog.TIMESTAMP).toLongOrNull()
+            if (timestamp == null) {
+                holder.logtitle.text = ""
+                holder.logdetails.text = ""
+                holder.logdate.text = ""
+                holder.logtitle.setOnClickListener(null)
+                holder.logItemFrame.setOnClickListener(null)
+                holder.logIcon.setImageDrawable(null)
+                return
+            }
             val df = Date(timestamp)
             val timeFormattedFull = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(df)

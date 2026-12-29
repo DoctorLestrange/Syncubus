@@ -86,6 +86,7 @@ class GlobalSearchActivity : AppCompatActivity(),
     private var selectedRemoteName: String? = null // null = all non-hidden remotes
     private var currentFilter = RemoteSearchEngine.ItemFilter.BOTH
     private var activeQuery = ""
+    @Volatile
     private var searchGeneration = 0L
     private var completedRemotes = 0
     private var targetedRemotesCount = 0
@@ -329,7 +330,7 @@ class GlobalSearchActivity : AppCompatActivity(),
         }
 
         activeQuery = query
-        val generation = ++searchGeneration
+        val generation = synchronized(pendingMatches) { ++searchGeneration }
         completedRemotes = 0
         targetedRemotesCount = targets.size
         errorCount = 0
@@ -350,6 +351,7 @@ class GlobalSearchActivity : AppCompatActivity(),
         searchEngine.searchRemotes(targets, options, object : RemoteSearchEngine.SearchCallback {
             override fun onMatch(item: FileItem, relativeParentPath: String) {
                 synchronized(pendingMatches) {
+                    if (generation != searchGeneration) return
                     pendingMatches.add(GlobalSearchAdapter.SearchEntry(item, relativeParentPath))
                 }
                 mainHandler.post {
@@ -729,13 +731,13 @@ class GlobalSearchActivity : AppCompatActivity(),
     }
 
     private fun cancelSearch() {
-        searchGeneration++
         activeQuery = ""
         pendingSearch?.let { mainHandler.removeCallbacks(it) }
         pendingSearch = null
         flushMatchesRunnable?.let { mainHandler.removeCallbacks(it) }
         flushMatchesRunnable = null
         synchronized(pendingMatches) {
+            searchGeneration++
             pendingMatches.clear()
         }
         searchEngine.cancel()
