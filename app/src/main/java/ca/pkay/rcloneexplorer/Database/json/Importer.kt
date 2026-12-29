@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.Database.json
 
 import android.content.Context
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
+import ca.pkay.rcloneexplorer.Items.FavoriteItem
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
 import kotlinx.serialization.SerializationException
@@ -14,10 +15,11 @@ object Importer {
     fun importJson(json: String, context: Context) {
         val triggers = createTriggerlist(json)
         val tasks = createTasklist(json)
+        val favorites = createFavoritesList(json)
 
         val dbHandler = DatabaseHandler(context)
         try {
-            dbHandler.replaceAllInTransaction(tasks, triggers)
+            dbHandler.replaceAllInTransaction(tasks, triggers, favorites)
         } finally {
             dbHandler.close()
         }
@@ -52,6 +54,26 @@ object Importer {
                 result.add(Task.fromString(taskObject.toString()))
             } catch (e: SerializationException) {
                 throw JSONException("Invalid task entry: ${e.message}")
+            }
+        }
+        return result
+    }
+
+    @JvmStatic
+    @Throws(JSONException::class)
+    fun createFavoritesList(content: String): ArrayList<FavoriteItem> {
+        val result = ArrayList<FavoriteItem>()
+        val reader = JSONObject(content)
+        if (!reader.has("favorites") || reader.isNull("favorites")) {
+            return result
+        }
+        val array = reader.getJSONArray("favorites")
+        for (i in 0 until array.length()) {
+            val favObject = array.getJSONObject(i)
+            try {
+                result.add(FavoriteItem.fromString(favObject.toString()))
+            } catch (e: SerializationException) {
+                throw JSONException("Invalid favorite entry: ${e.message}")
             }
         }
         return result

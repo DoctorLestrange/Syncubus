@@ -25,6 +25,12 @@ object Exporter {
                 triggers.put(trigger.asJSON())
             }
             main.put("trigger", triggers)
+
+            val favorites = JSONArray()
+            for (favorite in dbHandler.allFavorites) {
+                favorites.put(favorite.asJSON())
+            }
+            main.put("favorites", favorites)
             return main.toString()
         } finally {
             dbHandler.close()

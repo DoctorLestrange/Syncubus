@@ -115,6 +115,9 @@ class FileItem : Parcelable {
     val path: String
         get() = if (startAtRoot && !rawPath.startsWith("/")) "/$rawPath" else rawPath
 
+    val isStartAtRoot: Boolean
+        get() = startAtRoot
+
     private fun sizeToHumanReadable(size: Long): String {
         if (size < 0) return ""
         val unit = 1000
@@ -170,6 +173,50 @@ class FileItem : Parcelable {
         val CREATOR: Parcelable.Creator<FileItem> = object : Parcelable.Creator<FileItem> {
             override fun createFromParcel(parcel: Parcel): FileItem = FileItem(parcel)
             override fun newArray(size: Int): Array<FileItem?> = arrayOfNulls(size)
+        }
+
+        @JvmStatic
+        fun fromStoredMetadata(
+            remote: RemoteItem?,
+            rawPath: String,
+            name: String,
+            size: Long,
+            modTimeMs: Long,
+            mimeType: String?,
+            isDir: Boolean,
+            startAtRoot: Boolean
+        ): FileItem {
+            val humanTime = if (modTimeMs < 1L) {
+                ""
+            } else {
+                val now = System.currentTimeMillis()
+                val rel = DateUtils.getRelativeTimeSpanString(modTimeMs, now, DateUtils.MINUTE_IN_MILLIS).toString()
+                if (rel.startsWith("In") || rel.startsWith("0")) "Now" else rel
+            }
+            val formattedTime = if (modTimeMs < 1L) "" else DateFormat.getDateTimeInstance().format(modTimeMs)
+            val humanSize = if (size < 0) {
+                ""
+            } else if (size < 1000) {
+                "$size B"
+            } else {
+                var exp = (ln(size.toDouble()) / ln(1000.0)).toInt()
+                val prefixes = "kMGTPE"
+                exp = max(1, min(exp, prefixes.length))
+                String.format(Locale.US, "%.1f %sB", size / 1000.0.pow(exp.toDouble()), prefixes[exp - 1])
+            }
+            return FileItem(
+                remote = remote,
+                rawPath = rawPath,
+                name = name,
+                size = size,
+                humanReadableSize = humanSize,
+                modTime = modTimeMs,
+                humanReadableModTime = humanTime,
+                formattedModTime = formattedTime,
+                mimeType = mimeType,
+                isDir = isDir,
+                startAtRoot = startAtRoot
+            )
         }
 
         @JvmStatic

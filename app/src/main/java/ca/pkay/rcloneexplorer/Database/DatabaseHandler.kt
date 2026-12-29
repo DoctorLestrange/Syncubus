@@ -8,12 +8,15 @@ import android.database.sqlite.SQLiteOpenHelper
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.DATABASE_NAME
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.DATABASE_VERSION
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_CREATE_TABLES_TASKS
+import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_CREATE_TABLE_FAVORITES
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_CREATE_TABLE_TRIGGER
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_UPDATE_TASK_ADD_MD5
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_UPDATE_TASK_ADD_WIFI
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_UPDATE_TRIGGER_ADD_TYPE
+import ca.pkay.rcloneexplorer.Items.FavoriteItem
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
+import ca.pkay.rcloneexplorer.util.RemoteFileActions
 import java.util.ArrayList
 
 class DatabaseHandler(context: Context?) :
@@ -25,6 +28,7 @@ class DatabaseHandler(context: Context?) :
         sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_MD5)
         sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_WIFI)
         sqLiteDatabase.execSQL(SQL_UPDATE_TRIGGER_ADD_TYPE)
+        sqLiteDatabase.execSQL(SQL_CREATE_TABLE_FAVORITES)
     }
 
     override fun onUpgrade(sqLiteDatabase: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -37,6 +41,9 @@ class DatabaseHandler(context: Context?) :
         }
         if (oldVersion < 4) {
             sqLiteDatabase.execSQL(SQL_UPDATE_TRIGGER_ADD_TYPE)
+        }
+        if (oldVersion < 5) {
+            sqLiteDatabase.execSQL(SQL_CREATE_TABLE_FAVORITES)
         }
     }
 
@@ -307,24 +314,317 @@ class DatabaseHandler(context: Context?) :
         return trigger
     }
 
+    val allFavorites: List<FavoriteItem>
+        get() {
+            val db = readableDatabase
+            val results: MutableList<FavoriteItem> = ArrayList()
+            db.query(
+                FavoriteItem.TABLE_NAME,
+                favoriteProjection,
+                null,
+                null,
+                null,
+                null,
+                FavoriteItem.COLUMN_NAME_ADDED_AT + " DESC"
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    results.add(favoriteFromCursor(cursor))
+                }
+            }
+            return results
+        }
+
+    fun getFavoritePathsForRemote(remoteName: String): Set<String> {
+        val db = readableDatabase
+        val paths = HashSet<String>()
+        db.query(
+            FavoriteItem.TABLE_NAME,
+            arrayOf(FavoriteItem.COLUMN_NAME_PATH),
+            FavoriteItem.COLUMN_NAME_REMOTE_NAME + " = ?",
+            arrayOf(remoteName),
+            null,
+            null,
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                paths.add(cursor.getString(0).orEmpty())
+            }
+        }
+        return paths
+    }
+
+    fun getAllFavoriteKeys(): Set<Pair<String, String>> {
+        val db = readableDatabase
+        val keys = HashSet<Pair<String, String>>()
+        db.query(
+            FavoriteItem.TABLE_NAME,
+            arrayOf(FavoriteItem.COLUMN_NAME_REMOTE_NAME, FavoriteItem.COLUMN_NAME_PATH),
+            null,
+            null,
+            null,
+            null,
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                keys.add(cursor.getString(0).orEmpty() to cursor.getString(1).orEmpty())
+            }
+        }
+        return keys
+    }
+
+    fun isFavorite(remoteName: String, rawPath: String): Boolean {
+        val normalized = FavoriteItem.normalizePath(remoteName, rawPath)
+        val db = readableDatabase
+        db.query(
+            FavoriteItem.TABLE_NAME,
+            arrayOf(FavoriteItem.COLUMN_NAME_ID),
+            FavoriteItem.COLUMN_NAME_REMOTE_NAME + " = ? AND " + FavoriteItem.COLUMN_NAME_PATH + " = ?",
+            arrayOf(remoteName, normalized),
+            null,
+            null,
+            null,
+            "1"
+        ).use { cursor ->
+            return cursor.moveToFirst()
+        }
+    }
+
+    fun upsertFavorite(item: FavoriteItem): FavoriteItem {
+        val db = writableDatabase
+        val normalized = item.copy(path = FavoriteItem.normalizePath(item.remoteName, item.path))
+        val values = getFavoriteContentValues(normalized)
+        val rowId = db.insertWithOnConflict(
+            FavoriteItem.TABLE_NAME,
+            null,
+            values,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+        if (rowId != -1L) {
+            normalized.id = rowId
+        }
+        return normalized
+    }
+
+    fun deleteFavorite(remoteName: String, rawPath: String): Int {
+        val normalized = FavoriteItem.normalizePath(remoteName, rawPath)
+        val db = writableDatabase
+        return db.delete(
+            FavoriteItem.TABLE_NAME,
+            FavoriteItem.COLUMN_NAME_REMOTE_NAME + " = ? AND " + FavoriteItem.COLUMN_NAME_PATH + " = ?",
+            arrayOf(remoteName, normalized)
+        )
+    }
+
+    fun deleteFavoritesForRemote(remoteName: String): Int {
+        val db = writableDatabase
+        return db.delete(
+            FavoriteItem.TABLE_NAME,
+            FavoriteItem.COLUMN_NAME_REMOTE_NAME + " = ?",
+            arrayOf(remoteName)
+        )
+    }
+
+    fun deleteFavoritesByRemoteNamesNotIn(validRemoteNames: Set<String>): Int {
+        val db = writableDatabase
+        if (validRemoteNames.isEmpty()) {
+            return db.delete(FavoriteItem.TABLE_NAME, null, null)
+        }
+        val placeholders = validRemoteNames.joinToString(",") { "?" }
+        return db.delete(
+            FavoriteItem.TABLE_NAME,
+            FavoriteItem.COLUMN_NAME_REMOTE_NAME + " NOT IN ($placeholders)",
+            validRemoteNames.toTypedArray()
+        )
+    }
+
+    fun deleteFavoritesByPath(remoteName: String, rawPath: String, isDir: Boolean): Int {
+        val normalized = FavoriteItem.normalizePath(remoteName, rawPath)
+        val db = writableDatabase
+        if (!isDir) {
+            return db.delete(
+                FavoriteItem.TABLE_NAME,
+                FavoriteItem.COLUMN_NAME_REMOTE_NAME + " = ? AND " + FavoriteItem.COLUMN_NAME_PATH + " = ?",
+                arrayOf(remoteName, normalized)
+            )
+        }
+        var deleted = 0
+        db.beginTransaction()
+        try {
+            val matchingIds = ArrayList<String>()
+            db.query(
+                FavoriteItem.TABLE_NAME,
+                arrayOf(FavoriteItem.COLUMN_NAME_ID, FavoriteItem.COLUMN_NAME_PATH),
+                FavoriteItem.COLUMN_NAME_REMOTE_NAME + " = ?",
+                arrayOf(remoteName),
+                null,
+                null,
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val rowPath = cursor.getString(1).orEmpty()
+                    if (rowPath == normalized || RemoteFileActions.isDescendantPath(rowPath, normalized)) {
+                        matchingIds.add(cursor.getLong(0).toString())
+                    }
+                }
+            }
+            for (id in matchingIds) {
+                deleted += db.delete(
+                    FavoriteItem.TABLE_NAME,
+                    FavoriteItem.COLUMN_NAME_ID + " = ?",
+                    arrayOf(id)
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return deleted
+    }
+
+    fun renameOrMoveFavorite(
+        remoteName: String,
+        oldRawPath: String,
+        newRawPath: String,
+        newName: String,
+        isDir: Boolean
+    ): Boolean {
+        val oldNorm = FavoriteItem.normalizePath(remoteName, oldRawPath)
+        val newNorm = FavoriteItem.normalizePath(remoteName, newRawPath)
+        if (oldNorm == newNorm) return false
+        val db = writableDatabase
+        var changed = false
+        db.beginTransaction()
+        try {
+            val rows = ArrayList<Pair<Long, String>>()
+            db.query(
+                FavoriteItem.TABLE_NAME,
+                arrayOf(FavoriteItem.COLUMN_NAME_ID, FavoriteItem.COLUMN_NAME_PATH),
+                FavoriteItem.COLUMN_NAME_REMOTE_NAME + " = ?",
+                arrayOf(remoteName),
+                null,
+                null,
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    rows.add(cursor.getLong(0) to cursor.getString(1).orEmpty())
+                }
+            }
+            for ((rowId, rowPath) in rows) {
+                if (rowPath == oldNorm) {
+                    val values = ContentValues().apply {
+                        put(FavoriteItem.COLUMN_NAME_PATH, newNorm)
+                        put(FavoriteItem.COLUMN_NAME_NAME, newName)
+                    }
+                    db.updateWithOnConflict(
+                        FavoriteItem.TABLE_NAME,
+                        values,
+                        FavoriteItem.COLUMN_NAME_ID + " = ?",
+                        arrayOf(rowId.toString()),
+                        SQLiteDatabase.CONFLICT_REPLACE
+                    )
+                    changed = true
+                } else if (isDir) {
+                    val remapped = RemoteFileActions.remapDescendantPath(rowPath, oldNorm, newNorm)
+                    if (remapped != null) {
+                        val values = ContentValues().apply {
+                            put(FavoriteItem.COLUMN_NAME_PATH, remapped)
+                        }
+                        db.updateWithOnConflict(
+                            FavoriteItem.TABLE_NAME,
+                            values,
+                            FavoriteItem.COLUMN_NAME_ID + " = ?",
+                            arrayOf(rowId.toString()),
+                            SQLiteDatabase.CONFLICT_REPLACE
+                        )
+                        changed = true
+                    }
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return changed
+    }
+
+    fun clearAllFavorites(): Int {
+        val db = writableDatabase
+        return db.delete(FavoriteItem.TABLE_NAME, null, null)
+    }
+
+    private val favoriteProjection: Array<String>
+        get() = arrayOf(
+            FavoriteItem.COLUMN_NAME_ID,
+            FavoriteItem.COLUMN_NAME_REMOTE_NAME,
+            FavoriteItem.COLUMN_NAME_PATH,
+            FavoriteItem.COLUMN_NAME_NAME,
+            FavoriteItem.COLUMN_NAME_SIZE,
+            FavoriteItem.COLUMN_NAME_MOD_TIME,
+            FavoriteItem.COLUMN_NAME_MIME_TYPE,
+            FavoriteItem.COLUMN_NAME_IS_DIR,
+            FavoriteItem.COLUMN_NAME_START_AT_ROOT,
+            FavoriteItem.COLUMN_NAME_ADDED_AT
+        )
+
+    private fun favoriteFromCursor(cursor: Cursor): FavoriteItem = FavoriteItem(
+        id = cursor.getLong(0),
+        remoteName = cursor.getString(1).orEmpty(),
+        path = cursor.getString(2).orEmpty(),
+        name = cursor.getString(3).orEmpty(),
+        size = cursor.getLong(4),
+        modTime = cursor.getLong(5),
+        mimeType = if (cursor.isNull(6)) null else cursor.getString(6),
+        isDir = cursor.getInt(7) == 1,
+        startAtRoot = cursor.getInt(8) == 1,
+        addedAt = cursor.getLong(9)
+    )
+
+    private fun getFavoriteContentValues(item: FavoriteItem): ContentValues = ContentValues().apply {
+        put(FavoriteItem.COLUMN_NAME_REMOTE_NAME, item.remoteName)
+        put(FavoriteItem.COLUMN_NAME_PATH, item.path)
+        put(FavoriteItem.COLUMN_NAME_NAME, item.name)
+        put(FavoriteItem.COLUMN_NAME_SIZE, item.size)
+        put(FavoriteItem.COLUMN_NAME_MOD_TIME, item.modTime)
+        if (item.mimeType != null) {
+            put(FavoriteItem.COLUMN_NAME_MIME_TYPE, item.mimeType)
+        } else {
+            putNull(FavoriteItem.COLUMN_NAME_MIME_TYPE)
+        }
+        put(FavoriteItem.COLUMN_NAME_IS_DIR, if (item.isDir) 1 else 0)
+        put(FavoriteItem.COLUMN_NAME_START_AT_ROOT, if (item.startAtRoot) 1 else 0)
+        put(FavoriteItem.COLUMN_NAME_ADDED_AT, item.addedAt)
+    }
+
+    private fun getFavoriteContentValuesWithId(item: FavoriteItem): ContentValues {
+        val values = getFavoriteContentValues(item)
+        values.put(FavoriteItem.COLUMN_NAME_ID, item.id)
+        return values
+    }
+
     fun deleteEveryting() {
         val db = writableDatabase
         db.beginTransaction()
         try {
             db.delete(Trigger.TABLE_NAME, null, null)
             db.delete(Task.TABLE_NAME, null, null)
+            db.delete(FavoriteItem.TABLE_NAME, null, null)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
     }
 
-    fun replaceAllInTransaction(tasks: List<Task>, triggers: List<Trigger>) {
+    fun replaceAllInTransaction(
+        tasks: List<Task>,
+        triggers: List<Trigger>,
+        favorites: List<FavoriteItem> = emptyList()
+    ) {
         val db = writableDatabase
         db.beginTransaction()
         try {
             db.delete(Trigger.TABLE_NAME, null, null)
             db.delete(Task.TABLE_NAME, null, null)
+            db.delete(FavoriteItem.TABLE_NAME, null, null)
             for (task in tasks) {
                 if (task.id <= 0L) {
                     db.insert(Task.TABLE_NAME, null, getTaskContentValues(task))
@@ -345,6 +645,24 @@ class DatabaseHandler(context: Context?) :
                         Trigger.TABLE_NAME,
                         null,
                         getTriggerContentValuesWithID(trigger),
+                        SQLiteDatabase.CONFLICT_REPLACE
+                    )
+                }
+            }
+            for (fav in favorites) {
+                val normalized = fav.copy(path = FavoriteItem.normalizePath(fav.remoteName, fav.path))
+                if (normalized.id <= 0L) {
+                    db.insertWithOnConflict(
+                        FavoriteItem.TABLE_NAME,
+                        null,
+                        getFavoriteContentValues(normalized),
+                        SQLiteDatabase.CONFLICT_REPLACE
+                    )
+                } else {
+                    db.insertWithOnConflict(
+                        FavoriteItem.TABLE_NAME,
+                        null,
+                        getFavoriteContentValuesWithId(normalized),
                         SQLiteDatabase.CONFLICT_REPLACE
                     )
                 }
