@@ -48,6 +48,7 @@ class ProviderListFragment() : Fragment() {
 
     private var mRootView: View? = null
     private var mFab: FloatingActionButton? = null
+    private var mAdapter: RemoteConfigListItemAdapter? = null
 
 
     companion object {
@@ -88,6 +89,7 @@ class ProviderListFragment() : Fragment() {
     override fun onDestroyView() {
         mRootView = null
         mFab = null
+        mAdapter = null
         super.onDestroyView()
     }
 
@@ -104,35 +106,44 @@ class ProviderListFragment() : Fragment() {
         }
 
         val recyclerView: RecyclerView = view.findViewById(R.id.config_content)
-        recyclerView.adapter = updateList()
+        recyclerView.setHasFixedSize(true)
         recyclerView.layoutManager = LinearLayoutManager(context)
+        val adapter = updateList()
+        mAdapter = adapter
+        recyclerView.adapter = adapter
+    }
+
+    private fun filteredSortedProviders(): List<Provider> {
+        var filteredProvider = mProviders
+        if (mProviderFilter.isNotBlank()) {
+            filteredProvider = filteredProvider.filter {
+                it.name.contains(mProviderFilter, true) ||
+                    it.description.contains(mProviderFilter, true)
+            }
+        }
+        return filteredProvider.sortedWith(compareBy { it.name })
     }
 
     fun updateList(): RemoteConfigListItemAdapter {
-        var filteredProvider = mProviders
-        if(mProviderFilter.isNotBlank()) {
-            filteredProvider = filteredProvider.filter {
-                it.name.contains(mProviderFilter, true) ||
-                        it.description.contains(mProviderFilter, true)
-            }
-        }
-
         return RemoteConfigListItemAdapter(
-            ArrayList(filteredProvider.sortedWith(compareBy { it.name })),
+            ArrayList(filteredSortedProviders()),
             requireContext(),
             mSelectionChangeListener,
             mPreselection
         )
-
     }
 
     fun setSearchterm (term: String) {
         mProviderFilter = term
-
-        if(mRootView != null) {
+        val adapter = mAdapter
+        if (adapter != null) {
+            adapter.updateProviders(filteredSortedProviders())
+        } else if (mRootView != null) {
             val recyclerView: RecyclerView = (mRootView as View).findViewById(R.id.config_content)
-            recyclerView.adapter = updateList()
             recyclerView.layoutManager = LinearLayoutManager(context)
+            val created = updateList()
+            mAdapter = created
+            recyclerView.adapter = created
         }
     }
 }

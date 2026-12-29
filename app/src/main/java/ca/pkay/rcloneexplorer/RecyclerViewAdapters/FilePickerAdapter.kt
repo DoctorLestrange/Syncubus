@@ -34,8 +34,11 @@ class FilePickerAdapter(
     }
 
     private var fileList: ArrayList<File> = ArrayList(fileList)
-    private var selectedFiles: ArrayList<File> = ArrayList()
+    private var selectedFiles: LinkedHashSet<File> = LinkedHashSet()
     private val listener: OnClickListener = context as OnClickListener
+    private val glideOption: RequestOptions = RequestOptions()
+        .centerCrop()
+        .placeholder(R.drawable.ic_file)
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.file_picker_item, parent, false)
@@ -46,6 +49,7 @@ class FilePickerAdapter(
         val file = fileList[position]
 
         if (file.isDirectory) {
+            Glide.with(context).clear(holder.fileIcon)
             holder.fileIcon.visibility = View.INVISIBLE
             holder.dirIcon.visibility = View.VISIBLE
             holder.interpunct.visibility = View.INVISIBLE
@@ -59,14 +63,12 @@ class FilePickerAdapter(
 
             val mimeType = FileItem.getMimeType("application/octet-stream", file.path)
             if (mimeType != null && (mimeType.startsWith("image") || mimeType.startsWith("video"))) {
-                val glideOption = RequestOptions()
-                    .centerCrop()
-                    .placeholder(R.drawable.ic_file)
                 Glide.with(context)
                     .load(file)
                     .apply(glideOption)
                     .into(holder.fileIcon)
             } else {
+                Glide.with(context).clear(holder.fileIcon)
                 holder.fileIcon.setImageResource(R.drawable.ic_file)
             }
         }
@@ -139,12 +141,12 @@ class FilePickerAdapter(
     }
 
     fun setSelectedFiles(data: ArrayList<File>) {
-        selectedFiles = ArrayList(data)
+        selectedFiles = LinkedHashSet(data)
         notifyDataSetChanged()
         listener.onSelectionChanged(selectedFiles.isNotEmpty())
     }
 
-    fun getSelectedFiles(): ArrayList<File> = selectedFiles
+    fun getSelectedFiles(): ArrayList<File> = ArrayList(selectedFiles)
 
     val isDataSelected: Boolean
         get() = selectedFiles.isNotEmpty()

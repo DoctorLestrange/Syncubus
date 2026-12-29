@@ -426,7 +426,8 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
                 if (remoteItem.isDrawerPinned) {
                     pinToDrawerListener?.addRemoteToNavDrawer()
                 }
-                refreshRemotes()
+                remotes.sort()
+                recyclerViewAdapter?.newData(remotes)
             }
             .show()
     }
@@ -442,6 +443,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
                 executor.execute {
                     rclone.deleteRemote(remoteItem.name)
                     FavoritesRepository.handleRemoteDeleted(appContext, remoteItem.name)
+                    val remainingEmpty = rclone.getRemotes().isEmpty()
                     mainHandler.post {
                         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(appContext)
                         val editor = sharedPreferences.edit()
@@ -469,7 +471,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
 
                         remotes.remove(remoteItem)
                         recyclerViewAdapter?.removeItem(remoteItem)
-                        if (isAdded && rclone.getRemotes().isEmpty()) {
+                        if (isAdded && remainingEmpty) {
                             refreshFragment()
                         }
                     }

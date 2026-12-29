@@ -377,6 +377,7 @@ class FileExplorerFragment : Fragment(),
         val recyclerView = view.findViewById<RecyclerView>(R.id.file_explorer_list)
         val layoutManager = LinearLayoutManager(viewContext)
         recyclerViewLinearLayoutManager = layoutManager
+        recyclerView.setHasFixedSize(true)
         recyclerView.itemAnimator = LandingAnimator()
         recyclerView.layoutManager = layoutManager
         val emptyFolderView = view.findViewById<View>(R.id.empty_folder_view)
@@ -1404,6 +1405,9 @@ class FileExplorerFragment : Fragment(),
         }
         searchTextWatcher = null
         cancelRecursiveSearch()
+        cancelFetchDirectory()
+        searchDebounceHandler?.removeCallbacksAndMessages(null)
+        mainHandler.removeCallbacksAndMessages(null)
         recyclerViewAdapter = null
         recyclerViewLinearLayoutManager = null
         swipeRefreshLayout = null

@@ -20,6 +20,7 @@ class PasswordGeneratorDialog : DialogFragment() {
 
     private lateinit var hostContext: Context
     private var callback: Callbacks? = null
+    private val secureRandom = SecureRandom()
     private var generatedPassword: String = ""
     private lateinit var passwordDisplay: TextView
     private lateinit var passwordLength: TextView
@@ -130,10 +131,9 @@ class PasswordGeneratorDialog : DialogFragment() {
         }
 
         val length = passwordLength.text.toString().toIntOrNull() ?: DEFAULT_PASSWORD_LENGTH
-        val random = SecureRandom()
         val sb = StringBuilder(length)
         repeat(length) {
-            sb.append(pool[random.nextInt(pool.length)])
+            sb.append(pool[secureRandom.nextInt(pool.length)])
         }
         generatedPassword = sb.toString()
         passwordDisplay.text = generatedPassword

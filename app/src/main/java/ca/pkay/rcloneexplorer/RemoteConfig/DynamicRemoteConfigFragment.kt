@@ -51,6 +51,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
         private const val STATE_OPTION_MAP = "state_option_map"
         private const val STATE_SHOW_ADVANCED = "state_show_advanced"
         private const val STATE_OPTION_FILTER = "state_option_filter"
+        private val SIZE_SUFFIX_REGEX = Regex("\\d*(p|t|g|m|k|b)")
 
         fun newInstance(providerTitle: String, optionMap: HashMap<String, String>? = null): DynamicRemoteConfigFragment {
             return DynamicRemoteConfigFragment().apply {
@@ -83,6 +84,15 @@ class DynamicRemoteConfigFragment() : Fragment() {
     private var mAuthTask: AsyncTask<Void?, Void?, Boolean>? = null
     private var mUseOauth = false
     private var mOptionFilter = ""
+    private data class OptionCardEntry(
+        val name: String,
+        val help: String,
+        val advanced: Boolean,
+        val card: CardView
+    )
+    private val optionCards = ArrayList<OptionCardEntry>()
+    private var cachedOnSecondaryContainer: Int? = null
+    private var cachedSecondaryContainer: Int? = null
 
     constructor(providerTitle: String, optionMap: HashMap<String, String>?) : this() {
         arguments = Bundle().apply {
@@ -181,7 +191,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
         return when (item.itemId) {
             R.id.action_toggle_advanced -> {
                 mShowAdvanced = mShowAdvanced.not()
-                setUpForm()
+                applyFilter()
                 true
             }
             else -> super.onOptionsItemSelected(item)
@@ -214,8 +224,25 @@ class DynamicRemoteConfigFragment() : Fragment() {
 
     fun setSearchterm (term: String) {
         mOptionFilter = term
-        Log.e(TAG, "Filter:: $term")
-        setUpForm()
+        applyFilter()
+    }
+
+    private fun applyFilter() {
+        val formContent = mFormContent ?: return
+        val titleCard = formContent.findViewById<CardView>(R.id.titleCardView)
+        val hasFilter = mOptionFilter.isNotBlank()
+        titleCard?.visibility = if (!hasFilter || getText(R.string.remote_properties_remote_name).contains(mOptionFilter, true)) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+        for (entry in optionCards) {
+            val matchesAdvanced = !entry.advanced || mShowAdvanced
+            val matchesFilter = !hasFilter ||
+                entry.name.contains(mOptionFilter, true) ||
+                entry.help.contains(mOptionFilter, true)
+            entry.card.visibility = if (matchesAdvanced && matchesFilter) View.VISIBLE else View.GONE
+        }
     }
 
     // Todo: required attribute is not honored (also apply to title!)
@@ -225,14 +252,9 @@ class DynamicRemoteConfigFragment() : Fragment() {
         if (formContent.size > 1) {
             formContent.removeViews(1, formContent.size - 1)
         }
-
-        val titleCard = formContent.findViewById<CardView>(R.id.titleCardView)
-        titleCard?.visibility = View.VISIBLE
-        if (mOptionFilter.isNotBlank()) {
-            if (!getText(R.string.remote_properties_remote_name).contains(mOptionFilter, true)) {
-                titleCard?.visibility = View.GONE
-            }
-        }
+        optionCards.clear()
+        cachedOnSecondaryContainer = null
+        cachedSecondaryContainer = null
 
         if(mOptionMap.containsKey(RCLONE_CONFIG_NAME_KEY)) {
             mRemoteName?.setText(mOptionMap.getValue(RCLONE_CONFIG_NAME_KEY))
@@ -242,16 +264,6 @@ class DynamicRemoteConfigFragment() : Fragment() {
 
         val provider = mProvider ?: return
         provider.options.forEach {
-
-            if(it.advanced && !mShowAdvanced ) {
-                return@forEach
-            }
-
-            if(mOptionFilter.isNotBlank()) {
-                if(!it.name.contains(mOptionFilter, true) and !it.help.contains(mOptionFilter, true)) {
-                    return@forEach
-                }
-            }
 
             val layout = LinearLayout(mContext)
             layout.orientation = LinearLayout.VERTICAL
@@ -327,8 +339,10 @@ class DynamicRemoteConfigFragment() : Fragment() {
 
             val cardContainer = getCard()
             cardContainer.addView(layout)
+            optionCards.add(OptionCardEntry(it.name, it.help, it.advanced, cardContainer))
             formContent.addView(cardContainer)
         }
+        applyFilter()
     }
     
     private fun updateValue(view: View, option: ProviderOption) {
@@ -407,11 +421,10 @@ class DynamicRemoteConfigFragment() : Fragment() {
     private fun createSuffixSelector(option: ProviderOption): View {
         val padding = resources.getDimensionPixelOffset(R.dimen.cardPadding)
 
-        val regex = Regex("\\d*(p|t|g|m|k|b)")
         val optionvalue = mOptionMap[option.name]?: ""
         var suffix = "";
         var number = "";
-        if(regex.matches(optionvalue.lowercase())) {
+        if(SIZE_SUFFIX_REGEX.matches(optionvalue.lowercase(Locale.ROOT))) {
             number = optionvalue.substring(0,optionvalue.length-1)
             suffix = optionvalue.substring(optionvalue.length-1, optionvalue.length)
         }
@@ -488,7 +501,9 @@ class DynamicRemoteConfigFragment() : Fragment() {
         val editText = TextInputEditText(textinput.context)
         editText.setPadding(padding)
         //@ManualTheming
-        editText.setTextColor(convertAttributeToColor(R.attr.colorOnSecondaryContainer))
+        val textColor = cachedOnSecondaryContainer
+            ?: convertAttributeToColor(R.attr.colorOnSecondaryContainer).also { cachedOnSecondaryContainer = it }
+        editText.setTextColor(textColor)
         editText.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
 
         textinput.addView(editText)
@@ -531,7 +546,9 @@ class DynamicRemoteConfigFragment() : Fragment() {
         card.layoutParams = cardLayout
 
         //@ManualTheming
-        card.setCardBackgroundColor(convertAttributeToColor(R.attr.colorSecondaryContainer))
+        val cardBg = cachedSecondaryContainer
+            ?: convertAttributeToColor(R.attr.colorSecondaryContainer).also { cachedSecondaryContainer = it }
+        card.setCardBackgroundColor(cardBg)
         card.radius = resources.getDimension(R.dimen.cardCornerRadius)
         card.setContentPadding(
             resources.getDimension(R.dimen.cardPadding).toInt(),

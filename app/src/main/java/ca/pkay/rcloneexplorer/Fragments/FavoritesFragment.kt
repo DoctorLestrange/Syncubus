@@ -89,6 +89,8 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
     private var pendingSyncDirection: Int = SyncDirectionObject.SYNC_LOCAL_TO_REMOTE
 
     private var isPopulatingRemoteChips = false
+    private var lastDistinctRemotes: List<Pair<String, String>> = emptyList()
+    private var searchDebounceRunnable: Runnable? = null
     private var hostContext: Context? = null
 
     override fun onAttach(context: Context) {
@@ -159,6 +161,7 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
         )
 
         val recyclerView = view.findViewById<RecyclerView>(R.id.favorites_list)
+        recyclerView.setHasFixedSize(true)
         recyclerView.layoutManager = LinearLayoutManager(view.context)
         recyclerView.adapter = adapter
 
@@ -219,6 +222,8 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
 
     private fun setupListeners() {
         clearButton.setOnClickListener {
+            searchDebounceRunnable?.let { mainHandler.removeCallbacks(it) }
+            searchDebounceRunnable = null
             searchInput.setText("")
             applyFilterAndSort()
         }
@@ -228,7 +233,14 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
             override fun afterTextChanged(s: Editable?) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 clearButton.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
-                applyFilterAndSort()
+                searchDebounceRunnable?.let { mainHandler.removeCallbacks(it) }
+                val runnable = Runnable {
+                    if (isAdded && view != null) {
+                        applyFilterAndSort()
+                    }
+                }
+                searchDebounceRunnable = runnable
+                mainHandler.postDelayed(runnable, 120L)
             }
         })
 
@@ -289,8 +301,15 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
             selectedRemoteName = null
             remoteChipsScroll.visibility = View.GONE
             remoteChipGroup.removeAllViews()
+            lastDistinctRemotes = emptyList()
             return
         }
+
+        if (distinctRemotes == lastDistinctRemotes && remoteChipGroup.childCount > 0) {
+            remoteChipsScroll.visibility = View.VISIBLE
+            return
+        }
+        lastDistinctRemotes = distinctRemotes
 
         val ctx = context ?: return
         isPopulatingRemoteChips = true
@@ -469,6 +488,7 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
         val appCtx = ctx.applicationContext
         val fav = entry.favorite
         val rootView = view
+        if (backgroundExecutor.isShutdown) return
         backgroundExecutor.execute {
             FavoritesRepository.remove(appCtx, fav.remoteName, fav.path)
             mainHandler.post {
@@ -480,6 +500,7 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
                     getString(R.string.favorite_removed_named, fav.name),
                     Snackbar.LENGTH_LONG
                 ).setAction(R.string.undo) {
+                    if (backgroundExecutor.isShutdown) return@setAction
                     backgroundExecutor.execute {
                         FavoritesRepository.addOrUpdate(appCtx, fav.copy(id = 0L))
                         mainHandler.post {
@@ -540,6 +561,7 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
             )
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.remove) { _, _ ->
+                if (backgroundExecutor.isShutdown) return@setPositiveButton
                 backgroundExecutor.execute {
                     val removed = FavoritesRepository.removeUnavailable(appCtx, snapshotValid)
                     mainHandler.post {
@@ -565,6 +587,7 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
             .setMessage(R.string.favorites_clear_all_message)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.clear) { _, _ ->
+                if (backgroundExecutor.isShutdown) return@setPositiveButton
                 backgroundExecutor.execute {
                     FavoritesRepository.clearAll(appCtx)
                     mainHandler.post {
@@ -693,6 +716,14 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
         pendingActionFile?.let { outState.putParcelable(SAVED_PENDING_FILE, it) }
         pendingActionRemote?.let { outState.putParcelable(SAVED_PENDING_REMOTE, it) }
         outState.putInt(SAVED_SYNC_DIRECTION, pendingSyncDirection)
+    }
+
+    override fun onDestroyView() {
+        searchDebounceRunnable?.let { mainHandler.removeCallbacks(it) }
+        searchDebounceRunnable = null
+        mainHandler.removeCallbacksAndMessages(null)
+        lastDistinctRemotes = emptyList()
+        super.onDestroyView()
     }
 
     override fun onDestroy() {

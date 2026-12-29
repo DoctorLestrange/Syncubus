@@ -3,6 +3,8 @@ package ca.pkay.rcloneexplorer.RecyclerViewAdapters
 import android.content.Context
 import android.content.Intent
 import android.graphics.Paint
+import android.os.Handler
+import android.os.Looper
 import android.text.format.DateFormat
 import android.view.LayoutInflater
 import android.view.View
@@ -28,11 +30,12 @@ import ca.pkay.rcloneexplorer.security.VaultManager
 import es.dmoral.toasty.Toasty
 import java.util.Calendar
 import java.util.Date
+import java.util.concurrent.Executors
 
 class TriggerRecyclerViewAdapter(
     private var triggers: MutableList<Trigger>,
     private val context: Context,
-    private val taskTitles: Map<Long, String> = emptyMap()
+    private var taskTitles: Map<Long, String> = emptyMap()
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     override fun getItemCount(): Int = triggers.size
@@ -88,28 +91,33 @@ class TriggerRecyclerViewAdapter(
     }
 
     private fun setIconListener(trigger: Trigger, button: ImageButton) {
-        trigger.isEnabled = !trigger.isEnabled
-        val db = DatabaseHandler(context)
-        try {
-            db.updateTrigger(trigger)
-        } finally {
-            db.close()
-        }
-        VaultManager.syncTasksToVault(context)
+        val newEnabled = !trigger.isEnabled
+        trigger.isEnabled = newEnabled
         updateStatusIcon(trigger, button)
-
-        val message = if (trigger.isEnabled) {
-            TriggerService(context).queueTrigger()
-            context.resources.getString(R.string.message_trigger_enabled)
-        } else {
-            TriggerService(context).cancelTrigger(trigger.id)
-            context.resources.getString(R.string.message_trigger_disabled)
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            DatabaseHandler.getInstance(appCtx).updateTrigger(trigger)
+            VaultManager.syncTasksToVault(appCtx)
+            if (newEnabled) {
+                TriggerService(appCtx).queueSingleTrigger(trigger)
+            } else {
+                TriggerService(appCtx).cancelTrigger(trigger.id)
+            }
+            mainHandler.post {
+                val messageRes = if (newEnabled) R.string.message_trigger_enabled else R.string.message_trigger_disabled
+                Toasty.info(appCtx, appCtx.resources.getString(messageRes)).show()
+            }
         }
-        Toasty.info(context, message).show()
     }
 
     fun setList(data: ArrayList<Trigger>) {
         triggers = data
+        notifyDataSetChanged()
+    }
+
+    fun updateData(newTriggers: List<Trigger>, newTaskTitles: Map<Long, String>) {
+        triggers = ArrayList(newTriggers)
+        taskTitles = newTaskTitles
         notifyDataSetChanged()
     }
 
@@ -129,30 +137,31 @@ class TriggerRecyclerViewAdapter(
             triggerTarget = trigger.triggerTarget
             type = trigger.type
         }
-        val db = DatabaseHandler(context)
-        val newTrigger = try {
-            db.createTrigger(copy)
-        } finally {
-            db.close()
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            val newTrigger = DatabaseHandler.getInstance(appCtx).createTrigger(copy)
+            VaultManager.syncTasksToVault(appCtx)
+            mainHandler.post {
+                triggers.add(newTrigger)
+                notifyItemInserted(triggers.size - 1)
+            }
         }
-        VaultManager.syncTasksToVault(context)
-        triggers.add(newTrigger)
-        notifyItemInserted(triggers.size - 1)
     }
 
     fun deleteTrigger(trigger: Trigger) {
-        TriggerService(context).cancelTrigger(trigger.id)
-        val db = DatabaseHandler(context)
-        try {
-            db.deleteTrigger(trigger.id)
-        } finally {
-            db.close()
-        }
-        VaultManager.syncTasksToVault(context)
-        val index = triggers.indexOf(trigger)
-        if (index >= 0) {
-            triggers.removeAt(index)
-            notifyItemRemoved(index)
+        val appCtx = context.applicationContext
+        val triggerId = trigger.id
+        ioExecutor.execute {
+            TriggerService(appCtx).cancelTrigger(triggerId)
+            DatabaseHandler.getInstance(appCtx).deleteTrigger(triggerId)
+            VaultManager.syncTasksToVault(appCtx)
+            mainHandler.post {
+                val index = triggers.indexOf(trigger)
+                if (index >= 0) {
+                    triggers.removeAt(index)
+                    notifyItemRemoved(index)
+                }
+            }
         }
     }
 
@@ -235,5 +244,9 @@ class TriggerRecyclerViewAdapter(
     companion object {
         private const val VIEW_TYPE_SCHEDULE = 0
         private const val VIEW_TYPE_INTERVAL = 1
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private val ioExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "syncubus-trigger-adapter").apply { isDaemon = true }
+        }
     }
 }

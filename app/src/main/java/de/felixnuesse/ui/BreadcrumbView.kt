@@ -77,14 +77,13 @@ class BreadcrumbView : HorizontalScrollView {
 
     fun addCrumb(crumbTitle: String, path: String) {
         val crumb = CrumbView(context)
-        crumb.setTitle(crumbTitle)
-        crumb.setPath(path)
-        crumb.setActive(true)
-        crumb.showArrow(false)
-
-        if (crumbStack.size == 0) {
-            crumb.showHome()
-        }
+        crumb.bind(
+            title = crumbTitle,
+            path = path,
+            isActive = true,
+            showArrow = false,
+            showHome = crumbStack.isEmpty()
+        )
 
         crumb.setOnClickListener {
             onClickListener?.onBreadCrumbClicked(path)

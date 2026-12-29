@@ -134,38 +134,60 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
         findPreference<SwitchPreference>(VaultManager.PREF_BIOMETRIC_UNLOCK)?.setOnPreferenceChangeListener { _, newValue ->
             val enable = newValue as? Boolean ?: false
             val ctx = requireContext()
+            val appCtx = ctx.applicationContext
             if (!enable) {
-                VaultManager.disableBiometricUnlock(ctx)
-                updatePreferenceStates()
-                Toasty.info(ctx, getString(R.string.vault_biometric_disabled), Toast.LENGTH_SHORT, true).show()
-                true
+                if (executor.isShutdown) return@setOnPreferenceChangeListener false
+                executor.execute {
+                    VaultManager.disableBiometricUnlock(appCtx)
+                    activity?.runOnUiThread {
+                        if (!isAdded) return@runOnUiThread
+                        updatePreferenceStates()
+                        Toasty.info(requireContext(), getString(R.string.vault_biometric_disabled), Toast.LENGTH_SHORT, true).show()
+                    }
+                }
+                false
             } else {
                 if (!VaultManager.isVaultEnabled(ctx) || !VaultManager.isUnlocked()) {
                     Toasty.warning(ctx, getString(R.string.vault_biometric_unlock_required), Toast.LENGTH_SHORT, true).show()
                     false
                 } else {
-                    when (BiometricVaultHelper.checkAvailability(ctx)) {
-                        BiometricVaultHelper.Availability.AVAILABLE -> {
-                            startEnableBiometricFlow()
-                            false // Switch flips ON only after biometric confirmation succeeds.
-                        }
-                        BiometricVaultHelper.Availability.NONE_ENROLLED -> {
-                            Toasty.warning(ctx, getString(R.string.vault_biometric_summary_none_enrolled), Toast.LENGTH_LONG, true).show()
-                            false
-                        }
-                        else -> {
-                            Toasty.error(ctx, getString(R.string.vault_biometric_summary_unavailable), Toast.LENGTH_LONG, true).show()
-                            false
+                    if (executor.isShutdown) return@setOnPreferenceChangeListener false
+                    executor.execute {
+                        val availability = BiometricVaultHelper.checkAvailability(appCtx)
+                        activity?.runOnUiThread {
+                            if (!isAdded) return@runOnUiThread
+                            when (availability) {
+                                BiometricVaultHelper.Availability.AVAILABLE -> startEnableBiometricFlow()
+                                BiometricVaultHelper.Availability.NONE_ENROLLED -> {
+                                    Toasty.warning(requireContext(), getString(R.string.vault_biometric_summary_none_enrolled), Toast.LENGTH_LONG, true).show()
+                                }
+                                else -> {
+                                    Toasty.error(requireContext(), getString(R.string.vault_biometric_summary_unavailable), Toast.LENGTH_LONG, true).show()
+                                }
+                            }
                         }
                     }
+                    false // Switch flips ON only after biometric confirmation succeeds.
                 }
             }
         }
 
         findPreference<Preference>("pref_vault_lock_now")?.setOnPreferenceClickListener {
-            val ctx = requireContext()
-            VaultManager.lock(ctx)
-            startActivity(Intent(ctx, VaultUnlockActivity::class.java))
+            if (executor.isShutdown || !isOperationInProgress.compareAndSet(false, true)) {
+                return@setOnPreferenceClickListener true
+            }
+            val appCtx = requireContext().applicationContext
+            executor.execute {
+                try {
+                    VaultManager.lock(appCtx)
+                } finally {
+                    isOperationInProgress.set(false)
+                }
+                activity?.runOnUiThread {
+                    if (!isAdded) return@runOnUiThread
+                    startActivity(Intent(requireContext(), VaultUnlockActivity::class.java))
+                }
+            }
             true
         }
 
@@ -201,19 +223,27 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
 
         findPreference<SwitchPreference>(VaultManager.PREF_BIOMETRIC_UNLOCK)?.apply {
             isVisible = enabled
-            if (enabled) {
-                val active = VaultManager.isBiometricUnlockActive(ctx)
-                val availability = BiometricVaultHelper.checkAvailability(ctx)
-                isChecked = active
-                isEnabled = active || availability == BiometricVaultHelper.Availability.AVAILABLE
-                summary = getString(
-                    when {
-                        active -> R.string.vault_biometric_summary_on
-                        availability == BiometricVaultHelper.Availability.AVAILABLE -> R.string.vault_biometric_summary_off
-                        availability == BiometricVaultHelper.Availability.NONE_ENROLLED -> R.string.vault_biometric_summary_none_enrolled
-                        else -> R.string.vault_biometric_summary_unavailable
+            if (enabled && !executor.isShutdown) {
+                val appCtx = ctx.applicationContext
+                executor.execute {
+                    val active = VaultManager.isBiometricUnlockActive(appCtx)
+                    val availability = BiometricVaultHelper.checkAvailability(appCtx)
+                    activity?.runOnUiThread {
+                        if (!isAdded) return@runOnUiThread
+                        findPreference<SwitchPreference>(VaultManager.PREF_BIOMETRIC_UNLOCK)?.let { pref ->
+                            pref.isChecked = active
+                            pref.isEnabled = active || availability == BiometricVaultHelper.Availability.AVAILABLE
+                            pref.summary = getString(
+                                when {
+                                    active -> R.string.vault_biometric_summary_on
+                                    availability == BiometricVaultHelper.Availability.AVAILABLE -> R.string.vault_biometric_summary_off
+                                    availability == BiometricVaultHelper.Availability.NONE_ENROLLED -> R.string.vault_biometric_summary_none_enrolled
+                                    else -> R.string.vault_biometric_summary_unavailable
+                                }
+                            )
+                        }
                     }
-                )
+                }
             }
         }
     }

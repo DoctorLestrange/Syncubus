@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -32,6 +34,7 @@ import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import ca.pkay.rcloneexplorer.workmanager.SyncWorker.Companion.EXTRA_TASK_ID
 import ca.pkay.rcloneexplorer.workmanager.SyncWorker.Companion.TASK_SYNC_ACTION
 import es.dmoral.toasty.Toasty
+import java.util.concurrent.Executors
 
 class TasksRecyclerViewAdapter(
     private var tasks: MutableList<Task>,
@@ -134,15 +137,15 @@ class TasksRecyclerViewAdapter(
             md5sum = task.md5sum
             wifionly = task.wifionly
         }
-        val db = DatabaseHandler(context)
-        val newTask = try {
-            db.createTask(copy)
-        } finally {
-            db.close()
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            val newTask = DatabaseHandler.getInstance(appCtx).createTask(copy)
+            VaultManager.syncTasksToVault(appCtx)
+            mainHandler.post {
+                tasks.add(newTask)
+                notifyItemInserted(tasks.size - 1)
+            }
         }
-        VaultManager.syncTasksToVault(context)
-        tasks.add(newTask)
-        notifyItemInserted(tasks.size - 1)
     }
 
     fun removeItem(task: Task) {
@@ -164,20 +167,19 @@ class TasksRecyclerViewAdapter(
                 R.id.action_edit_task -> editTask(task)
                 R.id.action_copy_task -> copyTask(task)
                 R.id.action_delete_task -> {
-                    val db = DatabaseHandler(context)
-                    val triggerIds = try {
-                        val matching = db.allTrigger.filter { it.triggerTarget == task.id }.map { it.id }
-                        db.deleteTask(task.id)
-                        matching
-                    } finally {
-                        db.close()
+                    val appCtx = context.applicationContext
+                    val taskId = task.id
+                    ioExecutor.execute {
+                        val db = DatabaseHandler.getInstance(appCtx)
+                        val triggerIds = db.allTrigger.filter { it.triggerTarget == taskId }.map { it.id }
+                        db.deleteTask(taskId)
+                        val triggerService = TriggerService(appCtx)
+                        for (tid in triggerIds) {
+                            triggerService.cancelTrigger(tid)
+                        }
+                        VaultManager.syncTasksToVault(appCtx)
+                        mainHandler.post { removeItem(task) }
                     }
-                    val triggerService = TriggerService(context)
-                    for (tid in triggerIds) {
-                        triggerService.cancelTrigger(tid)
-                    }
-                    VaultManager.syncTasksToVault(context)
-                    removeItem(task)
                 }
                 R.id.action_copy_id_task -> {
                     val id = task.id.toString()
@@ -219,6 +221,10 @@ class TasksRecyclerViewAdapter(
 
     companion object {
         private const val CLIPBOARD_ID = "rclone_explorer_task_id"
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private val ioExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "syncubus-tasks-adapter").apply { isDaemon = true }
+        }
 
         private fun createShortcut(c: Context, task: Task) {
             val intent = Intent(TASK_SYNC_ACTION, Uri.EMPTY, c, ShortcutServiceActivity::class.java).apply {

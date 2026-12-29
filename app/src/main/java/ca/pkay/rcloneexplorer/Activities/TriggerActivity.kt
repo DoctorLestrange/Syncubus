@@ -25,6 +25,7 @@ import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.security.VaultManager
+import java.util.concurrent.Executors
 
 class TriggerActivity : AppCompatActivity() {
 
@@ -35,6 +36,8 @@ class TriggerActivity : AppCompatActivity() {
 
     private lateinit var mTrigger: Trigger
     private lateinit var dbHandler: DatabaseHandler
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private var isSaving = false
     private var mTaskList: List<Task> = ArrayList()
 
     private lateinit var mCardInterval: CardView
@@ -86,7 +89,7 @@ class TriggerActivity : AppCompatActivity() {
         mTimepicker = findViewById(R.id.trigger_time)
         mTargetDropdown = findViewById(R.id.trigger_targets)
 
-        dbHandler = DatabaseHandler(this)
+        dbHandler = DatabaseHandler.getInstance(applicationContext)
         mTaskList = dbHandler.allTasks
 
         val extras = intent.extras
@@ -226,9 +229,7 @@ class TriggerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        if (::dbHandler.isInitialized) {
-            dbHandler.close()
-        }
+        ioExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -329,13 +330,26 @@ class TriggerActivity : AppCompatActivity() {
                 return
             }
         }
-        if (mTrigger.id == Trigger.TRIGGER_ID_DOESNTEXIST) {
-            mTrigger = dbHandler.createTrigger(mTrigger)
-        } else {
-            dbHandler.updateTrigger(mTrigger)
+        if (isSaving) return
+        isSaving = true
+        findViewById<FloatingActionButton>(R.id.saveButton)?.isEnabled = false
+        val triggerToSave = mTrigger
+        val appCtx = applicationContext
+        ioExecutor.execute {
+            val saved = if (triggerToSave.id == Trigger.TRIGGER_ID_DOESNTEXIST) {
+                dbHandler.createTrigger(triggerToSave)
+            } else {
+                dbHandler.updateTrigger(triggerToSave)
+                triggerToSave
+            }
+            VaultManager.syncTasksToVault(appCtx)
+            runOnUiThread {
+                mTrigger = saved
+                TriggerService(appCtx).queueSingleTrigger(saved)
+                if (!isFinishing && !isDestroyed) {
+                    finish()
+                }
+            }
         }
-        VaultManager.syncTasksToVault(this)
-        TriggerService(this).queueSingleTrigger(mTrigger)
-        finish()
     }
 }

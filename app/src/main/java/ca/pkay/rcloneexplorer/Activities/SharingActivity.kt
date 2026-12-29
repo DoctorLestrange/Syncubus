@@ -29,6 +29,7 @@ import es.dmoral.toasty.Toasty
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import kotlin.math.max
@@ -42,11 +43,14 @@ class SharingActivity :
     private val uploadList = ArrayList<String>()
 
     @Volatile
-    private var isDataReady: Boolean = false
+    private var dataReadyLatch = CountDownLatch(1)
+    @Volatile
+    private var copySucceeded: Boolean = false
     private var pendingShareIntent: Intent? = null
     private var copyStarted: Boolean = false
     private var uploadFuture: Future<*>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val executor = Executors.newCachedThreadPool()
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
@@ -176,15 +180,15 @@ class SharingActivity :
         loadingDialog.show(supportFragmentManager, "loading dialog")
 
         uploadFuture = executor.submit {
-            while (!isDataReady && !cancelled.get() && !Thread.currentThread().isInterrupted) {
-                try {
-                    Thread.sleep(250)
-                } catch (e: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    break
-                }
+            val latch = dataReadyLatch
+            try {
+                latch.await()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
+                return@submit
             }
-            if (cancelled.get() || Thread.currentThread().isInterrupted) {
+            if (cancelled.get() || !copySucceeded || Thread.currentThread().isInterrupted) {
                 mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
                 return@submit
             }
@@ -206,7 +210,8 @@ class SharingActivity :
             finish()
             return
         }
-        isDataReady = false
+        copySucceeded = false
+        dataReadyLatch = CountDownLatch(1)
         copyUris(listOf(uri))
     }
 
@@ -216,83 +221,86 @@ class SharingActivity :
             finish()
             return
         }
-        isDataReady = false
+        copySucceeded = false
+        dataReadyLatch = CountDownLatch(1)
         copyUris(uris)
     }
 
     private fun copyUris(uris: List<Uri?>) {
+        val latch = dataReadyLatch
         executor.execute {
             var success = true
-            for (uri in uris) {
-                if (uri == null || uri.scheme == null || uri.path == null) {
-                    FLog.w(TAG, "Can't copy invalid uri %s", uri)
-                    success = false
-                    continue
-                }
-
-                val fileName = try {
-                    resolveName(uri)
-                } catch (e: SecurityException) {
-                    success = false
-                    continue
-                }
-
-                val cacheDir = externalCacheDir ?: cacheDir
-                val baseSafeName = sanitizeFileName(fileName)
-                var outFile = File(cacheDir, baseSafeName)
-                var suffix = 1
-                while (outFile.exists()) {
-                    val dot = baseSafeName.lastIndexOf('.')
-                    val uniqueName = if (dot > 0) {
-                        "${baseSafeName.substring(0, dot)} (${suffix++})${baseSafeName.substring(dot)}"
-                    } else {
-                        "$baseSafeName (${suffix++})"
-                    }
-                    outFile = File(cacheDir, uniqueName)
-                }
-                try {
-                    val canonicalDir = cacheDir.canonicalPath + File.separator
-                    if (!outFile.canonicalPath.startsWith(canonicalDir)) {
-                        FLog.w(TAG, "Blocked unsafe shared filename: %s", fileName)
+            try {
+                for (uri in uris) {
+                    if (uri == null || uri.scheme == null || uri.path == null) {
+                        FLog.w(TAG, "Can't copy invalid uri %s", uri)
                         success = false
                         continue
                     }
-                } catch (e: IOException) {
-                    success = false
-                    continue
-                }
 
-                try {
-                    val input = contentResolver.openInputStream(uri)
-                    if (input == null) {
+                    val fileName = try {
+                        resolveName(uri)
+                    } catch (e: SecurityException) {
                         success = false
                         continue
                     }
-                    var copied = false
-                    input.use { ins ->
-                        FileOutputStream(outFile).use { out ->
-                            val buf = ByteArray(4096)
-                            var len: Int
-                            while (ins.read(buf).also { len = it } > 0) {
-                                out.write(buf, 0, len)
+
+                    val cacheDir = externalCacheDir ?: cacheDir
+                    val baseSafeName = sanitizeFileName(fileName)
+                    var outFile = File(cacheDir, baseSafeName)
+                    var suffix = 1
+                    while (outFile.exists()) {
+                        val dot = baseSafeName.lastIndexOf('.')
+                        val uniqueName = if (dot > 0) {
+                            "${baseSafeName.substring(0, dot)} (${suffix++})${baseSafeName.substring(dot)}"
+                        } else {
+                            "$baseSafeName (${suffix++})"
+                        }
+                        outFile = File(cacheDir, uniqueName)
+                    }
+                    try {
+                        val canonicalDir = cacheDir.canonicalPath + File.separator
+                        if (!outFile.canonicalPath.startsWith(canonicalDir)) {
+                            FLog.w(TAG, "Blocked unsafe shared filename: %s", fileName)
+                            success = false
+                            continue
+                        }
+                    } catch (e: IOException) {
+                        success = false
+                        continue
+                    }
+
+                    try {
+                        val input = contentResolver.openInputStream(uri)
+                        if (input == null) {
+                            success = false
+                            continue
+                        }
+                        var copied = false
+                        input.use { ins ->
+                            FileOutputStream(outFile).use { out ->
+                                val buf = ByteArray(64 * 1024)
+                                var len: Int
+                                while (ins.read(buf).also { len = it } > 0) {
+                                    out.write(buf, 0, len)
+                                }
+                                out.flush()
+                                copied = true
                             }
-                            out.flush()
-                            copied = true
                         }
-                    }
-                    if (copied) {
-                        synchronized(uploadList) {
-                            uploadList.add(outFile.absolutePath)
+                        if (copied) {
+                            synchronized(uploadList) {
+                                uploadList.add(outFile.absolutePath)
+                            }
                         }
+                    } catch (e: IOException) {
+                        outFile.delete()
+                        FLog.e(TAG, "Copy error: ", e)
+                        success = false
                     }
-                } catch (e: IOException) {
-                    outFile.delete()
-                    FLog.e(TAG, "Copy error: ", e)
-                    success = false
                 }
-            }
-
-            mainHandler.post {
+            } finally {
+                copySucceeded = success
                 if (!success) {
                     synchronized(uploadList) {
                         for (path in uploadList) {
@@ -300,13 +308,25 @@ class SharingActivity :
                         }
                         uploadList.clear()
                     }
+                }
+                latch.countDown()
+            }
+
+            if (!success) {
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
                     Toasty.error(this, getString(R.string.error_retrieving_files), Toast.LENGTH_LONG, true).show()
                     finish()
-                    return@post
                 }
-                isDataReady = true
             }
         }
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        uploadFuture?.cancel(true)
+        executor.shutdownNow()
+        super.onDestroy()
     }
 
     private fun sanitizeFileName(rawName: String): String {
@@ -335,6 +355,5 @@ class SharingActivity :
 
     companion object {
         private const val TAG = "SharingActivity"
-        private val executor = Executors.newCachedThreadPool()
     }
 }

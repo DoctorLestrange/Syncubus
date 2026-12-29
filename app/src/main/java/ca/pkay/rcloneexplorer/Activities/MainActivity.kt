@@ -492,17 +492,25 @@ class MainActivity : AppCompatActivity(),
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
         backgroundExecutor.shutdown()
         if (!isChangingConfigurations && isFinishing) {
-            val dir = externalCacheDir
-            if (dir != null && dir.isDirectory) {
-                dir.list()?.forEach { child ->
-                    File(dir, child).delete()
+            val extCache = externalCacheDir
+            val vfsCache = File(cacheDir, "rclone_vfs")
+            val shouldWipeVfs = VaultManager.isLocked(this)
+            Thread({
+                if (extCache != null && extCache.isDirectory) {
+                    extCache.list()?.forEach { child ->
+                        File(extCache, child).delete()
+                    }
                 }
-            }
-            if (VaultManager.isLocked(this)) {
-                File(cacheDir, "rclone_vfs").deleteRecursively()
+                if (shouldWipeVfs && vfsCache.exists()) {
+                    vfsCache.deleteRecursively()
+                }
+            }, "syncubus-exit-cleanup").apply {
+                isDaemon = true
+                start()
             }
         }
     }
@@ -600,7 +608,7 @@ class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun pinRemotesToDrawer() {
+    private fun pinRemotesToDrawer(preloadedRemotes: List<RemoteItem>? = null) {
         val menu = navigationView.menu
         if (menu.findItem(1) != null) {
             return
@@ -608,7 +616,7 @@ class MainActivity : AppCompatActivity(),
 
         val subMenu = menu.addSubMenu(R.id.drawer_pinned_header, 1, Menu.NONE, R.string.nav_drawer_pinned_header)
 
-        val remoteItems = rclone.getRemotes().sorted().toMutableList()
+        val remoteItems = (preloadedRemotes ?: rclone.getRemotes()).sorted().toMutableList()
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
         val renamedRemotes = sharedPreferences.getStringSet(getString(R.string.pref_key_renamed_remotes), emptySet()) ?: emptySet()
         for (item in remoteItems) {
@@ -798,12 +806,12 @@ class MainActivity : AppCompatActivity(),
         refreshPinnedDrawer()
     }
 
-    private fun refreshPinnedDrawer() {
+    private fun refreshPinnedDrawer(preloadedRemotes: List<RemoteItem>? = null) {
         val menu = navigationView.menu
         menu.removeItem(1)
         drawerPinnedRemoteIds.clear()
         availableDrawerPinnedRemoteId = 2
-        pinRemotesToDrawer()
+        pinRemotesToDrawer(preloadedRemotes)
     }
 
     private fun runCopyConfigFile(uri: Uri) {
@@ -888,6 +896,24 @@ class MainActivity : AppCompatActivity(),
                 }
             }
 
+            var importedIsEncrypted = false
+            var importedRemotes: List<RemoteItem> = emptyList()
+            if (success) {
+                val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+                prefs.edit()
+                    .remove(getString(R.string.shared_preferences_pinned_remotes))
+                    .remove(getString(R.string.shared_preferences_drawer_pinned_remotes))
+                    .remove(getString(R.string.shared_preferences_hidden_remotes))
+                    .remove(getString(R.string.pref_key_accessible_storage_locations))
+                    .apply()
+                importedIsEncrypted = rclone.isConfigEncrypted()
+                if (!importedIsEncrypted) {
+                    importedRemotes = rclone.getRemotes()
+                    AppShortcutsHelper.removeAllAppShortcuts(context)
+                    AppShortcutsHelper.populateAppShortcuts(context, importedRemotes.toMutableList())
+                }
+            }
+
             mainHandler.post {
                 Dialogs.dismissSilently(loadingDialog)
                 if (isFinishing || isDestroyed) {
@@ -909,21 +935,11 @@ class MainActivity : AppCompatActivity(),
                     Thread { RemoteConfigHelper.enableSaf(appCtx) }.start()
                 }
 
-                sharedPreferences.edit()
-                    .remove(getString(R.string.shared_preferences_pinned_remotes))
-                    .remove(getString(R.string.shared_preferences_drawer_pinned_remotes))
-                    .remove(getString(R.string.shared_preferences_hidden_remotes))
-                    .remove(getString(R.string.pref_key_accessible_storage_locations))
-                    .apply()
-
-                if (rclone.isConfigEncrypted()) {
-                    refreshPinnedDrawer()
+                if (importedIsEncrypted) {
+                    refreshPinnedDrawer(emptyList())
                     askForConfigPassword()
                 } else {
-                    val importedRemotes = rclone.getRemotes()
-                    AppShortcutsHelper.removeAllAppShortcuts(context)
-                    AppShortcutsHelper.populateAppShortcuts(context, importedRemotes.toMutableList())
-                    refreshPinnedDrawer()
+                    refreshPinnedDrawer(importedRemotes)
                     startRemotesFragment()
                     if (importedRemotes.isEmpty()) {
                         Toasty.warning(context, getString(R.string.import_config_empty_warning), Toast.LENGTH_LONG, true).show()
@@ -1016,14 +1032,16 @@ class MainActivity : AppCompatActivity(),
                     }
                 }
 
+                val refreshedRemotes = rclone.getRemotes()
+                AppShortcutsHelper.removeAllAppShortcuts(context)
+                AppShortcutsHelper.populateAppShortcuts(context, refreshedRemotes.toMutableList())
+
                 mainHandler.post {
                     Dialogs.dismissSilently(loadingDialog)
                     if (isFinishing || isDestroyed) {
                         return@post
                     }
-                    AppShortcutsHelper.removeAllAppShortcuts(context)
-                    AppShortcutsHelper.populateAppShortcuts(context, rclone.getRemotes().toMutableList())
-                    refreshPinnedDrawer()
+                    refreshPinnedDrawer(refreshedRemotes)
                     if (fragment is RemotesFragment) {
                         startRemotesFragment()
                     }
@@ -1110,6 +1128,15 @@ class MainActivity : AppCompatActivity(),
 
         backgroundExecutor.execute {
             val success = rclone.decryptConfig(password)
+            val decryptedRemotes = if (success) {
+                VaultManager.syncRcloneConfToVault(context)
+                val list = rclone.getRemotes()
+                AppShortcutsHelper.removeAllAppShortcuts(context)
+                AppShortcutsHelper.populateAppShortcuts(context, list.toMutableList())
+                list
+            } else {
+                emptyList()
+            }
             mainHandler.post {
                 Dialogs.dismissSilently(loadingDialog)
                 if (isFinishing || isDestroyed) {
@@ -1120,10 +1147,7 @@ class MainActivity : AppCompatActivity(),
                     askForConfigPassword()
                 } else {
                     findViewById<View>(R.id.locked_config).visibility = View.GONE
-                    VaultManager.syncRcloneConfToVault(context)
-                    AppShortcutsHelper.removeAllAppShortcuts(context)
-                    AppShortcutsHelper.populateAppShortcuts(context, rclone.getRemotes().toMutableList())
-                    refreshPinnedDrawer()
+                    refreshPinnedDrawer(decryptedRemotes)
                     startRemotesFragment()
                 }
             }

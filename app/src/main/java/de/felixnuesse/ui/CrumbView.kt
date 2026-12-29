@@ -24,6 +24,11 @@ class CrumbView : LinearLayout {
     private var mIsActive = true
 
     private var mTextDefaultColor = binding.title.currentTextColor
+    private val inactiveColor: Int by lazy { resolveThemeColor(R.attr.colorPrimary, R.color.textColorHighlight) }
+    private val pillBackground: GradientDrawable by lazy { buildPillBackground() }
+    private val activePaddingPx: Int by lazy { getPixelFromDp(8) }
+    private val inactiveMaxWidthPx: Int by lazy { getPixelFromDp(90) }
+    private val activeMaxWidthPx: Int by lazy { getPixelFromDp(99999) }
 
 
     constructor(context: Context?, attrs: AttributeSet?, defStyle: Int) : super(context, attrs, defStyle)  {}
@@ -34,6 +39,23 @@ class CrumbView : LinearLayout {
         binding.icon.visibility = View.GONE
         binding.arrow.setColorFilter(mTextDefaultColor)
         binding.icon.setColorFilter(mTextDefaultColor)
+    }
+
+    fun bind(
+        title: String,
+        path: String,
+        isActive: Boolean,
+        showArrow: Boolean,
+        showHome: Boolean
+    ) {
+        mTitle = title
+        mPath = path
+        mIsActive = isActive
+        mShowArrow = showArrow
+        binding.title.text = mTitle
+        binding.arrow.visibility = if (showArrow) View.VISIBLE else View.GONE
+        binding.icon.visibility = if (showHome) View.VISIBLE else View.GONE
+        updateActiveState()
     }
 
     fun setTitle(title: String) {
@@ -76,21 +98,20 @@ class CrumbView : LinearLayout {
         var textFieldPadding = 0
 
         if (mIsActive) {
-            binding.root.background = buildPillBackground()
+            binding.root.background = pillBackground
             binding.arrow.setColorFilter(mTextDefaultColor)
             binding.icon.setColorFilter(mTextDefaultColor)
             binding.title.setTextColor(mTextDefaultColor)
             TooltipCompat.setTooltipText(binding.root, mPath)
-            binding.title.maxWidth = getPixelFromDp(99999) // allow it as big as possible
-            textFieldPadding = getPixelFromDp(8)
+            binding.title.maxWidth = activeMaxWidthPx // allow it as big as possible
+            textFieldPadding = activePaddingPx
         } else {
             binding.root.background = null
-            val color = resolveThemeColor(R.attr.colorPrimary, R.color.textColorHighlight)
-            binding.arrow.setColorFilter(color)
-            binding.icon.setColorFilter(color)
-            binding.title.setTextColor(color)
+            binding.arrow.setColorFilter(inactiveColor)
+            binding.icon.setColorFilter(inactiveColor)
+            binding.title.setTextColor(inactiveColor)
             TooltipCompat.setTooltipText(binding.root, null)
-            binding.title.maxWidth = getPixelFromDp(90)
+            binding.title.maxWidth = inactiveMaxWidthPx
         }
 
         if (binding.icon.visibility == View.VISIBLE) {

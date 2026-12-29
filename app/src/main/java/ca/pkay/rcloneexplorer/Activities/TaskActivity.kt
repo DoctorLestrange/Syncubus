@@ -24,12 +24,17 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton
 import es.dmoral.toasty.Toasty
 import java.io.UnsupportedEncodingException
 import java.net.URLDecoder
+import java.util.concurrent.Executors
 
 class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
 
 
     private lateinit var rcloneInstance: Rclone
     private lateinit var dbHandler: DatabaseHandler
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private var cachedRemotes: List<RemoteItem> = emptyList()
+    private var cachedRemoteNames: Array<String> = emptyArray()
+    private var isSaving = false
 
     private lateinit var syncDescription: TextView
     private lateinit var remotePath: EditText
@@ -104,26 +109,12 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
         switchMD5sum = findViewById(R.id.task_md5sum)
 
         rcloneInstance = Rclone(this)
-        dbHandler = DatabaseHandler(this)
-        val extras = intent.extras
-        val taskId: Long
-        if (extras != null) {
-            taskId = extras.getLong(ID_EXTRA)
-            if (taskId != 0L) {
-                existingTask = dbHandler.getTask(taskId)
-                if (existingTask == null) {
-                    Toasty.error(
-                        this,
-                        this.resources.getString(R.string.taskactivity_task_not_found)
-                    ).show()
-                    finish()
-                    return
-                }
-            }
-        }
-        val fab = findViewById<FloatingActionButton>(R.id.saveButton)
-        fab.setOnClickListener {
-            //Todo fix error when no remotes are available
+        dbHandler = DatabaseHandler.getInstance(applicationContext)
+        val taskId = intent.extras?.getLong(ID_EXTRA) ?: 0L
+        val saveFab = findViewById<FloatingActionButton>(R.id.saveButton)
+        saveFab.isEnabled = false
+        saveFab.setOnClickListener {
+            if (isSaving) return@setOnClickListener
             if (existingTask == null) {
                 saveTask()
             } else {
@@ -142,18 +133,44 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
         }
         supportFragmentManager.addOnBackStackChangedListener {
             val pickerOpen = supportFragmentManager.findFragmentByTag("FILE_EXPLORER_FRAGMENT_TAG") != null
-            fab.visibility = if (pickerOpen) View.GONE else View.VISIBLE
+            saveFab.visibility = if (pickerOpen) View.GONE else View.VISIBLE
         }
         if (supportFragmentManager.findFragmentByTag("FILE_EXPLORER_FRAGMENT_TAG") != null) {
-            fab.visibility = View.GONE
+            saveFab.visibility = View.GONE
         }
 
-        findViewById<TextView>(R.id.task_title_textfield).text = existingTask?.title
-        switchWifi.isChecked = existingTask?.wifionly ?: false
-        switchMD5sum.isChecked = existingTask?.md5sum ?: false
         prepareSyncDirectionDropdown()
         prepareLocal()
         prepareRemote(savedInstanceState)
+
+        ioExecutor.execute {
+            val loadedTask = if (taskId != 0L) dbHandler.getTask(taskId) else null
+            val loadedRemotes = rcloneInstance.getRemotes()
+            val names = Array(loadedRemotes.size) { loadedRemotes[it].name }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (taskId != 0L && loadedTask == null) {
+                    Toasty.error(
+                        this,
+                        this.resources.getString(R.string.taskactivity_task_not_found)
+                    ).show()
+                    finish()
+                    return@runOnUiThread
+                }
+                existingTask = loadedTask
+                cachedRemotes = loadedRemotes
+                cachedRemoteNames = names
+                findViewById<TextView>(R.id.task_title_textfield).text = loadedTask?.title
+                switchWifi.isChecked = loadedTask?.wifionly ?: false
+                switchMD5sum.isChecked = loadedTask?.md5sum ?: false
+                if (loadedTask != null) {
+                    localPath.setText(loadedTask.localPath)
+                    syncDirection.setSelection((loadedTask.direction - 1).coerceAtLeast(0))
+                }
+                bindRemoteDropdown(savedInstanceState)
+                saveFab.isEnabled = true
+            }
+        }
 
     }
 
@@ -164,21 +181,12 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
     }
 
     override fun onDestroy() {
-        if (::dbHandler.isInitialized) {
-            dbHandler.close()
-        }
+        ioExecutor.shutdown()
         super.onDestroy()
     }
 
-    private val remoteItems: Array<String?>
-        private get() {
-            val fetched = rcloneInstance.getRemotes()
-            val remotes = arrayOfNulls<String>(fetched.size)
-            for (i in fetched.indices) {
-                remotes[i] = fetched[i].name
-            }
-            return remotes
-        }
+    private val remoteItems: Array<String>
+        get() = cachedRemoteNames
 
 
     override fun onSupportNavigateUp(): Boolean {
@@ -187,20 +195,35 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
     }
 
     private fun persistTaskChanges() {
-        val updatedTask = getTaskValues(existingTask!!.id)
-        if (updatedTask != null) {
+        val current = existingTask ?: return
+        val updatedTask = getTaskValues(current.id) ?: return
+        isSaving = true
+        fab.isEnabled = false
+        val appCtx = applicationContext
+        ioExecutor.execute {
             dbHandler.updateTask(updatedTask)
-            VaultManager.syncTasksToVault(this)
-            finish()
+            VaultManager.syncTasksToVault(appCtx)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    finish()
+                }
+            }
         }
     }
 
     private fun saveTask() {
-        val newTask = getTaskValues(0)
-        if (newTask != null) {
+        val newTask = getTaskValues(0) ?: return
+        isSaving = true
+        fab.isEnabled = false
+        val appCtx = applicationContext
+        ioExecutor.execute {
             dbHandler.createTask(newTask)
-            VaultManager.syncTasksToVault(this)
-            finish()
+            VaultManager.syncTasksToVault(appCtx)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    finish()
+                }
+            }
         }
     }
 
@@ -214,9 +237,10 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
         taskToPopulate.title = findViewById<EditText>(R.id.task_title_textfield).text.toString()
         taskToPopulate.remoteId = selectedRemote
         val direction = syncDirection.selectedItemPosition + 1
-        for (ri in rcloneInstance.getRemotes()) {
+        for (ri in cachedRemotes) {
             if (ri.name == taskToPopulate.remoteId) {
                 taskToPopulate.remoteType = ri.type
+                break
             }
         }
         taskToPopulate.remotePath = remotePath.text.toString()
@@ -277,25 +301,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
             }
     }
     private fun prepareRemote(savedInstanceState: Bundle?) {
-
-        remotePathHolder = savedInstanceState?.getString(SAVED_REMOTE_PATH_HOLDER)
-            ?: existingTask?.remotePath.orEmpty()
-        remoteDropdown.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, remoteItems)
-
-        if (savedInstanceState != null) {
-            val savedPos = savedInstanceState.getInt(SAVED_REMOTE_SPINNER_POS, -1)
-            if (savedPos in remoteItems.indices) {
-                lastSelectedRemotePos = savedPos
-                remoteDropdown.setSelection(savedPos)
-            }
-        } else if (existingTask != null) {
-            for ((i, remote) in remoteItems.withIndex()) {
-                if (remote == existingTask!!.remoteId) {
-                    lastSelectedRemotePos = i
-                    remoteDropdown.setSelection(i)
-                }
-            }
-        }
+        remotePathHolder = savedInstanceState?.getString(SAVED_REMOTE_PATH_HOLDER).orEmpty()
 
         remoteDropdown.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parentView: AdapterView<*>?, selectedItemView: View?, position: Int, id: Long) {
@@ -327,13 +333,36 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
                 return@OnFocusChangeListener
             }
             val selectedName = remoteDropdown.selectedItem?.toString()
-            val remoteItem = selectedName?.let { rcloneInstance.getRemoteItemFromName(it) }
+            val remoteItem = selectedName?.let { name -> cachedRemotes.firstOrNull { it.name == name } }
             if (remoteItem != null) {
                 startRemotePicker(remoteItem, "//${remoteItem.name}")
             } else {
                 Toasty.error(this, getString(R.string.remote_not_found)).show()
             }
             remotePath.clearFocus()
+        }
+    }
+
+    private fun bindRemoteDropdown(savedInstanceState: Bundle?) {
+        remotePathHolder = savedInstanceState?.getString(SAVED_REMOTE_PATH_HOLDER)
+            ?: existingTask?.remotePath.orEmpty()
+        remoteDropdown.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, cachedRemoteNames)
+
+        if (savedInstanceState != null) {
+            val savedPos = savedInstanceState.getInt(SAVED_REMOTE_SPINNER_POS, -1)
+            if (savedPos in cachedRemoteNames.indices) {
+                lastSelectedRemotePos = savedPos
+                remoteDropdown.setSelection(savedPos)
+            }
+        } else if (existingTask != null) {
+            val idx = cachedRemoteNames.indexOf(existingTask?.remoteId)
+            if (idx >= 0) {
+                lastSelectedRemotePos = idx
+                remoteDropdown.setSelection(idx)
+            }
+        }
+        if (remotePathHolder.isNotEmpty() && remotePath.text.isEmpty()) {
+            remotePath.setText(remotePathHolder)
         }
     }
 

@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
-import android.util.Log
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
@@ -79,6 +78,7 @@ class RemoteFolderPickerFragment :
     private var searchString: String? = null
     private var showThumbnails: Boolean = false
     private var isThumbnailsServiceRunning: Boolean = false
+    private var isReceiverRegistered: Boolean = false
     private var startAtRoot: Boolean = false
     private var goToDefaultSet: Boolean = false
     private var hostContext: Context? = null
@@ -196,6 +196,7 @@ class RemoteFolderPickerFragment :
         val recyclerView = view.findViewById<RecyclerView>(R.id.file_explorer_list)
         val layoutManager = LinearLayoutManager(ctx)
         recyclerViewLinearLayoutManager = layoutManager
+        recyclerView.setHasFixedSize(true)
         recyclerView.itemAnimator = LandingAnimator()
         recyclerView.layoutManager = layoutManager
         val adapter = FileExplorerRecyclerViewAdapter(
@@ -319,10 +320,12 @@ class RemoteFolderPickerFragment :
 
     private fun registerReceivers() {
         val ctx = hostContext ?: return
+        if (isReceiverRegistered) return
         val intentFilter = IntentFilter().apply {
             addAction(getString(R.string.background_service_broadcast))
         }
         LocalBroadcastManager.getInstance(ctx).registerReceiver(backgroundTaskBroadcastReceiver, intentFilter)
+        isReceiverRegistered = true
     }
 
     @Deprecated("Deprecated in Java")
@@ -370,7 +373,9 @@ class RemoteFolderPickerFragment :
     }
 
     private fun showSFTPgoToDialog() {
-        GoToDialog().show(childFragmentManager, "go to dialog")
+        if (isAdded && !childFragmentManager.isStateSaved) {
+            GoToDialog().show(childFragmentManager, "go to dialog")
+        }
     }
 
     override fun onRefresh() {
@@ -429,22 +434,26 @@ class RemoteFolderPickerFragment :
     }
 
     private fun showSortMenu() {
-        SortDialog()
-            .setTitle(R.string.sort)
-            .setNegativeButton(R.string.cancel)
-            .setPositiveButton(R.string.ok)
-            .setSortOrder(sortOrder)
-            .show(childFragmentManager, "sort dialog")
+        if (isAdded && !childFragmentManager.isStateSaved) {
+            SortDialog()
+                .setTitle(R.string.sort)
+                .setNegativeButton(R.string.cancel)
+                .setPositiveButton(R.string.ok)
+                .setSortOrder(sortOrder)
+                .show(childFragmentManager, "sort dialog")
+        }
     }
 
     private fun onCreateNewDirectory() {
-        InputDialog()
-            .setTitle(R.string.create_new_folder)
-            .setMessage(R.string.type_new_folder_name)
-            .setNegativeButton(R.string.cancel)
-            .setPositiveButton(R.string.okay_confirmation)
-            .setHint(R.string.hint_new_folder)
-            .show(childFragmentManager, "input dialog")
+        if (isAdded && !childFragmentManager.isStateSaved) {
+            InputDialog()
+                .setTitle(R.string.create_new_folder)
+                .setMessage(R.string.type_new_folder_name)
+                .setNegativeButton(R.string.cancel)
+                .setPositiveButton(R.string.okay_confirmation)
+                .setHint(R.string.hint_new_folder)
+                .show(childFragmentManager, "input dialog")
+        }
     }
 
     override fun onPositive(tag: String?, input: String) {
@@ -566,8 +575,21 @@ class RemoteFolderPickerFragment :
             ctx.stopService(Intent(ctx, ThumbnailsLoadingService::class.java))
             isThumbnailsServiceRunning = false
         }
-        (ctx as? FragmentActivity)?.title = originalToolbarTitle
-        LocalBroadcastManager.getInstance(ctx).unregisterReceiver(backgroundTaskBroadcastReceiver)
+        if (isReceiverRegistered) {
+            try {
+                LocalBroadcastManager.getInstance(ctx).unregisterReceiver(backgroundTaskBroadcastReceiver)
+            } catch (_: IllegalArgumentException) {
+            }
+            isReceiverRegistered = false
+        }
+    }
+
+    override fun onDestroyView() {
+        mainHandler.removeCallbacksAndMessages(null)
+        recyclerViewAdapter = null
+        recyclerViewLinearLayoutManager = null
+        swipeRefreshLayout = null
+        super.onDestroyView()
     }
 
     override fun onDetach() {
@@ -627,7 +649,6 @@ class RemoteFolderPickerFragment :
 
     override fun onBreadCrumbClicked(path: String?) {
         if (path == null) return
-        Log.e("TAG", path)
         if (isSearchMode) searchClicked()
         if (directoryObject.currentPath == path) return
         swipeRefreshLayout?.isRefreshing = false

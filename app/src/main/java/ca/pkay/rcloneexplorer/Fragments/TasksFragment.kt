@@ -2,6 +2,8 @@ package ca.pkay.rcloneexplorer.Fragments
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -13,9 +15,12 @@ import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.TasksRecyclerViewAdapter
 import jp.wasabeef.recyclerview.animators.LandingAnimator
+import java.util.concurrent.Executors
 
 class TasksFragment : Fragment() {
     private var fragmentView: View? = null
+    private var adapter: TasksRecyclerViewAdapter? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,9 +36,23 @@ class TasksFragment : Fragment() {
     ): View? {
         val view = inflater.inflate(R.layout.fragment_tasks, container, false)
         fragmentView = view
-        populateTaskList(view)
+        val c = view.context
+        val recyclerView = view.findViewById<RecyclerView>(R.id.task_list)
+        recyclerView.setHasFixedSize(true)
+        recyclerView.layoutManager = LinearLayoutManager(c)
+        recyclerView.itemAnimator = LandingAnimator()
+        val tasksAdapter = TasksRecyclerViewAdapter(ArrayList(), c)
+        tasksAdapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+            override fun onChanged() = updateVisibilities(fragmentView, tasksAdapter.itemCount > 0)
+            override fun onItemRangeInserted(positionStart: Int, itemCount: Int) =
+                updateVisibilities(fragmentView, tasksAdapter.itemCount > 0)
+            override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) =
+                updateVisibilities(fragmentView, tasksAdapter.itemCount > 0)
+        })
+        recyclerView.adapter = tasksAdapter
+        adapter = tasksAdapter
 
-        val intent = Intent(view.context, TaskActivity::class.java)
+        val intent = Intent(c, TaskActivity::class.java)
         view.findViewById<View>(R.id.newTask).setOnClickListener { startActivity(intent) }
         view.findViewById<View>(R.id.newTask_empty).setOnClickListener { startActivity(intent) }
         return view
@@ -41,10 +60,12 @@ class TasksFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        populateTaskList(fragmentView)
+        loadTasksAsync()
     }
 
     override fun onDestroyView() {
+        mainHandler.removeCallbacksAndMessages(null)
+        adapter = null
         fragmentView = null
         super.onDestroyView()
     }
@@ -60,31 +81,23 @@ class TasksFragment : Fragment() {
         }
     }
 
-    private fun populateTaskList(v: View?) {
-        if (v == null) return
-        val c = v.context
-        val dbHandler = DatabaseHandler(c)
-        val tasks = try {
-            dbHandler.allTasks.toMutableList()
-        } finally {
-            dbHandler.close()
+    private fun loadTasksAsync() {
+        val appCtx = context?.applicationContext ?: return
+        ioExecutor.execute {
+            val tasks = ArrayList(DatabaseHandler.getInstance(appCtx).allTasks)
+            mainHandler.post {
+                val targetView = fragmentView ?: return@post
+                adapter?.setList(tasks)
+                updateVisibilities(targetView, tasks.isNotEmpty())
+            }
         }
-        val recyclerView = v.findViewById<RecyclerView>(R.id.task_list)
-        recyclerView.layoutManager = LinearLayoutManager(c)
-        recyclerView.itemAnimator = LandingAnimator()
-        val adapter = TasksRecyclerViewAdapter(tasks, c)
-        adapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
-            override fun onChanged() = updateVisibilities(fragmentView, adapter.itemCount > 0)
-            override fun onItemRangeInserted(positionStart: Int, itemCount: Int) =
-                updateVisibilities(fragmentView, adapter.itemCount > 0)
-            override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) =
-                updateVisibilities(fragmentView, adapter.itemCount > 0)
-        })
-        recyclerView.adapter = adapter
-        updateVisibilities(v, tasks.isNotEmpty())
     }
 
     companion object {
+        private val ioExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "syncubus-tasks-loader").apply { isDaemon = true }
+        }
+
         @JvmStatic
         fun newInstance(): TasksFragment = TasksFragment()
     }

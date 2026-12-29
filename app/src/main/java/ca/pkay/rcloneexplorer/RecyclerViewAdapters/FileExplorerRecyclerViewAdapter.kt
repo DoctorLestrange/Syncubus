@@ -44,13 +44,19 @@ class FileExplorerRecyclerViewAdapter(
     private var relativeParentPaths: MutableMap<String, String> = HashMap()
     private var favoritedPaths: Set<String> = emptySet()
     private var isInSelectMode: Boolean = false
-    private var selectedItems: MutableList<FileItem> = ArrayList()
+    private var selectedItems: LinkedHashSet<FileItem> = LinkedHashSet()
     private var isInMoveMode: Boolean = false
     private var isInSearchMode: Boolean = false
     private var canSelect: Boolean = true
     private var showThumbnails: Boolean = false
     private var optionsDisabled: Boolean = false
     private var wrapFileNames: Boolean = true
+    private val glideOption: RequestOptions = RequestOptions()
+        .centerCrop()
+        .diskCacheStrategy(DiskCacheStrategy.ALL)
+        .placeholder(R.drawable.ic_file)
+    private var cachedSelectionBgColor: Int? = null
+    private var cachedServerParams: Array<String>? = null
     private val sizeLimit: Long = PreferenceManager.getDefaultSharedPreferences(context)
         .getLong(
             context.getString(R.string.pref_key_thumbnail_size_limit),
@@ -88,15 +94,13 @@ class FileExplorerRecyclerViewAdapter(
                 (mimeType.startsWith("image/") || mimeType.startsWith("video/")) &&
                 item.size <= sizeLimit
             ) {
-                val glideOption = RequestOptions()
-                    .centerCrop()
-                    .diskCacheStrategy(DiskCacheStrategy.ALL)
-                    .placeholder(R.drawable.ic_file)
                 val glideAppCtx = context.applicationContext
                 if (localLoad) {
                     bindSafFile(holder, item, glideOption)
                 } else if (listener != null) {
-                    val serverParams = listener.getThumbnailServerParams()
+                    val serverParams = cachedServerParams ?: listener.getThumbnailServerParams().also {
+                        if (it.size >= 2) cachedServerParams = it
+                    }
                     if (serverParams.size >= 2) {
                         val hiddenPath = serverParams[0]
                         val serverPort = serverParams[1].toIntOrNull() ?: 29179
@@ -115,8 +119,6 @@ class FileExplorerRecyclerViewAdapter(
                 Glide.with(context.applicationContext).clear(holder.fileIcon)
                 holder.fileIcon.setImageResource(R.drawable.ic_file)
             }
-        } else {
-            Glide.with(context.applicationContext).clear(holder.fileIcon)
         }
 
         val itemRemote = item.remote
@@ -308,7 +310,7 @@ class FileExplorerRecyclerViewAdapter(
     }
 
     fun setSelectedItems(selectedItems: List<FileItem>) {
-        this.selectedItems = ArrayList(selectedItems)
+        this.selectedItems = LinkedHashSet(selectedItems)
         isInSelectMode = true
         notifyDataSetChanged()
     }
@@ -384,15 +386,19 @@ class FileExplorerRecyclerViewAdapter(
     }
 
     private fun getSelectionBackgroundColor(): Int {
+        cachedSelectionBgColor?.let { return it }
         val tv = android.util.TypedValue()
-        return if (context.theme.resolveAttribute(androidx.appcompat.R.attr.colorPrimary, tv, true)) {
+        val color = if (context.theme.resolveAttribute(androidx.appcompat.R.attr.colorPrimary, tv, true)) {
             androidx.core.graphics.ColorUtils.setAlphaComponent(tv.data, 44)
         } else {
             context.getColor(R.color.selectedItem)
         }
+        cachedSelectionBgColor = color
+        return color
     }
 
     private fun onLongClickAction(item: FileItem, holder: ViewHolder) {
+        val wasInSelectMode = isInSelectMode
         if (selectedItems.remove(item)) {
             holder.view.setBackgroundColor(Color.TRANSPARENT)
             if (selectedItems.isEmpty()) {
@@ -405,7 +411,16 @@ class FileExplorerRecyclerViewAdapter(
             holder.view.setBackgroundColor(getSelectionBackgroundColor())
             listener?.onFilesSelected()
         }
-        notifyDataSetChanged()
+        if (wasInSelectMode == isInSelectMode) {
+            val pos = holder.bindingAdapterPosition
+            if (pos != RecyclerView.NO_POSITION) {
+                notifyItemChanged(pos)
+            } else {
+                notifyDataSetChanged()
+            }
+        } else {
+            notifyDataSetChanged()
+        }
     }
 
     inner class ViewHolder(val view: View) : RecyclerView.ViewHolder(view) {

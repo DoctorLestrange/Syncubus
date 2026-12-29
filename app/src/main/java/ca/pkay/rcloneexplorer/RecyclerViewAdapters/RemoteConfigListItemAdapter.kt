@@ -25,6 +25,20 @@ class RemoteConfigListItemAdapter(
 
     private var mSelectedProviderName: String? = mPreselection?.lowercase(java.util.Locale.ROOT)
     private var mPreselectionNotified: Boolean = false
+    private val onSurfaceTint: ColorStateList? by lazy {
+        val tv = TypedValue()
+        if (mContext.theme.resolveAttribute(R.attr.colorOnSurface, tv, true)) {
+            ColorStateList.valueOf(tv.data)
+        } else {
+            null
+        }
+    }
+
+    fun updateProviders(newProviders: List<Provider>) {
+        mProvider.clear()
+        mProvider.addAll(newProviders)
+        notifyDataSetChanged()
+    }
 
     override fun onCreateViewHolder(viewGroup: ViewGroup, viewType: Int): ViewHolder {
         val view = LayoutInflater.from(viewGroup.context)
@@ -42,10 +56,7 @@ class RemoteConfigListItemAdapter(
         val iconRes = getIconIfAvailable(provider.name)
         viewHolder.icon.setImageDrawable(ContextCompat.getDrawable(mContext, iconRes))
         if (iconRes == R.drawable.ic_rclone_logo) {
-            val tv = TypedValue()
-            if (mContext.theme.resolveAttribute(R.attr.colorOnSurface, tv, true)) {
-                ImageViewCompat.setImageTintList(viewHolder.icon, ColorStateList.valueOf(tv.data))
-            }
+            onSurfaceTint?.let { ImageViewCompat.setImageTintList(viewHolder.icon, it) }
         } else {
             ImageViewCompat.setImageTintList(viewHolder.icon, null)
         }
