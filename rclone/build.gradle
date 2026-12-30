@@ -120,6 +120,8 @@ def buildRclone(abi) {
             def execOps = project.services.get(ExecOperations)
             execOps.exec {
                 environment 'GOPATH', GOPATH
+                environment 'GOSUMDB', 'sum.golang.org'
+                environment 'GONOSUMDB', ''
                 def crossCompiler = getCrossCompiler(abi).toString()
                 environment 'CC', crossCompiler
                 environment 'CC_FOR_TARGET', crossCompiler
@@ -160,6 +162,8 @@ tasks.register('checkoutRclone', Exec) {
     dependsOn 'createRcloneModule'
     workingDir CACHE_PATH
     environment 'GOPATH', GOPATH
+    environment 'GOSUMDB', 'sum.golang.org'
+    environment 'GONOSUMDB', ''
 
     doFirst {
         def versionOut = providers.exec {
@@ -168,8 +172,7 @@ tasks.register('checkoutRclone', Exec) {
         if (versionOut.contains(GO_REQ_VERSION)) {
             println "You are running the required go version."
         } else {
-            logger.error("The required go version is: ${GO_REQ_VERSION}")
-            logger.error("You are running: ${versionOut}")
+            throw new GradleException("Required Go version is ${GO_REQ_VERSION}, but found: ${versionOut.trim()}")
         }
         println "You are building rclone v${RCLONE_VERSION}"
     }

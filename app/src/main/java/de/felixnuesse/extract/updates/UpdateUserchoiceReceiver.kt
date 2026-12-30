@@ -60,15 +60,25 @@ class UpdateUserchoiceReceiver : BroadcastReceiver() {
                 }
 
                 val cleanVersion = rawVersion.removePrefix("v").removePrefix("V")
-                if (!cleanVersion.matches(Regex("^[A-Za-z0-9._-]+$"))) {
+                if (!cleanVersion.matches(Regex("^[A-Za-z0-9._-]+$")) || cleanVersion.contains("..")) {
                     Log.e(tag(), "Refusing invalid update version string: $rawVersion")
                     AppUpdateNotification(context).cancelNotification()
                     return
                 }
+                if (!UpdateWorker.isNewerVersion(ca.pkay.rcloneexplorer.BuildConfig.VERSION_NAME, cleanVersion)) {
+                    Log.w(tag(), "Ignoring non-newer update version: $cleanVersion")
+                    AppUpdateNotification(context).cancelNotification()
+                    return
+                }
 
-                val tagName = intent.getStringExtra(EXTRA_TAG_NAME)?.trim()?.takeIf { it.isNotEmpty() }
+                val tagName = (intent.getStringExtra(EXTRA_TAG_NAME)?.trim()?.takeIf { it.isNotEmpty() }
                     ?: preferenceManager.getString(UpdateWorker.PREF_UPDATE_TAG_NAME, null)?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: if (rawVersion.startsWith("v") || rawVersion.startsWith("V")) rawVersion else "v$cleanVersion"
+                    ?: if (rawVersion.startsWith("v") || rawVersion.startsWith("V")) rawVersion else "v$cleanVersion")
+                if (!tagName.matches(Regex("^[A-Za-z0-9._-]+$")) || tagName.contains("..")) {
+                    Log.e(tag(), "Refusing invalid update tag string: $tagName")
+                    AppUpdateNotification(context).cancelNotification()
+                    return
+                }
 
                 val abi = Build.SUPPORTED_ABIS.firstOrNull { it in SUPPORTED_ABIS } ?: "universal"
                 val apkName = intent.getStringExtra(EXTRA_APK_NAME)?.trim()?.takeIf { it.isNotEmpty() }
@@ -80,6 +90,13 @@ class UpdateUserchoiceReceiver : BroadcastReceiver() {
                 val checksumsUrl = intent.getStringExtra(EXTRA_CHECKSUMS_URL)?.trim()?.takeIf { it.isNotEmpty() }
                     ?: preferenceManager.getString(UpdateWorker.PREF_UPDATE_CHECKSUMS_URL, null)?.trim()?.takeIf { it.isNotEmpty() }
                     ?: "https://github.com/DoctorLestrange/Syncubus/releases/download/$tagName/SHA256SUMS.txt"
+                if (!UpdateDownloadWorker.isAllowedDownloadUrl(apkUrl, allowRedirectCdn = false) ||
+                    !UpdateDownloadWorker.isAllowedDownloadUrl(checksumsUrl, allowRedirectCdn = false)
+                ) {
+                    Log.e(tag(), "Refusing invalid update URLs")
+                    AppUpdateNotification(context).cancelNotification()
+                    return
+                }
 
                 AppUpdateNotification(context).cancelNotification()
 

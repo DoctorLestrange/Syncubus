@@ -31,6 +31,7 @@ class AppUpdateNotification(private var mContext: Context) {
         var NOTIFICATION_CHANNEL_ID = "NOTIFICATION_CHANNEL_ID"
         var NOTIFICATION_ID = 63598
         const val NOTIFICATION_ID_READY = 63599
+        const val NOTIFICATION_ID_FAILED = 63600
     }
 
     @SuppressLint("MissingPermission") // Handled by PermissionManager
@@ -99,7 +100,7 @@ class AppUpdateNotification(private var mContext: Context) {
             .setAutoCancel(true)
 
         if (PermissionManager(mContext).grantedNotifications()) {
-            NotificationManagerCompat.from(mContext).notify(NOTIFICATION_ID_READY, builder.build())
+            NotificationManagerCompat.from(mContext).notify(NOTIFICATION_ID_FAILED, builder.build())
         }
     }
 
@@ -114,7 +115,7 @@ class AppUpdateNotification(private var mContext: Context) {
             .setAutoCancel(true)
 
         if (PermissionManager(mContext).grantedNotifications()) {
-            NotificationManagerCompat.from(mContext).notify(NOTIFICATION_ID_READY, builder.build())
+            NotificationManagerCompat.from(mContext).notify(NOTIFICATION_ID_FAILED, builder.build())
         }
     }
 

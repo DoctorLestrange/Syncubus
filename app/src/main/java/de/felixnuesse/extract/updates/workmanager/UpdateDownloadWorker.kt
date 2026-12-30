@@ -38,12 +38,13 @@ class UpdateDownloadWorker(
 
         private const val MAX_REDIRECTS = 5
         private const val MAX_CHECKSUM_FILE_BYTES = 1024 * 1024L
+        private const val MAX_APK_BYTES = 200L * 1024L * 1024L
+        private const val GITHUB_RELEASE_PATH_PREFIX = "/doctorlestrange/syncubus/releases/download/"
         private val WHITESPACE_REGEX = Regex("\\s+")
         private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
         private val APK_NAME_REGEX = Regex("^[A-Za-z0-9._-]+\\.apk$")
         private val HEX_CHARS = "0123456789abcdef".toCharArray()
-        private val ALLOWED_HOSTS = setOf(
-            "github.com",
+        private val REDIRECT_ASSET_HOSTS = setOf(
             "objects.githubusercontent.com",
             "release-assets.githubusercontent.com"
         )
@@ -84,11 +85,23 @@ class UpdateDownloadWorker(
         }
 
         internal fun isAllowedDownloadUrl(rawUrl: String): Boolean {
+            return isAllowedDownloadUrl(rawUrl, allowRedirectCdn = true)
+        }
+
+        internal fun isAllowedDownloadUrl(rawUrl: String, allowRedirectCdn: Boolean): Boolean {
             val url = rawUrl.toHttpUrlOrNull() ?: return false
-            return url.isHttps && url.host.lowercase() in ALLOWED_HOSTS
+            if (!url.isHttps) return false
+            val host = url.host.lowercase()
+            return if (host == "github.com") {
+                val path = url.encodedPath.lowercase()
+                path.startsWith(GITHUB_RELEASE_PATH_PREFIX) && !path.contains("..")
+            } else {
+                allowRedirectCdn && host in REDIRECT_ASSET_HOSTS
+            }
         }
 
         internal fun parseExpectedSha256(checksumsContent: String, targetFileName: String): String? {
+            var matchedHash: String? = null
             for (rawLine in checksumsContent.lineSequence()) {
                 val line = rawLine.trim()
                 if (line.isEmpty() || line.startsWith("#")) continue
@@ -97,10 +110,12 @@ class UpdateDownloadWorker(
                 val hash = parts[0].lowercase()
                 val fileName = parts[1].trim().removePrefix("*").removePrefix("./")
                 if (fileName == targetFileName && hash.matches(SHA256_REGEX)) {
-                    return hash
+                    // Reject duplicate entries to prevent parser confusion.
+                    if (matchedHash != null) return null
+                    matchedHash = hash
                 }
             }
-            return null
+            return matchedHash
         }
     }
 
@@ -111,10 +126,10 @@ class UpdateDownloadWorker(
         val checksumsUrl = inputData.getString(KEY_CHECKSUMS_URL)?.trim().orEmpty()
 
         val notifier = AppUpdateNotification(appContext)
-        if (version.isEmpty() || apkName.isEmpty() ||
-            !apkName.matches(APK_NAME_REGEX) ||
-            !isAllowedDownloadUrl(apkUrl) ||
-            !isAllowedDownloadUrl(checksumsUrl)
+        if (version.isEmpty() || version.contains("..") || apkName.isEmpty() ||
+            apkName.contains("..") || !apkName.matches(APK_NAME_REGEX) ||
+            !isAllowedDownloadUrl(apkUrl, allowRedirectCdn = false) ||
+            !isAllowedDownloadUrl(checksumsUrl, allowRedirectCdn = false)
         ) {
             Log.e(tag(), "Refusing invalid update download parameters for version=$version apk=$apkName")
             notifier.showDownloadFailedNotification(version.ifEmpty { "latest" })
@@ -122,7 +137,13 @@ class UpdateDownloadWorker(
         }
 
         val updatesDir = File(appContext.cacheDir, "updates").apply { mkdirs() }
-        val partFile = File(updatesDir, "$apkName.part")
+        val partFile = try {
+            File.createTempFile("update-", ".part", updatesDir)
+        } catch (e: IOException) {
+            Log.e(tag(), "Could not create temp update file", e)
+            notifier.showDownloadFailedNotification(version)
+            return Result.failure()
+        }
         val targetFile = File(updatesDir, apkName)
         val canonicalBase = try {
             updatesDir.canonicalPath + File.separator
@@ -164,6 +185,9 @@ class UpdateDownloadWorker(
                 }
                 val body = resp.body ?: throw IOException("Empty APK response body")
                 val expectedLength = body.contentLength()
+                if (expectedLength > MAX_APK_BYTES) {
+                    throw IOException("APK unexpectedly large: $expectedLength bytes")
+                }
                 body.byteStream().use { input ->
                     FileOutputStream(partFile).use { output ->
                         val buffer = ByteArray(16 * 1024)
@@ -173,9 +197,12 @@ class UpdateDownloadWorker(
                             }
                             val read = input.read(buffer)
                             if (read == -1) break
+                            totalBytes += read
+                            if (totalBytes > MAX_APK_BYTES) {
+                                throw IOException("APK exceeded max allowed size: $MAX_APK_BYTES bytes")
+                            }
                             output.write(buffer, 0, read)
                             digest.update(buffer, 0, read)
-                            totalBytes += read
                         }
                         output.flush()
                         output.fd.sync()
@@ -192,8 +219,13 @@ class UpdateDownloadWorker(
                 throw SecurityException("APK SHA-256 mismatch (expected $expectedSha256, got $actualSha256)")
             }
 
-            // 4. Verify archive package name and signing certificate match the installed app.
-            verifyArchiveIdentity(partFile)
+            // 4. Verify archive package name, versionName, and signing certificate match the installed app.
+            verifyArchiveIdentity(partFile, version)
+
+            if (isStopped) {
+                partFile.delete()
+                return Result.failure()
+            }
 
             // 5. Atomically promote *.part to final APK and remove older cached APKs.
             if (targetFile.exists()) {
@@ -261,8 +293,9 @@ class UpdateDownloadWorker(
 
     private fun executeWithValidatedRedirects(initialUrl: String): Response {
         var currentUrl = initialUrl
-        repeat(MAX_REDIRECTS + 1) {
-            if (!isAllowedDownloadUrl(currentUrl)) {
+        repeat(MAX_REDIRECTS + 1) { hop ->
+            val allowCdn = hop > 0
+            if (!isAllowedDownloadUrl(currentUrl, allowRedirectCdn = allowCdn)) {
                 throw SecurityException("Blocked disallowed update URL: $currentUrl")
             }
             val request = Request.Builder()
@@ -289,7 +322,7 @@ class UpdateDownloadWorker(
         throw IOException("Too many redirects while downloading update")
     }
 
-    private fun verifyArchiveIdentity(apkFile: File) {
+    private fun verifyArchiveIdentity(apkFile: File, expectedVersion: String) {
         val pm = appContext.packageManager
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             PackageManager.GET_SIGNING_CERTIFICATES
@@ -301,6 +334,10 @@ class UpdateDownloadWorker(
             ?: throw SecurityException("Downloaded file is not a valid Android APK")
         if (archiveInfo.packageName != BuildConfig.APPLICATION_ID) {
             throw SecurityException("APK package mismatch: ${archiveInfo.packageName}")
+        }
+        val archiveVersionName = archiveInfo.versionName?.removePrefix("v")?.removePrefix("V")
+        if (!archiveVersionName.isNullOrBlank() && archiveVersionName != expectedVersion) {
+            throw SecurityException("APK versionName mismatch ($archiveVersionName != $expectedVersion)")
         }
         val installedInfo = pm.getPackageInfo(BuildConfig.APPLICATION_ID, flags)
         val archiveVersionCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(archiveInfo)

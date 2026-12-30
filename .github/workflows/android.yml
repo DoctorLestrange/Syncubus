@@ -2,22 +2,31 @@ name: Android Build & Release
 
 on:
   workflow_dispatch:
+    inputs:
+      allow_unsigned:
+        description: 'Allow building unsigned APKs (manual dispatch only)'
+        required: false
+        default: 'true'
+        type: string
   push:
     tags:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-and-release:
-    name: Build & Release APKs
+  build:
+    name: Build Release APKs (unsigned)
     runs-on: ubuntu-latest
+    outputs:
+      app_version: ${{ steps.versions.outputs.app_version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Read versions from project
+        id: versions
         run: |
           GO_VERSION="$(grep -E '^syncubus\.goVersion=' gradle.properties | cut -d'=' -f2 | tr -d '\r')"
           NDK_VERSION="$(grep -E '^syncubus\.ndkVersion=' gradle.properties | cut -d'=' -f2 | tr -d '\r')"
@@ -29,10 +38,13 @@ jobs:
           echo "GO_VERSION=$GO_VERSION" >> "$GITHUB_ENV"
           echo "NDK_VERSION=$NDK_VERSION" >> "$GITHUB_ENV"
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+          echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
           echo "Detected GO_VERSION=$GO_VERSION, NDK_VERSION=$NDK_VERSION, APP_VERSION=$APP_VERSION"
 
       - name: Verify tag matches versionName
         if: startsWith(github.ref, 'refs/tags/')
+        env:
+          APP_VERSION: ${{ env.APP_VERSION }}
         run: |
           EXPECTED_TAG="v${APP_VERSION}"
           if [ "${GITHUB_REF_NAME}" != "${EXPECTED_TAG}" ]; then
@@ -72,87 +84,143 @@ jobs:
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
 
-      - name: Prepare release signing keystore (if configured)
-        id: signing
-        env:
-          KEYSTORE_BASE64: ${{ secrets.SYNCUBUS_KEYSTORE_BASE64 }}
-          KEY_ALIAS: ${{ secrets.SYNCUBUS_KEY_ALIAS }}
-          STORE_PASSWORD: ${{ secrets.SYNCUBUS_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.SYNCUBUS_KEY_PASSWORD }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            KEYSTORE_PATH="${RUNNER_TEMP}/syncubus.keystore"
-            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
-            echo "SYNCUBUS_KEYSTORE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-            echo "Release signing keystore configured."
-          else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Signing secrets (SYNCUBUS_KEYSTORE_BASE64, SYNCUBUS_STORE_PASSWORD, SYNCUBUS_KEY_PASSWORD) are not configured. Building UNSIGNED release APKs."
-          fi
+      # Build strictly unsigned in an unprivileged job so signing secrets are never exposed
+      # to the Gradle plugin graph or Go dependency/native build.
+      - name: Build unsigned release APKs
+        run: ./gradlew --no-daemon -PallowUnsigned=true assembleOssRelease
 
-      - name: Build release APKs
-        env:
-          SYNCUBUS_KEY_ALIAS: ${{ secrets.SYNCUBUS_KEY_ALIAS }}
-          SYNCUBUS_STORE_PASSWORD: ${{ secrets.SYNCUBUS_STORE_PASSWORD }}
-          SYNCUBUS_KEY_PASSWORD: ${{ secrets.SYNCUBUS_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon assembleOssRelease
-
-      - name: Clean up temporary keystore
-        if: always()
-        run: rm -f "${RUNNER_TEMP}/syncubus.keystore"
-
-      - name: Verify APK outputs and generate SHA256 checksums
-        run: |
-          APK_DIR="app/build/outputs/apk/oss/release"
-          ls -la "$APK_DIR"
-          for abi in armeabi-v7a arm64-v8a x86 x86_64 universal; do
-            MATCHES=$(find "$APK_DIR" -maxdepth 1 -name "syncubus_v${APP_VERSION}-oss-${abi}-release*.apk" | wc -l)
-            if [ "$MATCHES" -ne 1 ]; then
-              echo "::error::Expected exactly 1 APK for ABI '${abi}' in ${APK_DIR}, found ${MATCHES}"
-              exit 1
-            fi
-          done
-          (cd "$APK_DIR" && sha256sum syncubus_v${APP_VERSION}-oss-*-release*.apk > SHA256SUMS.txt)
-          cat "$APK_DIR/SHA256SUMS.txt"
-
-      - name: Upload APK build artifacts
+      - name: Upload unsigned APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: syncubus-v${{ env.APP_VERSION }}-apks
+          name: syncubus-v${{ env.APP_VERSION }}-unsigned-apks
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
           path: |
             app/build/outputs/apk/oss/release/syncubus_v${{ env.APP_VERSION }}-oss-armeabi-v7a-release*.apk
             app/build/outputs/apk/oss/release/syncubus_v${{ env.APP_VERSION }}-oss-arm64-v8a-release*.apk
             app/build/outputs/apk/oss/release/syncubus_v${{ env.APP_VERSION }}-oss-x86-release*.apk
             app/build/outputs/apk/oss/release/syncubus_v${{ env.APP_VERSION }}-oss-x86_64-release*.apk
             app/build/outputs/apk/oss/release/syncubus_v${{ env.APP_VERSION }}-oss-universal-release*.apk
-            app/build/outputs/apk/oss/release/SHA256SUMS.txt
+
+  sign-and-release:
+    name: Sign & Publish Release APKs
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    environment: release
+    env:
+      APP_VERSION: ${{ needs.build.outputs.app_version }}
+    steps:
+      - name: Download unsigned APK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: syncubus-v${{ env.APP_VERSION }}-unsigned-apks
+          path: apks-unsigned
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Sign APKs with apksigner and generate SHA256SUMS
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SYNCUBUS_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.SYNCUBUS_KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.SYNCUBUS_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.SYNCUBUS_KEY_PASSWORD }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+          ALLOW_UNSIGNED: ${{ github.event.inputs.allow_unsigned }}
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          BT_DIR="$(find "$SDK_DIR/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          if [ -z "$BT_DIR" ] || [ ! -x "$BT_DIR/apksigner" ] || [ ! -x "$BT_DIR/zipalign" ]; then
+            echo "::error::Could not locate zipalign/apksigner under $SDK_DIR/build-tools"
+            exit 1
+          fi
+          mkdir -p apks-out
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEY_ALIAS" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            if [ "$IS_TAG" = "true" ] || [ "$ALLOW_UNSIGNED" != "true" ]; then
+              echo "::error::All 4 signing secrets (SYNCUBUS_KEYSTORE_BASE64, SYNCUBUS_KEY_ALIAS, SYNCUBUS_STORE_PASSWORD, SYNCUBUS_KEY_PASSWORD) are required."
+              exit 1
+            fi
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            cp apks-unsigned/*.apk apks-out/
+            echo "::warning::Signing secrets missing on manual dispatch; publishing unsigned artifact only."
+          else
+            KEYSTORE_PATH="${RUNNER_TEMP}/syncubus.keystore"
+            trap 'rm -f "$KEYSTORE_PATH"' EXIT
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            for abi in armeabi-v7a arm64-v8a x86 x86_64 universal; do
+              SRC="$(find apks-unsigned -maxdepth 1 -name "syncubus_v${APP_VERSION}-oss-${abi}-release*.apk" | head -n1)"
+              if [ -z "$SRC" ]; then
+                echo "::error::Missing unsigned APK for ABI '${abi}'"
+                exit 1
+              fi
+              ALIGNED="${RUNNER_TEMP}/${abi}-aligned.apk"
+              OUT="apks-out/syncubus_v${APP_VERSION}-oss-${abi}-release.apk"
+              "$BT_DIR/zipalign" -f -p 4 "$SRC" "$ALIGNED"
+              "$BT_DIR/apksigner" sign \
+                --ks "$KEYSTORE_PATH" \
+                --ks-key-alias "$KEY_ALIAS" \
+                --ks-pass env:STORE_PASSWORD \
+                --key-pass env:KEY_PASSWORD \
+                --out "$OUT" \
+                "$ALIGNED"
+              "$BT_DIR/apksigner" verify "$OUT"
+              rm -f "$ALIGNED"
+            done
+            rm -f "$KEYSTORE_PATH"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          fi
+          for abi in armeabi-v7a arm64-v8a x86 x86_64 universal; do
+            MATCHES=$(find apks-out -maxdepth 1 -name "syncubus_v${APP_VERSION}-oss-${abi}-release*.apk" | wc -l)
+            if [ "$MATCHES" -ne 1 ]; then
+              echo "::error::Expected exactly 1 APK for ABI '${abi}' in apks-out, found ${MATCHES}"
+              exit 1
+            fi
+          done
+          (cd apks-out && sha256sum syncubus_v${APP_VERSION}-oss-*-release*.apk > SHA256SUMS.txt)
+          cat apks-out/SHA256SUMS.txt
+
+      - name: Upload signed APK build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: syncubus-v${{ env.APP_VERSION }}-apks
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            apks-out/syncubus_v${{ env.APP_VERSION }}-oss-armeabi-v7a-release*.apk
+            apks-out/syncubus_v${{ env.APP_VERSION }}-oss-arm64-v8a-release*.apk
+            apks-out/syncubus_v${{ env.APP_VERSION }}-oss-x86-release*.apk
+            apks-out/syncubus_v${{ env.APP_VERSION }}-oss-x86_64-release*.apk
+            apks-out/syncubus_v${{ env.APP_VERSION }}-oss-universal-release*.apk
+            apks-out/SHA256SUMS.txt
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') && steps.signing.outputs.signed == 'true'
         uses: softprops/action-gh-release@v2
         with:
           name: Syncubus ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
-          draft: ${{ steps.signing.outputs.signed == 'false' }}
+          draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           fail_on_unmatched_files: true
           body: |
-            ${{ steps.signing.outputs.signed == 'false' && '> **Warning:** These release APKs are **unsigned** because repository signing secrets (`SYNCUBUS_KEYSTORE_BASE64`, `SYNCUBUS_STORE_PASSWORD`, `SYNCUBUS_KEY_PASSWORD`) were not configured during this build. Android requires APKs to be signed before installation.' || '' }}
-
             ## Downloads
-            - **Most devices (ARM64):** `syncubus_v${{ env.APP_VERSION }}-oss-arm64-v8a-release${{ steps.signing.outputs.signed == 'false' && '-unsigned' || '' }}.apk`
-            - **Older 32-bit ARM:** `syncubus_v${{ env.APP_VERSION }}-oss-armeabi-v7a-release${{ steps.signing.outputs.signed == 'false' && '-unsigned' || '' }}.apk`
-            - **x86 / x86_64:** `syncubus_v${{ env.APP_VERSION }}-oss-x86-release${{ steps.signing.outputs.signed == 'false' && '-unsigned' || '' }}.apk` / `syncubus_v${{ env.APP_VERSION }}-oss-x86_64-release${{ steps.signing.outputs.signed == 'false' && '-unsigned' || '' }}.apk`
-            - **Universal (all ABIs):** `syncubus_v${{ env.APP_VERSION }}-oss-universal-release${{ steps.signing.outputs.signed == 'false' && '-unsigned' || '' }}.apk`
+            - **Most devices (ARM64):** `syncubus_v${{ env.APP_VERSION }}-oss-arm64-v8a-release.apk`
+            - **Older 32-bit ARM:** `syncubus_v${{ env.APP_VERSION }}-oss-armeabi-v7a-release.apk`
+            - **x86 / x86_64:** `syncubus_v${{ env.APP_VERSION }}-oss-x86-release.apk` / `syncubus_v${{ env.APP_VERSION }}-oss-x86_64-release.apk`
+            - **Universal (all ABIs):** `syncubus_v${{ env.APP_VERSION }}-oss-universal-release.apk`
             - **Checksums:** `SHA256SUMS.txt`
           files: |
-            app/build/outputs/apk/oss/release/syncubus_v${{ env.APP_VERSION }}-oss-armeabi-v7a-release*.apk
-            app/build/outputs/apk/oss/release/syncubus_v${{ env.APP_VERSION }}-oss-arm64-v8a-release*.apk
-            app/build/outputs/apk/oss/release/syncubus_v${{ env.APP_VERSION }}-oss-x86-release*.apk
-            app/build/outputs/apk/oss/release/syncubus_v${{ env.APP_VERSION }}-oss-x86_64-release*.apk
-            app/build/outputs/apk/oss/release/syncubus_v${{ env.APP_VERSION }}-oss-universal-release*.apk
-            app/build/outputs/apk/oss/release/SHA256SUMS.txt
+            apks-out/syncubus_v${{ env.APP_VERSION }}-oss-armeabi-v7a-release.apk
+            apks-out/syncubus_v${{ env.APP_VERSION }}-oss-arm64-v8a-release.apk
+            apks-out/syncubus_v${{ env.APP_VERSION }}-oss-x86-release.apk
+            apks-out/syncubus_v${{ env.APP_VERSION }}-oss-x86_64-release.apk
+            apks-out/syncubus_v${{ env.APP_VERSION }}-oss-universal-release.apk
+            apks-out/SHA256SUMS.txt

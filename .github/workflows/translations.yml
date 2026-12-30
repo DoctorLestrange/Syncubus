@@ -24,21 +24,29 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           if [ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ]; then
-            ALL_CHANGED_FILES=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+            mapfile -d '' -t ALL_CHANGED_FILES < <(git diff -z --name-only "$BASE_SHA" "$HEAD_SHA")
           else
-            ALL_CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "")
+            mapfile -d '' -t ALL_CHANGED_FILES < <(git diff -z --name-only HEAD~1 HEAD 2>/dev/null || true)
           fi
-          CHANGEDFILES=''
-          for file in $ALL_CHANGED_FILES; do
+          CHANGEDFILES=()
+          for file in "${ALL_CHANGED_FILES[@]}"; do
             case "$file" in
               *values-*strings.xml)
-                echo "$file was changed"
-                CHANGEDFILES="${CHANGEDFILES} $file"
-                echo "should-run=true" >> "$GITHUB_OUTPUT"
+                if [[ "$file" != *$'\n'* && "$file" != *$'\r'* ]]; then
+                  echo "$file was changed"
+                  CHANGEDFILES+=("$file")
+                  echo "should-run=true" >> "$GITHUB_OUTPUT"
+                fi
                 ;;
             esac
           done
-          echo "files=$CHANGEDFILES" >> "$GITHUB_OUTPUT"
+          DELIM="EOF_$(od -An -tx1 -N12 /dev/urandom | tr -d ' \n')"
+          {
+            echo "files<<${DELIM}"
+            printf '%s\n' "${CHANGEDFILES[@]}"
+            echo "${DELIM}"
+          } >> "$GITHUB_OUTPUT"
+        shell: bash
 
   checkTranslations:
     runs-on: ubuntu-latest
@@ -60,16 +68,17 @@ jobs:
           echo "$RUNNER_TEMP/profanity-venv/bin" >> "$GITHUB_PATH"
           chmod +x ./scripts/checkProfanity.py
           chmod +x ./scripts/generateFilelist.sh
-          read -r -a FILES <<< "$FILE_LIST"
+          mapfile -t FILES < <(printf '%s\n' "$FILE_LIST" | sed '/^[[:space:]]*$/d')
           if [ "${#FILES[@]}" -eq 0 ]; then
             echo "No translation files changed."
             exit 0
           fi
           TRANSLATIONS="$(./scripts/generateFilelist.sh "$BASE_SHA" "$HEAD_SHA" "${FILES[@]}")"
+          DELIM="EOF_$(od -An -tx1 -N12 /dev/urandom | tr -d ' \n')"
           {
-            echo "TRANSLATIONS<<EOF"
+            echo "TRANSLATIONS<<${DELIM}"
             printf '%s\n' "$TRANSLATIONS"
-            echo "EOF"
+            echo "${DELIM}"
           } >> "$GITHUB_OUTPUT"
         shell: bash
       - uses: fabasoad/translation-action@v1

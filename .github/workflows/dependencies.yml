@@ -17,12 +17,14 @@ jobs:
           fetch-depth: 0
       - name: Verify build files changed
         id: changeDetection
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "should-run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          BEFORE="${{ github.event.before }}"
           if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE" 2>/dev/null; then
             CHANGED=$(git diff --name-only "$BEFORE" HEAD 2>/dev/null || echo "")
           elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
@@ -32,7 +34,7 @@ jobs:
             echo "should-run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          for file in $CHANGED; do
+          while IFS= read -r file; do
             case "$file" in
               *build.gradle|gradle.properties|gradle/wrapper/gradle-wrapper.properties)
                 echo "$file was changed"
@@ -40,7 +42,7 @@ jobs:
                 break
                 ;;
             esac
-          done
+          done <<< "$CHANGED"
 
   verify-dependencies:
     runs-on: ubuntu-latest
@@ -55,7 +57,7 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: gradle
+          # Omit cache write here because scanapk runs third-party code in the same job.
       - name: Set up Go from gradle.properties
         uses: actions/setup-go@v5
         with:

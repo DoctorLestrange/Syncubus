@@ -71,7 +71,7 @@ class UpdateWorker(private var mContext: Context, workerParams: WorkerParameters
                 return null
             }
             val cleanVersion = rawTag.removePrefix("v").removePrefix("V").trim()
-            if (cleanVersion.isEmpty()) {
+            if (cleanVersion.isEmpty() || !cleanVersion.matches(Regex("^[A-Za-z0-9._-]+$")) || cleanVersion.contains("..")) {
                 return null
             }
             val bodyNode = root.path("body")
@@ -88,15 +88,20 @@ class UpdateWorker(private var mContext: Context, workerParams: WorkerParameters
                 for (asset in assets) {
                     val name = asset.path("name").asText("").trim()
                     val url = asset.path("browser_download_url").asText("").trim()
-                    if (name.isEmpty() || !url.startsWith("https://")) continue
+                    if (name.isEmpty() || !UpdateDownloadWorker.isAllowedDownloadUrl(url, allowRedirectCdn = false)) continue
 
                     when {
-                        name == "SHA256SUMS.txt" -> checksumsUrl = url
+                        name == "SHA256SUMS.txt" -> {
+                            if (checksumsUrl != null) return null
+                            checksumsUrl = url
+                        }
                         preferredAbi != null && name.endsWith("-$preferredAbi-release.apk") -> {
+                            if (abiApkName != null) return null
                             abiApkName = name
                             abiApkUrl = url
                         }
                         name.endsWith("-universal-release.apk") -> {
+                            if (universalApkName != null) return null
                             universalApkName = name
                             universalApkUrl = url
                         }
@@ -207,7 +212,7 @@ class UpdateWorker(private var mContext: Context, workerParams: WorkerParameters
     override fun doWork(): Result {
         Log.d(tag(), "Checking for updates...")
 
-        if (!checkForUpdates) {
+        if (!checkForUpdates || de.felixnuesse.extract.updates.UpdateChecker(mContext).isManagedInstallation()) {
             return Result.success()
         }
 
@@ -243,7 +248,17 @@ class UpdateWorker(private var mContext: Context, workerParams: WorkerParameters
                         Result.failure()
                     }
                     else -> {
-                        val body = response.body?.string().orEmpty()
+                        val respBody = response.body
+                        val body = if (respBody != null) {
+                            if (respBody.contentLength() > 2L * 1024L * 1024L) {
+                                throw IOException("Release metadata unexpectedly large")
+                            }
+                            respBody.byteStream().use { ins ->
+                                UpdateDownloadWorker.readUtf8Capped(ins, 2L * 1024L * 1024L)
+                            }
+                        } else {
+                            ""
+                        }
                         val abi = Build.SUPPORTED_ABIS.firstOrNull { it in SUPPORTED_ABIS } ?: "universal"
                         val release = if (body.isBlank()) null else parseLatestRelease(body, abi)
                         if (release == null || !isNewerVersion(BuildConfig.VERSION_NAME, release.version)) {
