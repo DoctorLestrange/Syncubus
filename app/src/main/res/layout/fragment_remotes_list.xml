@@ -10,24 +10,22 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Inline Settings & overflow controls left of the pill search bar -->
+        <!-- Inline Settings & overflow controls right of the pill search bar -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="6dp"
+            android:paddingStart="16dp"
             android:paddingTop="8dp"
-            android:paddingEnd="16dp"
+            android:paddingEnd="6dp"
             android:paddingBottom="8dp">
-
-            <include layout="@layout/include_top_row_actions" />
 
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/remotes_search_bar"
                 android:layout_width="0dp"
                 android:layout_height="52dp"
-                android:layout_marginStart="6dp"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:clickable="true"
                 android:focusable="true"
@@ -63,6 +61,8 @@
                         android:textColor="?attr/colorOnSurfaceVariant" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
+
+            <include layout="@layout/include_top_row_actions" />
         </LinearLayout>
 
         <!-- Clean inline banner replacing the old hidden Permissions drawer entry -->

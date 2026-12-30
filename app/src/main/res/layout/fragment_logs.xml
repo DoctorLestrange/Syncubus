@@ -12,17 +12,15 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="6dp"
+        android:paddingStart="12dp"
         android:paddingTop="8dp"
-        android:paddingEnd="12dp"
+        android:paddingEnd="6dp"
         android:paddingBottom="4dp">
-
-        <include layout="@layout/include_top_row_actions" />
 
         <HorizontalScrollView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:scrollbars="none">
 
@@ -30,8 +28,8 @@
                 android:id="@+id/logs_filter_chips"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:paddingStart="2dp"
-                android:paddingEnd="4dp"
+                android:paddingStart="4dp"
+                android:paddingEnd="2dp"
                 app:selectionRequired="true"
                 app:singleLine="true"
                 app:singleSelection="true">
@@ -59,6 +57,8 @@
                     android:text="@string/logs_filter_info" />
             </com.google.android.material.chip.ChipGroup>
         </HorizontalScrollView>
+
+        <include layout="@layout/include_top_row_actions" />
     </LinearLayout>
 
     <FrameLayout

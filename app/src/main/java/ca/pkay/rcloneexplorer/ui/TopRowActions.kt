@@ -9,8 +9,8 @@ import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
 
 /**
- * Binds the compact inline Settings and overflow menu buttons placed to the left
- * of each top-level tab's topmost header control.
+ * Binds the compact inline Settings and overflow menu buttons placed to the right
+ * of each top-level tab's topmost header control (Settings on the left, overflow on the right).
  */
 object TopRowActions {
 

@@ -10,17 +10,16 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="6dp"
+        android:paddingStart="8dp"
         android:paddingTop="4dp"
-        android:paddingEnd="8dp">
-
-        <include layout="@layout/include_top_row_actions" />
+        android:paddingEnd="6dp">
 
         <com.google.android.material.tabs.TabLayout
             android:id="@+id/automation_tabs"
             android:layout_width="0dp"
             android:layout_height="48dp"
             android:layout_weight="1"
+            android:background="@android:color/transparent"
             app:tabIndicatorAnimationMode="elastic"
             app:tabIndicatorColor="?attr/colorPrimary"
             app:tabIndicatorFullWidth="false"
@@ -28,12 +27,9 @@
             app:tabRippleColor="?attr/colorPrimaryContainer"
             app:tabSelectedTextColor="?attr/colorPrimary"
             app:tabTextColor="?attr/colorOnSurfaceVariant" />
-    </LinearLayout>
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="?attr/colorOutlineVariant" />
+        <include layout="@layout/include_top_row_actions" />
+    </LinearLayout>
 
     <androidx.viewpager2.widget.ViewPager2
         android:id="@+id/automation_pager"
