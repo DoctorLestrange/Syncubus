@@ -311,6 +311,10 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
             }
             try {
                 // Never hold availableLock across a blocking HTTP call so shutdown() won't ANR.
+                if (!rcd.isAlive) {
+                    FLog.w(TAG, "waitOnline: rcd process exited early")
+                    return false
+                }
                 val remainMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).coerceIn(100L, 1000L)
                 rcd.isOnline(remainMs)
                 synchronized(availableLock) {
@@ -320,8 +324,12 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
                     }
                     return false
                 }
-            } catch (_: RcloneRcd.RcdIOException) {
-                FLog.v(TAG, "rcd not yet online")
+            } catch (e: RcloneRcd.RcdOpException) {
+                if (e.code == 401 || e.code == 403) {
+                    FLog.e(TAG, "waitOnline: rcd rejected auth (HTTP %d)", e.code)
+                    return false
+                }
+                FLog.v(TAG, "rcd not yet online (HTTP %d)", e.code)
                 synchronized(availableLock) {
                     if (isShutdown) return false
                     try {
@@ -371,13 +379,6 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
                 available = false
                 current?.stopRcd()
                 FLog.d(TAG, "Creating rcd process")
-                current = RcloneRcd(applicationContext, this)
-                current.startRcd()
-                rcloneRcd = current
-            } else if (current.hasCrashed()) {
-                available = false
-                current.stopRcd()
-                FLog.d(TAG, "Reviving rclone")
                 current = RcloneRcd(applicationContext, this)
                 current.startRcd()
                 rcloneRcd = current

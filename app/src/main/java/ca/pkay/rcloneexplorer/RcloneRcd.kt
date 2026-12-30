@@ -136,7 +136,8 @@ class RcloneRcd(
 
         val proxyEnabled = pref.getBoolean(context.getString(R.string.pref_key_use_proxy), false)
         if (proxyEnabled) {
-            val noProxy = pref.getString(context.getString(R.string.pref_key_no_proxy_hosts), "localhost,127.0.0.1,::1") ?: "localhost,127.0.0.1,::1"
+            val rawNoProxy = pref.getString(context.getString(R.string.pref_key_no_proxy_hosts), "localhost,127.0.0.1,::1") ?: "localhost,127.0.0.1,::1"
+            val noProxy = Rclone.ensureNoProxyLoopback(rawNoProxy)
             val protocol = pref.getString(context.getString(R.string.pref_key_proxy_protocol), "http") ?: "http"
             val host = pref.getString(context.getString(R.string.pref_key_proxy_host), "localhost") ?: "localhost"
             val user = pref.getString(context.getString(R.string.pref_key_proxy_username), "") ?: ""
@@ -169,6 +170,14 @@ class RcloneRcd(
         environmentValues.add("XDG_CONFIG_HOME=$filesDir")
         environmentValues.add("XDG_CACHE_HOME=$tmpDir")
         environmentValues.add("RCLONE_LOCAL_NO_SET_MODTIME=true")
+        try {
+            if (PreferenceManager.getDefaultSharedPreferences(context)
+                    .getBoolean(context.getString(R.string.pref_key_enable_saf), false)
+            ) {
+                io.github.x0b.safdav.SafAccessProvider.getServer(context)
+            }
+        } catch (_: Exception) {
+        }
         Rclone.appendSafEnvOverrides(context, environmentValues)
         return environmentValues.toTypedArray()
     }
@@ -178,6 +187,16 @@ class RcloneRcd(
         rcd?.let {
             FLog.d(TAG, "Stopping Rclone")
             it.destroy()
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                try {
+                    if (!it.waitFor(500L, TimeUnit.MILLISECONDS)) {
+                        it.destroyForcibly()
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    it.destroyForcibly()
+                }
+            }
         }
         jobsUpdateFuture?.cancel(true)
         jobMonitorService.shutdownNow()
@@ -769,6 +788,9 @@ class RcloneRcd(
 
         open val error: String?
             get() = errorResponse?.error
+
+        open val code: Int
+            get() = errorResponse?.status ?: 0
     }
 
     class RcdIOException(private val exception: IOException) : RcdOpException() {

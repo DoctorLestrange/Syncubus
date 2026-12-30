@@ -41,8 +41,7 @@ class ThumbnailsLoadingService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        val encodedRemote = android.net.Uri.encode(remote.name)
-        val hiddenPath = "/$rawHiddenPath/$encodedRemote"
+        val hiddenPath = "/$rawHiddenPath"
         val serverPort = intent.getIntExtra(SERVER_PORT, 29179)
 
         // Immediately stop any previous thumbnail server instead of stalling behind IntentService queue.

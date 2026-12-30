@@ -232,12 +232,18 @@ class RemoteSearchEngine(private val context: Context) {
 
         synchronized(this) {
             if (runCancelled.get() || ca.pkay.rcloneexplorer.security.VaultManager.isLocked(context)) {
-                process.destroy()
+                destroyProcess(process)
                 return RemoteSearchOutcome(remote, 0, false, false)
             }
             activeProcesses.add(process)
         }
         globalActiveProcesses.add(process)
+        if (ca.pkay.rcloneexplorer.security.VaultManager.isLocked(context) || runCancelled.get()) {
+            globalActiveProcesses.remove(process)
+            synchronized(this) { activeProcesses.remove(process) }
+            destroyProcess(process)
+            return RemoteSearchOutcome(remote, 0, false, false)
+        }
 
         val timedOut = AtomicBoolean(false)
         val watchdogFuture = watchdogExecutor.schedule({
@@ -318,12 +324,15 @@ class RemoteSearchEngine(private val context: Context) {
                             }
 
                             if (matchesQuery(entryName, entryPath, entryIsDir, normalizedQuery, options.filter)) {
+                                if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(entryPath)) {
+                                    continue
+                                }
                                 if (matchCount >= options.maxResultsPerRemote || totalMatches.incrementAndGet() > options.maxTotalResults) {
                                     if (matchCount < options.maxResultsPerRemote) {
                                         totalMatches.decrementAndGet()
                                     }
                                     truncated = true
-                                    process.destroy()
+                                    destroyProcess(process)
                                     break
                                 }
                                 val dotIndex = entryName.lastIndexOf('.')
@@ -336,9 +345,6 @@ class RemoteSearchEngine(private val context: Context) {
                                     MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let {
                                         entryMime = it
                                     }
-                                }
-                                if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(entryPath)) {
-                                    continue
                                 }
                                 val fullPath = if (isRoot) entryPath else "$normalizedBase/$entryPath"
                                 val item = FileItem(
@@ -382,10 +388,7 @@ class RemoteSearchEngine(private val context: Context) {
             Thread.currentThread().interrupt()
         } finally {
             watchdogFuture.cancel(false)
-            try {
-                process.destroy()
-            } catch (_: Exception) {
-            }
+            destroyProcess(process)
             try {
                 stderrDrainer.join(500)
             } catch (_: InterruptedException) {
@@ -404,6 +407,23 @@ class RemoteSearchEngine(private val context: Context) {
             timedOut = timedOut.get(),
             errorMessage = errorMsg
         )
+    }
+
+    private fun destroyProcess(process: Process) {
+        try {
+            process.destroy()
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                if (!process.waitFor(250L, TimeUnit.MILLISECONDS)) {
+                    process.destroyForcibly()
+                }
+            }
+        } catch (_: InterruptedException) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                process.destroyForcibly()
+            }
+            Thread.currentThread().interrupt()
+        } catch (_: Exception) {
+        }
     }
 
     private fun isAlive(process: Process): Boolean {

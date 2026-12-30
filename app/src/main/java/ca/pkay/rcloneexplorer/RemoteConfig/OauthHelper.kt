@@ -77,8 +77,35 @@ object OauthHelper {
             return oldAttemptStopped
         }
 
+        @Volatile
+        private var cancelGeneration: Long = 0L
+
+        @Synchronized
+        fun currentCancelGeneration(): Long = cancelGeneration
+
+        @Synchronized
+        fun acquireIfNotCancelled(expectedGen: Long, controlThread: UrlAuthThread): Boolean {
+            if (cancelGeneration != expectedGen) return false
+            forceReleaseLocked()
+            threadAuthThread = WeakReference(controlThread)
+            return true
+        }
+
+        @Synchronized
+        fun acquireIfNotCancelled(expectedGen: Long, process: Process): Boolean {
+            if (cancelGeneration != expectedGen) return false
+            forceReleaseLocked()
+            activeProcess = WeakReference(process)
+            return true
+        }
+
         @Synchronized
         fun forceRelease(): Boolean {
+            cancelGeneration++
+            return forceReleaseLocked()
+        }
+
+        private fun forceReleaseLocked(): Boolean {
             val oldThread = threadAuthThread?.get()
             val oldRunner = runner?.get()
             val oldProcess = activeProcess?.get()
@@ -169,7 +196,7 @@ object OauthHelper {
         }
         val scheme = uri.scheme?.lowercase() ?: return false
         val host = uri.host?.lowercase() ?: return false
-        return if (host == "127.0.0.1" || host == "localhost") {
+        return if (host == "127.0.0.1" || host == "localhost" || host == "[::1]" || host == "::1") {
             (scheme == "http" || scheme == "https") &&
                 (uri.path?.startsWith("/auth") == true) &&
                 !uri.getQueryParameter("state").isNullOrBlank()
@@ -182,12 +209,16 @@ object OauthHelper {
     @JvmStatic
     fun createOptionsWithOauth(options: ArrayList<String>, rclone: Rclone, context: Context): Boolean {
         oauthProcessToken.forceRelease()
+        val myGen = oauthProcessToken.currentCancelGeneration()
         val flowId = enterExternalFlow()
 
         return try {
             val process = rclone.configCreate(options) ?: return false
             val currentAuth = UrlAuthThread(process, context)
-            oauthProcessToken.acquire(currentAuth)
+            if (!oauthProcessToken.acquireIfNotCancelled(myGen, currentAuth)) {
+                process.destroy()
+                return false
+            }
             currentAuth.start()
             try {
                 process.waitFor()
@@ -195,6 +226,9 @@ object OauthHelper {
                 FLog.d(TAG, "Auth stopped by process interrupt")
                 currentAuth.forceStop()
                 return false
+            } finally {
+                try { process.outputStream.close() } catch (_: IOException) {}
+                try { currentAuth.join(500L) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
             }
             val ok = process.exitValue() == 0
             if (ok) {
@@ -225,6 +259,7 @@ object OauthHelper {
     ) {
         val appCtx = context.applicationContext
         oauthProcessToken.forceRelease()
+        val myGen = oauthProcessToken.currentCancelGeneration()
         val flowId = enterExternalFlow()
 
         val process = try {
@@ -239,7 +274,12 @@ object OauthHelper {
             return
         }
 
-        oauthProcessToken.acquire(process)
+        if (!oauthProcessToken.acquireIfNotCancelled(myGen, process)) {
+            process.destroy()
+            leaveExternalFlow(flowId)
+            callback.onComplete(false, "Authorization cancelled")
+            return
+        }
         val stdinLock = Any()
         val stdin = PrintWriter(OutputStreamWriter(process.outputStream, StandardCharsets.UTF_8), true)
         val urlLaunched = AtomicBoolean(false)
@@ -270,10 +310,8 @@ object OauthHelper {
 
         fun handlePrompt(promptBuffer: StringBuilder, lineText: String) {
             synchronized(promptLock) {
-                // Only inspect the tail of the prompt buffer (last 512 chars) to reduce risk of
-                // spoofed strings echoed earlier in stdout/stderr triggering automated answers.
                 val rawBuf = promptBuffer.toString()
-                val lower = (if (rawBuf.length > 512) rawBuf.substring(rawBuf.length - 512) else rawBuf).lowercase()
+                val lower = (if (rawBuf.length > 2048) rawBuf.substring(rawBuf.length - 2048) else rawBuf).lowercase()
                 val lowerLine = lineText.lowercase().trim()
                 // On non-TTY pipes, rclone v1.76.1 suppresses "y/n>" and prints "n) No" or "n) No (default)".
                 val atConfirmPrompt = lowerLine == "n) no" ||
@@ -317,16 +355,18 @@ object OauthHelper {
                     }
 
                     (lowerLine.contains("onedrive personal or business") || lower.contains("onedrive personal or business")) &&
-                        (lowerLine.startsWith("your choice") || lowerLine.startsWith("config_type>") || lowerLine.startsWith("5)") || lowerLine.startsWith("6)")) &&
+                        (lowerLine.startsWith("your choice") || lowerLine.startsWith("config_type>") || lowerLine.startsWith("config_driveid>") || lowerLine.startsWith("5)") || lowerLine.startsWith("6)")) &&
                         answeredOneDriveType.compareAndSet(false, true) -> {
                         sendLine("onedrive", "onedrive_type=onedrive", promptBuffer)
                     }
 
                     (lower.contains("chose drive to use") ||
                         lower.contains("choose drive to use") ||
-                        lower.contains("select drive you want to use")) &&
+                        lower.contains("select drive you want to use") ||
+                        lowerLine.startsWith("config_driveid>")) &&
                         answeredOneDriveDrive.compareAndSet(false, true) -> {
-                        sendLine("0", "onedrive_drive=0", promptBuffer)
+                        // rclone fs/config/ui.go Choose() is 1-indexed.
+                        sendLine("1", "onedrive_drive=1", promptBuffer)
                     }
 
                     atConfirmPrompt &&
@@ -374,7 +414,9 @@ object OauthHelper {
                                     val isBenignBrowserMsg =
                                         line.contains("go to the following link", ignoreCase = true) ||
                                             line.contains("Failed to open browser automatically", ignoreCase = true) ||
-                                            line.contains("NOTICE:", ignoreCase = true)
+                                            line.contains("NOTICE:", ignoreCase = true) ||
+                                            line.contains("INFO  :", ignoreCase = true) ||
+                                            line.contains("DEBUG :", ignoreCase = true)
                                     if (!isBenignBrowserMsg && (
                                             (isStderr && !line.contains("http://")) ||
                                                 line.contains("ERROR", ignoreCase = true) ||

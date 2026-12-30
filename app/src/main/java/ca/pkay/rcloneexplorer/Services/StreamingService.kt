@@ -95,8 +95,14 @@ class StreamingService : Service() {
             .addAction(R.drawable.ic_cancel_download, getString(R.string.cancel), cancelPendingIntent)
 
         if (showNotificationText) {
+            val safeBase = baseUrl?.takeIf { it.startsWith("/") } ?: ""
+            val displayHost = if (allowRemoteAccess) "LAN" else "127.0.0.1"
+            val fullUrl = when (protocol) {
+                SERVE_HTTP, SERVE_WEBDAV -> "http://$displayHost:$port$safeBase"
+                SERVE_FTP -> "ftp://$displayHost:$port"
+                else -> "http://$displayHost:$port"
+            }
             if (protocol == SERVE_HTTP) {
-                val safeBase = baseUrl?.takeIf { it.startsWith("/") } ?: ""
                 val uri = Uri.parse("http://127.0.0.1:$port$safeBase")
                 val webPageIntent = Intent(Intent.ACTION_VIEW, uri).apply {
                     this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
@@ -104,7 +110,8 @@ class StreamingService : Service() {
                 val webPagePendingIntent = PendingIntent.getActivity(this, 1, webPageIntent, piFlags)
                 builder.setContentIntent(webPagePendingIntent)
             }
-            builder.setContentText(getString(R.string.streaming_service_notification_content, port))
+            builder.setContentText(fullUrl)
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(fullUrl))
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

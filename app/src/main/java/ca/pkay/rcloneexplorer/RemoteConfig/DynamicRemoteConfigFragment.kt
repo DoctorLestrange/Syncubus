@@ -81,6 +81,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
     private var mShowAdvanced = false
     private var mIsEditTask = false
     private var mOptionMap = hashMapOf<String, String>()
+    private var mInitialOptionMap = hashMapOf<String, String>()
     private var mAuthTask: AsyncTask<Void?, Void?, Boolean>? = null
     private var mUseOauth = false
     private var mOptionFilter = ""
@@ -274,6 +275,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
         cachedSecondaryContainer = null
 
         if(mOptionMap.containsKey(RCLONE_CONFIG_NAME_KEY)) {
+            mInitialOptionMap = HashMap(mOptionMap)
             mRemoteName?.setText(mOptionMap.getValue(RCLONE_CONFIG_NAME_KEY))
             mRemoteName?.isFocusable = false
             mRemoteName?.isEnabled = false
@@ -592,19 +594,22 @@ class DynamicRemoteConfigFragment() : Fragment() {
     }
 
     private fun setUpRemote() {
-        val name: String = mRemoteName?.text?.toString()?.trim().orEmpty()
+        val rawName: String = mRemoteName?.text?.toString().orEmpty()
+        val name: String = if (mIsEditTask) rawName else rawName.trim()
         if (name.isEmpty() || (!mIsEditTask && !ca.pkay.rcloneexplorer.security.SecurityUtils.isValidRemoteName(name))) {
             mRemoteName?.error = getString(if (name.isEmpty()) R.string.remote_name_hint else R.string.remote_name_invalid)
             mRemoteName?.requestFocus()
             return
         }
-        if (mIsEditTask && !ca.pkay.rcloneexplorer.security.SecurityUtils.isValidRemoteName(name)) {
+        if (mIsEditTask && !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(name)) {
             mRemoteName?.error = getString(R.string.remote_name_invalid)
             mRemoteName?.requestFocus()
             return
         }
 
         val allowedKeys = mProvider?.options?.map { it.name }?.toSet().orEmpty()
+        val passwordKeys = mProvider?.options?.filter { it.isPassword }?.map { it.name }?.toSet().orEmpty()
+        val modifiedPasswords = ArrayList<Pair<String, String>>()
         val options = java.util.ArrayList<String>()
         options.add(name)
         if (!mIsEditTask) {
@@ -625,14 +630,28 @@ class DynamicRemoteConfigFragment() : Fragment() {
             ) {
                 continue
             }
-            options.add("$key=$value")
+            if (mIsEditTask && key in passwordKeys && value.isNotEmpty() && value != mInitialOptionMap[key]) {
+                modifiedPasswords.add(key to value)
+            } else {
+                options.add("$key=$value")
+            }
         }
 
         if (mIsEditTask) {
             val appCtx = requireContext().applicationContext
+            val rc = rclone ?: Rclone(appCtx)
             mFinishButton?.isEnabled = false
             Thread({
-                val ok = RemoteConfigHelper.updateAndWait(appCtx, options)
+                var obscureFailed = false
+                for ((key, rawVal) in modifiedPasswords) {
+                    val obscured = rc.obscure(rawVal)
+                    if (obscured == null) {
+                        obscureFailed = true
+                        break
+                    }
+                    options.add("$key=$obscured")
+                }
+                val ok = !obscureFailed && RemoteConfigHelper.updateAndWait(appCtx, options)
                 activity?.runOnUiThread {
                     if (!isAdded) return@runOnUiThread
                     if (ok) {
