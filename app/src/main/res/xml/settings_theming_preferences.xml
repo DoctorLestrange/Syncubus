@@ -1,12 +1,6 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
-    <ca.pkay.rcloneexplorer.Settings.ThemePreviewPreference
-        android:key="pref_theme_preview"
-        android:layout="@layout/pref_theme_preview"
-        android:persistent="false"
-        android:selectable="false" />
-
     <PreferenceCategory
         android:title="@string/pref_category_appearance">
 

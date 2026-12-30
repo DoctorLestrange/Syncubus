@@ -7,7 +7,6 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.util.AttributeSet
 import android.view.View
-import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.preference.ListPreference
 import androidx.preference.Preference
@@ -19,23 +18,6 @@ import ca.pkay.rcloneexplorer.Activities.SettingsActivity
 import ca.pkay.rcloneexplorer.Dialogs.AccentColorPickerDialog
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.ThemeEngine
-
-class ThemePreviewPreference @JvmOverloads constructor(
-    context: Context,
-    attrs: AttributeSet? = null
-) : Preference(context, attrs) {
-
-    var badgeText: CharSequence = ""
-        set(value) {
-            field = value
-            notifyChanged()
-        }
-
-    override fun onBindViewHolder(holder: PreferenceViewHolder) {
-        super.onBindViewHolder(holder)
-        (holder.findViewById(R.id.theme_preview_badge) as? TextView)?.text = badgeText
-    }
-}
 
 class AccentSwatchPreference @JvmOverloads constructor(
     context: Context,
@@ -114,26 +96,6 @@ class ThemingPreferencesFragment : PreferenceFragmentCompat(),
         val dynamicSupported = ThemeEngine.isDynamicColorSupported()
         val themeKey = getString(R.string.pref_key_theme)
         val themeModeRaw = sharedPreferences.getString(themeKey, ThemeEngine.MODE_FOLLOW_SYSTEM.toString())
-
-        val modeLabel = when (config.effectiveMode) {
-            ThemeEngine.EffectiveMode.LIGHT -> getString(R.string.light_theme)
-            ThemeEngine.EffectiveMode.DARK -> getString(R.string.dark_theme)
-            ThemeEngine.EffectiveMode.AMOLED -> getString(R.string.amoled_theme)
-        }
-        val effectiveLabel = if (!config.useMaterialYou && themeModeRaw == ThemeEngine.MODE_FOLLOW_SYSTEM.toString()) {
-            getString(R.string.theme_preview_auto_suffix, modeLabel)
-        } else {
-            modeLabel
-        }
-        findPreference<ThemePreviewPreference>("pref_theme_preview")?.badgeText = if (config.useMaterialYou) {
-            getString(R.string.theme_preview_mode_material_you, effectiveLabel)
-        } else {
-            getString(
-                R.string.theme_preview_mode_accent,
-                effectiveLabel,
-                getString(config.accent.labelRes)
-            )
-        }
 
         findPreference<SwitchPreference>(ThemeEngine.PREF_DYNAMIC_COLORS)?.apply {
             isVisible = dynamicSupported
