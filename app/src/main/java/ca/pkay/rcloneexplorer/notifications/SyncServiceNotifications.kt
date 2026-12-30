@@ -83,6 +83,15 @@ class SyncServiceNotifications(var mContext: Context) {
             )
             .setGroup(OPERATION_FAILED_GROUP)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(mContext, CHANNEL_FAIL_ID)
+                    .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
+                    .setContentTitle(mContext.getString(R.string.operation_failed))
+                    .setContentText(mContext.getString(R.string.notification_private_content))
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                    .build()
+            )
         if (taskid > 0L) {
             val i = Intent(mContext, SyncRestartAction::class.java)
             i.putExtra(EXTRA_TASK_ID, taskid)
@@ -126,6 +135,15 @@ class SyncServiceNotifications(var mContext: Context) {
             .setContentText(content)
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(content)
+            )
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(mContext, CHANNEL_FAIL_ID)
+                    .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
+                    .setContentTitle(mContext.getString(R.string.operation_failed_cancelled))
+                    .setContentText(mContext.getString(R.string.notification_private_content))
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                    .build()
             )
             .setGroup(OPERATION_FAILED_GROUP)
             .setPriority(NotificationCompat.PRIORITY_LOW)

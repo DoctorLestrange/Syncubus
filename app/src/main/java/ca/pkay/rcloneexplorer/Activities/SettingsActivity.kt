@@ -33,6 +33,11 @@ class SettingsActivity : AppCompatActivity(), SettingsFragment.OnSettingCategory
     override fun onCreate(savedInstanceState: Bundle?) {
         val appliedConfig = ThemeEngine.applyThemeOverlays(this)
         super.onCreate(savedInstanceState)
+        if (ca.pkay.rcloneexplorer.security.VaultManager.isLocked(this)) {
+            startActivity(Intent(this, VaultUnlockActivity::class.java))
+            finish()
+            return
+        }
         ThemeEngine.applySystemBars(this, appliedConfig)
         setContentView(R.layout.activity_settings)
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
@@ -42,9 +47,18 @@ class SettingsActivity : AppCompatActivity(), SettingsFragment.OnSettingCategory
             setDisplayShowHomeEnabled(true)
         }
 
+        val isInternalLaunch = ca.pkay.rcloneexplorer.security.InternalIntentGuard.isInternal(intent)
         if (savedInstanceState == null) {
             startSettingsFragment()
-            val initialCategory = intent?.getIntExtra(EXTRA_INITIAL_CATEGORY, 0) ?: 0
+            val initialCategory = if (isInternalLaunch && intent?.action != Intent.ACTION_APPLICATION_PREFERENCES) {
+                try {
+                    intent?.getIntExtra(EXTRA_INITIAL_CATEGORY, 0) ?: 0
+                } catch (_: RuntimeException) {
+                    0
+                }
+            } else {
+                0
+            }
             if (initialCategory != 0) {
                 createCategoryFragment(initialCategory)?.let {
                     openCategoryFragment(it, animate = false)
@@ -53,8 +67,7 @@ class SettingsActivity : AppCompatActivity(), SettingsFragment.OnSettingCategory
         }
 
         themeHasChanged = savedInstanceState?.getBoolean(SAVED_THEME_CHANGE, false)
-            ?: intent?.getBooleanExtra(EXTRA_THEME_CHANGED, false)
-            ?: false
+            ?: (isInternalLaunch && ca.pkay.rcloneexplorer.security.InternalIntentGuard.getBooleanExtraSafe(intent, EXTRA_THEME_CHANGED, false))
         val returnData = Intent().apply { putExtra(THEME_CHANGED, themeHasChanged) }
         setResult(RESULT_OK, returnData)
     }
@@ -81,6 +94,7 @@ class SettingsActivity : AppCompatActivity(), SettingsFragment.OnSettingCategory
                 addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                 putExtra(EXTRA_INITIAL_CATEGORY, categoryToReopen)
                 putExtra(EXTRA_THEME_CHANGED, true)
+                ca.pkay.rcloneexplorer.security.InternalIntentGuard.attach(this)
             }
             startActivity(restartIntent)
             finish()

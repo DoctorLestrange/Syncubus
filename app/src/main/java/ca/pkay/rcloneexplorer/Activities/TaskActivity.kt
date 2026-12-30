@@ -70,7 +70,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
                 } catch (e: UnsupportedEncodingException) {
                 }
 
-                Log.d("TaskActivity provider", "received path: $path")
+                ca.pkay.rcloneexplorer.util.FLog.d("TaskActivity provider", "received VCP path")
                 val provider = "content://${BuildConfig.VCP_AUTHORITY}/tree/rclone/remotes/"
                 if (path.startsWith(provider)) {
                     val parts = path.substring(provider.length).split(":", limit = 2)

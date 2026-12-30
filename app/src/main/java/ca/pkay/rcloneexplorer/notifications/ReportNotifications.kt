@@ -40,6 +40,33 @@ class ReportNotifications(var mContext: Context) {
         private const val MAX_REPORT_LINES = 20
         private const val MAX_REPORT_CHARS = 4096
         internal val reportLock = Any()
+
+        @JvmStatic
+        fun clearAll(context: Context) {
+            val appCtx = context.applicationContext
+            synchronized(reportLock) {
+                try {
+                    val manager = NotificationManagerCompat.from(appCtx)
+                    manager.cancel(NOTIFICATION_ID_SUCESS_REPORT)
+                    manager.cancel(NOTIFICATION_ID_FAIL_REPORT)
+                } catch (_: Exception) {
+                }
+                try {
+                    runBlocking {
+                        appCtx.dataStore.edit { it.clear() }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        internal fun buildPublicSummary(context: Context, titleRes: Int): android.app.Notification {
+            return NotificationCompat.Builder(context, CHANNEL_REPORT_ID)
+                .setSmallIcon(R.drawable.ic_twotone_cloud_done_24)
+                .setContentTitle(context.getString(titleRes))
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+        }
     }
 
     private fun prependBounded(entry: String, existing: String): String {
@@ -131,6 +158,8 @@ class ReportNotifications(var mContext: Context) {
             .setContentText(mContext.getString(R.string.operation_report_success_short_content, count))
             .setStyle(NotificationCompat.BigTextStyle().bigText(notificationContent.trimEnd()))
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(buildPublicSummary(mContext, R.string.operation_report_success_title))
             .setDeleteIntent(createDeleteIntent(REPORT_SUCCESS_DELETE_INTENT))
 
         val notificationManager = NotificationManagerCompat.from(mContext)
@@ -177,6 +206,8 @@ class ReportNotifications(var mContext: Context) {
             .setContentText(mContext.getString(R.string.operation_report_fail_short_content, count))
             .setStyle(NotificationCompat.BigTextStyle().bigText(notificationContent.trimEnd()))
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(buildPublicSummary(mContext, R.string.operation_report_fail_title))
             .setDeleteIntent(createDeleteIntent(REPORT_FAIL_DELETE_INTENT))
 
         val notificationManager = NotificationManagerCompat.from(mContext)

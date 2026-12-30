@@ -126,6 +126,15 @@ abstract class WorkerNotification(var mContext: Context) {
                 )
                 .setGroup(OPERATION_FAILED_GROUP)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(
+                    NotificationCompat.Builder(mContext, CHANNEL_FAIL_ID)
+                        .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
+                        .setContentTitle(serviceFailed)
+                        .setContentText(mContext.getString(R.string.notification_private_content))
+                        .setPriority(NotificationCompat.PRIORITY_LOW)
+                        .build()
+                )
         if (taskid > 0L) {
             val i = Intent(mContext, SyncRestartAction::class.java)
             i.putExtra(EXTRA_TASK_ID, taskid)
@@ -159,6 +168,15 @@ abstract class WorkerNotification(var mContext: Context) {
                 )
                 .setGroup(OPERATION_FAILED_GROUP)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(
+                    NotificationCompat.Builder(mContext, CHANNEL_FAIL_ID)
+                        .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
+                        .setContentTitle(serviceCancelled)
+                        .setContentText(mContext.getString(R.string.notification_private_content))
+                        .setPriority(NotificationCompat.PRIORITY_LOW)
+                        .build()
+                )
         if (taskid > 0L) {
             val i = Intent(mContext, SyncRestartAction::class.java)
             i.putExtra(EXTRA_TASK_ID, taskid)

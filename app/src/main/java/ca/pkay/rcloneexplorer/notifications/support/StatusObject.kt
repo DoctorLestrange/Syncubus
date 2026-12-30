@@ -95,7 +95,11 @@ class StatusObject(var mContext: Context){
             mLogline = logLine
 
             val error = ErrorObject(getErrorObject(), getErrorMessage())
-            Log.e(TAG, error.mErrorObject + " - " + error.mErrorMessage)
+            ca.pkay.rcloneexplorer.util.FLog.e(
+                TAG,
+                "Transfer error: %s",
+                ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(error.mErrorMessage)
+            )
             if (mErrorList.size < MAX_ERROR_LIST_SIZE) {
                 mErrorList.add(error)
             }
@@ -237,7 +241,11 @@ class StatusObject(var mContext: Context){
     @Synchronized
     fun printErrors(){
         mErrorList.forEach {
-            Log.e(TAG, it.mErrorObject + " - " + it.mErrorMessage)
+            ca.pkay.rcloneexplorer.util.FLog.e(
+                TAG,
+                "Transfer error: %s",
+                ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(it.mErrorMessage)
+            )
         }
     }
 

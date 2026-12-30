@@ -18,7 +18,9 @@ class SyncService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent != null && !VaultManager.isLocked(applicationContext)) {
+        val allowExternal = androidx.preference.PreferenceManager.getDefaultSharedPreferences(applicationContext)
+            .getBoolean("pref_allow_external_tasks", false)
+        if (intent != null && allowExternal && !VaultManager.isLocked(applicationContext)) {
             val action = intent.action
             val taskId = try {
                 val longVal = intent.getLongExtra("task", -1L)
@@ -28,7 +30,7 @@ class SyncService : Service() {
             } catch (_: RuntimeException) {
                 -1L
             }
-            if ("START_TASK" == action && taskId != -1L) {
+            if ("START_TASK" == action && taskId > 0L) {
                 val appCtx = applicationContext
                 executor.execute {
                     try {

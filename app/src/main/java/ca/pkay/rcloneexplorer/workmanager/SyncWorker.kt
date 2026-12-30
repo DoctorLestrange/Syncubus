@@ -274,7 +274,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                             val level = logline.optString("level")
                             val hasStats = logline.has("stats")
                             if (level == "error" || level == "critical") {
-                                if (sIsLoggingEnabled) {
+                                if (sIsLoggingEnabled && !VaultManager.isLocked(mContext)) {
                                     log2File?.log(line)
                                 }
                                 statusObject.parseLoglineToStatusObject(logline)
@@ -298,7 +298,11 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                                 }
                             }
                         } catch (e: JSONException) {
-                            FLog.e(TAG, "SyncService-Error: the offending line: $line")
+                            FLog.e(
+                                TAG,
+                                "SyncService-Error: malformed log line: %s",
+                                ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(line)
+                            )
                         }
                     }
                 }

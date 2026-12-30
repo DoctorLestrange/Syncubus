@@ -320,6 +320,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             rcdService?.onNotifyUse()
         }
         FLog.v(TAG, "queryDocument(): %s", documentId)
+        if (!isSafeDocumentId(documentId)) throw FileNotFoundException("Invalid documentId")
         val cols = projection ?: DEFAULT_DOCUMENT_PROJECTION
         return when {
             ROOT_DOC_ID == documentId -> {
@@ -410,7 +411,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         if (ROOT_DOC_ID == rawParentDocumentId) {
             return getRemotesAsCursor(projection ?: DEFAULT_REMOTE_PROJECTION, null)
         }
-        if (!rawParentDocumentId.startsWith(ROOT_DOC_PREFIX)) {
+        if (!rawParentDocumentId.startsWith(ROOT_DOC_PREFIX) || !isSafeDocumentId(rawParentDocumentId)) {
             throw FileNotFoundException("Invalid document id: $rawParentDocumentId")
         }
         val cols = projection ?: DEFAULT_DOCUMENT_PROJECTION
@@ -561,7 +562,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         if (VaultManager.isLocked(ctx) || !preferences.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false)) {
             throw FileNotFoundException("Provider locked or disabled")
         }
-        val displayName = rawDisplayName.replace('/', '_').replace('\\', '_')
+        if (!isSafeDocumentId(parentDocumentId)) {
+            throw FileNotFoundException("Invalid parent documentId")
+        }
+        val displayName = ca.pkay.rcloneexplorer.security.SecurityUtils.stripControlAndBidiChars(rawDisplayName)
+            .replace('/', '_').replace('\\', '_').replace(':', '_').replace('\u0000', '_').trim()
         if (displayName.isEmpty() || displayName == "." || displayName == "..") {
             throw IllegalArgumentException("Invalid display name")
         }
@@ -613,12 +618,19 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
     @Throws(FileNotFoundException::class)
     override fun renameDocument(documentId: String, displayName: String?): String {
         FLog.v(TAG, "renameDocument: %s -> %s", documentId, displayName)
+        val ctx = context ?: throw FileNotFoundException()
+        if (VaultManager.isLocked(ctx) || !preferences.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false)) {
+            throw FileNotFoundException("Provider locked or disabled")
+        }
         if (isRemoteDocument(documentId)) {
             FLog.e(TAG, "renameDocument: renaming remotes not (yet) supported")
             throw FileNotFoundException()
         }
-        if (displayName.isNullOrEmpty() || displayName.contains("/") || displayName.contains("\\") ||
-            displayName == "." || displayName == ".."
+        if (!isSafeDocumentId(documentId)) {
+            throw FileNotFoundException("Invalid documentId")
+        }
+        if (displayName.isNullOrEmpty() || displayName.contains(':') ||
+            !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeSingleName(displayName)
         ) {
             throw IllegalArgumentException("Invalid display name")
         }
@@ -670,6 +682,13 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
     @Throws(FileNotFoundException::class)
     override fun deleteDocument(rawDocumentId: String) {
         FLog.v(TAG, "deleteDocument: %s", rawDocumentId)
+        val ctx = context ?: throw FileNotFoundException()
+        if (VaultManager.isLocked(ctx) || !preferences.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false)) {
+            throw FileNotFoundException("Provider locked or disabled")
+        }
+        if (!isSafeDocumentId(rawDocumentId)) {
+            throw FileNotFoundException("Invalid documentId")
+        }
         val noRoot = getNoRootId(rawDocumentId)
         val rootedDocumentId = if (noRoot.startsWith(ROOT_DOC_PREFIX)) noRoot else rawDocumentId
         if (isRemoteDocument(rootedDocumentId)) {
@@ -722,6 +741,13 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
     @Throws(FileNotFoundException::class)
     override fun copyDocument(rootedSrcDocId: String, rootedTargetParentDocId: String): String {
         FLog.v(TAG, "copyDocument: %s -> %s", rootedSrcDocId, rootedTargetParentDocId)
+        val ctx = context ?: throw FileNotFoundException()
+        if (VaultManager.isLocked(ctx) || !preferences.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false)) {
+            throw FileNotFoundException("Provider locked or disabled")
+        }
+        if (!isSafeDocumentId(rootedSrcDocId) || !isSafeDocumentId(rootedTargetParentDocId)) {
+            throw FileNotFoundException("Invalid documentId")
+        }
         if (isRemoteDocument(rootedSrcDocId)) {
             FLog.e(TAG, "copyDocument: copying remotes not supported")
             throw FileNotFoundException()
@@ -783,6 +809,13 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         rootedTargetDocParentId: String
     ): String {
         FLog.d(TAG, "moveDocument: %s -> %s", rootedSrcDocId, rootedTargetDocParentId)
+        val ctx = context ?: throw FileNotFoundException()
+        if (VaultManager.isLocked(ctx) || !preferences.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false)) {
+            throw FileNotFoundException("Provider locked or disabled")
+        }
+        if (!isSafeDocumentId(rootedSrcDocId) || !isSafeDocumentId(rootedTargetDocParentId)) {
+            throw FileNotFoundException("Invalid documentId")
+        }
         if (isRemoteDocument(rootedSrcDocId)) {
             FLog.e(TAG, "moveDocument: moving remotes not supported")
             throw FileNotFoundException()
@@ -852,8 +885,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         if (VaultManager.isLocked(ctx) || !preferences.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false)) {
             throw FileNotFoundException("Provider locked or disabled")
         }
+        if (!isSafeDocumentId(documentId)) {
+            throw FileNotFoundException("Invalid documentId")
+        }
         val item = getFileItem(getNoRootId(documentId)) ?: throw FileNotFoundException()
-        return item.mimeType ?: "application/octet-stream"
+        return FileItem.getMimeType(item.mimeType, item.path) ?: "application/octet-stream"
     }
 
     private fun notifyChange(documentId: String) {
@@ -1084,22 +1120,26 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
     private fun grantPermission(documentId: String) {
         val ctx = context ?: return
         if (!preferences.getBoolean(ctx.getString(R.string.pref_key_vcp_grant_all), false)) return
+        val pkg = callingPackage ?: return
         val uri = DocumentsContract.buildDocumentUri(BuildConfig.VCP_AUTHORITY, documentId)
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        if (PackageManager.PERMISSION_GRANTED == ctx.checkCallingUriPermission(uri, flags)) return
+        // Never escalate a read-only grant to READ+WRITE: only propagate READ access when
+        // the caller does not already hold write permission, and never grant write unprompted.
+        val hasRead = ctx.checkCallingUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasRead) return
         for (permission in ctx.contentResolver.outgoingPersistedUriPermissions) {
             if (permission.uri == uri) {
                 FLog.v(TAG, "Client already has persisted permission, not granting additional permissions")
                 return
             }
         }
-        val pkg = callingPackage ?: return
-        FLog.d(TAG, "granting permissions to client %s", pkg)
-        ctx.grantUriPermission(pkg, uri, flags)
+        FLog.d(TAG, "granting read permission to client %s", pkg)
+        ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
     override fun onCreate(): Boolean {
         val ctx = context ?: return false
+        activeInstance = java.lang.ref.WeakReference(this)
         val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
         if (prefs.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false) && !VaultManager.isLocked(ctx)) {
             FLog.d(TAG, "onCreate: initiating service connection")
@@ -1368,11 +1408,33 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         @JvmStatic
         fun getRootUri(): Uri = DocumentsContract.buildRootsUri(BuildConfig.VCP_AUTHORITY)
 
+        @Volatile
+        private var activeInstance: java.lang.ref.WeakReference<VirtualContentProvider>? = null
+
+        @JvmStatic
+        fun clearInMemoryState() {
+            val instance = activeInstance?.get() ?: return
+            try {
+                instance.remotes?.clear()
+                instance.configModifiedTimestamp = 0L
+                instance.configFileLength = -1L
+                instance.configCacheGen = -1L
+                if (instance::remoteState.isInitialized) {
+                    instance.remoteState.clearCache()
+                }
+            } catch (_: Exception) {
+            }
+        }
+
         @VisibleForTesting
         internal fun isSafeDocumentId(documentId: String): Boolean {
-            if (documentId.contains('\\') || documentId.contains('\u0000')) return false
+            if (documentId.isEmpty() || documentId.contains('\\') || documentId.contains('\u0000')) return false
+            if (documentId.any { it.code < 0x20 || it.code == 0x7F }) return false
+            if (documentId == ROOT_DOC_ID || documentId == ROOT_DOC_PREFIX) return true
             val colonIdx = documentId.indexOf(':')
-            if (colonIdx < 0) return true
+            if (colonIdx <= 0) return false
+            val prefixPart = documentId.substring(0, colonIdx)
+            if (prefixPart.contains("//") || prefixPart.split('/').any { it == "." || it == ".." }) return false
             val pathPart = documentId.substring(colonIdx + 1)
             if (pathPart.contains("//")) return false
             return pathPart.split('/').none { it == "." || it == ".." }

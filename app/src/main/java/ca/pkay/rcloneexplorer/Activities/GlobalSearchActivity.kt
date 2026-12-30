@@ -107,6 +107,11 @@ class GlobalSearchActivity : AppCompatActivity(),
     override fun onCreate(savedInstanceState: Bundle?) {
         val themeConfig = ThemeEngine.applyThemeOverlays(this)
         super.onCreate(savedInstanceState)
+        if (ca.pkay.rcloneexplorer.security.VaultManager.isLocked(this)) {
+            startActivity(Intent(this, VaultUnlockActivity::class.java))
+            finish()
+            return
+        }
         ThemeEngine.applySystemBars(this, themeConfig)
         isActivityActive = true
         setContentView(R.layout.activity_global_search)
@@ -720,6 +725,7 @@ class GlobalSearchActivity : AppCompatActivity(),
             if (moveItem != null) {
                 putExtra(EXTRA_MOVE_FILE_ITEM, moveItem)
             }
+            ca.pkay.rcloneexplorer.security.InternalIntentGuard.attach(this)
         }
         startActivity(intent)
         finish()

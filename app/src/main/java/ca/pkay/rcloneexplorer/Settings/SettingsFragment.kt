@@ -63,12 +63,14 @@ class SettingsFragment : Fragment() {
         Intent(context, MainActivity::class.java).apply {
             action = MainActivity.MAIN_ACTIVITY_START_IMPORT
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            ca.pkay.rcloneexplorer.security.InternalIntentGuard.attach(this)
         }
 
     private fun getExportIntent(): Intent =
         Intent(context, MainActivity::class.java).apply {
             action = MainActivity.MAIN_ACTIVITY_START_EXPORT
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            ca.pkay.rcloneexplorer.security.InternalIntentGuard.attach(this)
         }
 
     companion object {

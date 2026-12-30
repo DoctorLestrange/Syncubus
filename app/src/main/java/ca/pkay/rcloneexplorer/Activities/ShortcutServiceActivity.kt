@@ -18,7 +18,7 @@ class ShortcutServiceActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         moveTaskToBack(true)
 
-        Log.e(TAG, "Recieved start signal!")
+        ca.pkay.rcloneexplorer.util.FLog.d(TAG, "Received start signal")
 
         if (VaultManager.isLocked(this)) {
             Toast.makeText(this, getString(R.string.vault_locked_notification_title), Toast.LENGTH_SHORT).show()
@@ -26,14 +26,12 @@ class ShortcutServiceActivity : AppCompatActivity() {
             return
         }
 
-        if (intent?.action == TASK_SYNC_ACTION) {
-            Log.d(TAG, "Received valid intent.")
-            val id = try {
-                if (intent.hasExtra(EXTRA_TASK_ID)) intent.getLongExtra(EXTRA_TASK_ID, -1L) else -1L
-            } catch (_: RuntimeException) {
-                -1L
-            }
-            if (id != -1L) {
+        val allowExternal = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+            .getBoolean("pref_allow_external_tasks", false)
+        if (intent?.action == TASK_SYNC_ACTION && allowExternal) {
+            ca.pkay.rcloneexplorer.util.FLog.d(TAG, "Received valid intent")
+            val id = ca.pkay.rcloneexplorer.security.InternalIntentGuard.getLongExtraSafe(intent, EXTRA_TASK_ID, -1L)
+            if (id > 0L) {
                 SyncManager(this.baseContext).queue(id)
                 Toast.makeText(this, getString(R.string.shortcut_start_service), Toast.LENGTH_SHORT).show()
             } else {
@@ -41,7 +39,7 @@ class ShortcutServiceActivity : AppCompatActivity() {
             }
         }
 
-        Log.e(TAG, "Finish up.")
+        ca.pkay.rcloneexplorer.util.FLog.d(TAG, "Finish up")
         finish()
     }
 }

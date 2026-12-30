@@ -1,11 +1,16 @@
 package ca.pkay.rcloneexplorer.util
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.util.AttributeSet
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import es.dmoral.toasty.Toasty
 import org.markdownj.MarkdownProcessor
@@ -18,6 +23,50 @@ class MarkdownView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : WebView(patchContext(context), attrs) {
+
+    init {
+        settings.apply {
+            javaScriptEnabled = false
+            allowFileAccess = false
+            allowContentAccess = false
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
+            domStorageEnabled = false
+            blockNetworkLoads = true
+        }
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url ?: return true
+                openSafeExternalUrl(url)
+                return true
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                if (url.isNullOrBlank()) return true
+                openSafeExternalUrl(Uri.parse(url))
+                return true
+            }
+        }
+    }
+
+    private fun openSafeExternalUrl(uri: Uri) {
+        val scheme = uri.scheme?.lowercase() ?: return
+        if (scheme != "http" && scheme != "https") return
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+        } catch (_: SecurityException) {
+        }
+    }
 
     fun loadAsset(path: String) {
         val appContext = context.applicationContext
@@ -39,7 +88,7 @@ class MarkdownView @JvmOverloads constructor(
                 if (html == null) {
                     loadUrl("about:blank")
                 } else {
-                    loadDataWithBaseURL("local://", html, "text/html", "UTF-8", null)
+                    loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
                 }
             }
         }

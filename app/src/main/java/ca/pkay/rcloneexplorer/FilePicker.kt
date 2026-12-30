@@ -50,6 +50,11 @@ class FilePicker :
     override fun onCreate(savedInstanceState: Bundle?) {
         val themeConfig = ThemeEngine.applyThemeOverlays(this)
         super.onCreate(savedInstanceState)
+        if (ca.pkay.rcloneexplorer.security.VaultManager.isLocked(this)) {
+            startActivity(Intent(this, ca.pkay.rcloneexplorer.Activities.VaultUnlockActivity::class.java))
+            finish()
+            return
+        }
         ThemeEngine.applySystemBars(this, themeConfig)
         setContentView(R.layout.activity_file_picker)
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
@@ -160,7 +165,11 @@ class FilePicker :
     }
 
     private fun setResultData(result: ArrayList<File>) {
-        val intent = Intent().apply { putExtra(FILE_PICKER_RESULT, result) }
+        val paths = ArrayList<String>(result.size)
+        for (file in result) {
+            paths.add(file.path)
+        }
+        val intent = Intent().apply { putStringArrayListExtra(FILE_PICKER_RESULT, paths) }
         setResult(RESULT_OK, intent)
         finish()
     }
@@ -271,8 +280,10 @@ class FilePicker :
     }
 
     override fun onPositive(tag: String?, input: String) {
-        if (input.isBlank()) return
-        val newDir = File("${current.absolutePath}/$input")
+        val trimmed = input.trim()
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeSingleName(trimmed)) return
+        val newDir = File(current, trimmed)
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isPathInside(newDir, current)) return
         if (newDir.mkdir()) {
             fileList.clear()
             current.listFiles()?.let { fileList.addAll(it) }

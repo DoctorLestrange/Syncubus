@@ -61,9 +61,11 @@ class SharingActivity :
         val themeConfig = ThemeEngine.applyThemeOverlays(this)
         super.onCreate(savedInstanceState)
         ThemeEngine.applySystemBars(this, themeConfig)
+        ca.pkay.rcloneexplorer.security.SecurityUtils.applyOverlayProtection(window)
         setContentView(R.layout.activity_sharing)
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
+        ca.pkay.rcloneexplorer.security.SecurityUtils.applyOverlayProtection(window, findViewById(android.R.id.content))
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -264,8 +266,8 @@ class SharingActivity :
             var success = true
             try {
                 for (uri in uris) {
-                    if (uri == null || uri.scheme == null || uri.path == null) {
-                        FLog.w(TAG, "Can't copy invalid uri %s", uri)
+                    if (uri == null || uri.scheme == null || uri.path == null || !isAllowedShareUri(uri)) {
+                        FLog.w(TAG, "Blocked unsafe or invalid shared uri")
                         success = false
                         continue
                     }
@@ -277,7 +279,8 @@ class SharingActivity :
                         continue
                     }
 
-                    val cacheDir = File(cacheDir, "viewer").apply { mkdirs() }
+                    // Stage in a private non-FileProvider directory so external apps cannot be granted it.
+                    val cacheDir = File(cacheDir, "share_staging").apply { mkdirs() }
                     val baseSafeName = sanitizeFileName(fileName)
                     var outFile = File(cacheDir, baseSafeName)
                     var suffix = 1
@@ -379,13 +382,46 @@ class SharingActivity :
         super.onDestroy()
     }
 
+    private fun isAllowedShareUri(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT) ?: return false
+        return when (scheme) {
+            "content" -> {
+                val authority = uri.authority?.lowercase(java.util.Locale.ROOT) ?: return false
+                val ownFileProvider = "${ca.pkay.rcloneexplorer.BuildConfig.APPLICATION_ID}.fileprovider".lowercase(java.util.Locale.ROOT)
+                val ownVcp = ca.pkay.rcloneexplorer.BuildConfig.VCP_AUTHORITY.lowercase(java.util.Locale.ROOT)
+                authority != ownFileProvider && authority != ownVcp
+            }
+            "file" -> {
+                // Reject file:// URIs on Android 7.0+ (senders use content://) and block app-private
+                // directories on all API levels to prevent confused-deputy exfiltration of secrets.
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                    return false
+                }
+                val rawPath = uri.path ?: return false
+                val candidate = File(rawPath)
+                val privateDirs = listOfNotNull(
+                    filesDir,
+                    cacheDir,
+                    noBackupFilesDir,
+                    File(applicationInfo.dataDir)
+                )
+                privateDirs.none { dir -> ca.pkay.rcloneexplorer.security.SecurityUtils.isPathInside(candidate, dir) }
+            }
+            else -> false
+        }
+    }
+
     private fun sanitizeFileName(rawName: String): String {
-        var cleaned = rawName.replace('\u0000', '_')
+        var cleaned = ca.pkay.rcloneexplorer.security.SecurityUtils.stripControlAndBidiChars(rawName)
+            .replace('\u0000', '_')
         val slash = max(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\'))
         if (slash >= 0) {
             cleaned = cleaned.substring(slash + 1)
         }
         cleaned = cleaned.trim()
+        if (cleaned.length > 200) {
+            cleaned = cleaned.substring(0, 200)
+        }
         return if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") "unnamed" else cleaned
     }
 

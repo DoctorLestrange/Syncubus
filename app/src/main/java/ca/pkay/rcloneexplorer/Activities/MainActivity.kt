@@ -104,6 +104,22 @@ class MainActivity : AppCompatActivity(),
     private var pendingVaultInit = false
     private var savedInstanceStateForVault: Bundle? = null
     private var pendingImportUri: Uri? = null
+    private var importFlowToken: Long = 0L
+    private var exportFlowToken: Long = 0L
+    private var pendingExportPassword: CharArray? = null
+    private var pendingExportEncrypted: Boolean = true
+
+    private fun endImportFlow() {
+        val tok = importFlowToken
+        importFlowToken = 0L
+        if (tok > 0L) VaultManager.endExternalFlow(tok)
+    }
+
+    private fun endExportFlow() {
+        val tok = exportFlowToken
+        exportFlowToken = 0L
+        if (tok > 0L) VaultManager.endExternalFlow(tok)
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val backgroundExecutor = Executors.newSingleThreadExecutor()
     private lateinit var backPressedCallback: OnBackPressedCallback
@@ -351,9 +367,16 @@ class MainActivity : AppCompatActivity(),
                 selectNavItem(currentTabKey)
                 syncChromeForCurrentFragment(animate = false)
             }
-        } else if (bundle != null && bundle.containsKey(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)) {
-            val remoteName = bundle.getString(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)
-            val remoteItem = if (remoteName != null) rclone.getRemoteItemFromName(remoteName) else null
+        } else if (ca.pkay.rcloneexplorer.security.InternalIntentGuard.hasExtraSafe(intent, AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)) {
+            val remoteName = ca.pkay.rcloneexplorer.security.InternalIntentGuard.getStringExtraSafe(
+                intent,
+                AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME
+            )
+            val remoteItem = if (remoteName != null && ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remoteName)) {
+                rclone.getRemoteItemFromName(remoteName)
+            } else {
+                null
+            }
             if (remoteItem != null) {
                 AppShortcutsHelper.reportAppShortcutUsage(this, remoteItem.name)
                 startRemote(remoteItem, false)
@@ -367,22 +390,23 @@ class MainActivity : AppCompatActivity(),
         }
 
         if (intent != null) {
-            if (bundle != null && bundle.containsKey(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
+            val isInternal = ca.pkay.rcloneexplorer.security.InternalIntentGuard.isInternal(intent)
+            if (isInternal && bundle != null && ca.pkay.rcloneexplorer.security.InternalIntentGuard.hasExtraSafe(intent, GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
                 handleOpenRemoteFromSearch(intent)
                 intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)
                 intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_PATH)
                 intent.removeExtra(GlobalSearchActivity.EXTRA_MOVE_FILE_ITEM)
             }
-            if (MAIN_ACTIVITY_START_LOG == intent.action) {
+            if (isInternal && MAIN_ACTIVITY_START_LOG == intent.action) {
                 switchToTab(SharedPreferencesUtil.TAB_LOGS)
                 intent.action = null
             }
-            if (MAIN_ACTIVITY_START_IMPORT == intent.action) {
+            if (isInternal && MAIN_ACTIVITY_START_IMPORT == intent.action) {
                 switchToTab(SharedPreferencesUtil.TAB_REMOTES)
                 startConfigImportFlow()
                 intent.action = null
             }
-            if (MAIN_ACTIVITY_START_EXPORT == intent.action) {
+            if (isInternal && MAIN_ACTIVITY_START_EXPORT == intent.action) {
                 switchToTab(SharedPreferencesUtil.TAB_REMOTES)
                 startConfigExportFlow()
                 intent.action = null
@@ -404,36 +428,46 @@ class MainActivity : AppCompatActivity(),
         if (VaultManager.isLocked(this)) {
             return
         }
-        if (intent.hasExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
+        val isInternal = ca.pkay.rcloneexplorer.security.InternalIntentGuard.isInternal(intent)
+        if (isInternal && ca.pkay.rcloneexplorer.security.InternalIntentGuard.hasExtraSafe(intent, GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)) {
             handleOpenRemoteFromSearch(intent)
             intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME)
             intent.removeExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_PATH)
             intent.removeExtra(GlobalSearchActivity.EXTRA_MOVE_FILE_ITEM)
         }
-        when (intent.action) {
-            MAIN_ACTIVITY_START_LOG -> {
-                switchToTab(SharedPreferencesUtil.TAB_LOGS)
-                intent.action = null
-            }
-            MAIN_ACTIVITY_START_IMPORT -> {
-                switchToTab(SharedPreferencesUtil.TAB_REMOTES)
-                startConfigImportFlow()
-                intent.action = null
-            }
-            MAIN_ACTIVITY_START_EXPORT -> {
-                switchToTab(SharedPreferencesUtil.TAB_REMOTES)
-                startConfigExportFlow()
-                intent.action = null
+        if (isInternal) {
+            when (intent.action) {
+                MAIN_ACTIVITY_START_LOG -> {
+                    switchToTab(SharedPreferencesUtil.TAB_LOGS)
+                    intent.action = null
+                }
+                MAIN_ACTIVITY_START_IMPORT -> {
+                    switchToTab(SharedPreferencesUtil.TAB_REMOTES)
+                    startConfigImportFlow()
+                    intent.action = null
+                }
+                MAIN_ACTIVITY_START_EXPORT -> {
+                    switchToTab(SharedPreferencesUtil.TAB_REMOTES)
+                    startConfigExportFlow()
+                    intent.action = null
+                }
             }
         }
     }
 
     private fun handleOpenRemoteFromSearch(intent: Intent) {
-        val targetRemote = intent.getStringExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME) ?: return
-        val targetPath = intent.getStringExtra(GlobalSearchActivity.EXTRA_OPEN_REMOTE_PATH)
-        @Suppress("DEPRECATION")
-        val moveItem = intent.getParcelableExtra<ca.pkay.rcloneexplorer.Items.FileItem>(
-            GlobalSearchActivity.EXTRA_MOVE_FILE_ITEM
+        val targetRemote = ca.pkay.rcloneexplorer.security.InternalIntentGuard.getStringExtraSafe(
+            intent,
+            GlobalSearchActivity.EXTRA_OPEN_REMOTE_NAME
+        ) ?: return
+        val targetPath = ca.pkay.rcloneexplorer.security.InternalIntentGuard.getStringExtraSafe(
+            intent,
+            GlobalSearchActivity.EXTRA_OPEN_REMOTE_PATH
+        )
+        val moveItem = ca.pkay.rcloneexplorer.security.InternalIntentGuard.getParcelableExtraSafe(
+            intent,
+            GlobalSearchActivity.EXTRA_MOVE_FILE_ITEM,
+            ca.pkay.rcloneexplorer.Items.FileItem::class.java
         )
         openRemoteLocation(targetRemote, targetPath, addToBackStack = false, moveItem = moveItem)
     }
@@ -495,7 +529,7 @@ class MainActivity : AppCompatActivity(),
             pendingImportUri = null
             runCopyConfigFile(uriToImport)
         }
-        if (MAIN_ACTIVITY_START_LOG == intent?.action) {
+        if (ca.pkay.rcloneexplorer.security.InternalIntentGuard.isInternal(intent) && MAIN_ACTIVITY_START_LOG == intent?.action) {
             switchToTab(SharedPreferencesUtil.TAB_LOGS)
             intent.action = null
         }
@@ -569,19 +603,19 @@ class MainActivity : AppCompatActivity(),
                 if (resultCode == Activity.RESULT_OK) {
                     val uri = data?.data
                     if (uri == null) {
-                        VaultManager.isExternalFlowActive = false
+                        endImportFlow()
                         return
                     }
                     // If vault auto-locked while the file picker was open, wait until after unlock
                     // so unlock() cannot overwrite the freshly imported rclone.conf.
                     if (VaultManager.isLocked(this)) {
-                        VaultManager.isExternalFlowActive = false
+                        endImportFlow()
                         pendingImportUri = uri
                     } else {
                         runCopyConfigFile(uri)
                     }
                 } else {
-                    VaultManager.isExternalFlowActive = false
+                    endImportFlow()
                 }
             }
             SETTINGS_CODE -> if (resultCode == RESULT_OK) {
@@ -591,10 +625,14 @@ class MainActivity : AppCompatActivity(),
                 }
             }
             WRITE_REQUEST_CODE -> {
+                val exportPass = pendingExportPassword
+                val encrypted = pendingExportEncrypted
+                pendingExportPassword = null
                 if (resultCode == Activity.RESULT_OK) {
                     val uri = data?.data
                     if (uri == null) {
-                        VaultManager.isExternalFlowActive = false
+                        ca.pkay.rcloneexplorer.security.VaultCrypto.zero(exportPass)
+                        endExportFlow()
                         return
                     }
                     val appCtx = applicationContext
@@ -608,20 +646,40 @@ class MainActivity : AppCompatActivity(),
                                 }
                                 return@Thread
                             }
-                            rclone.exportConfigFile(uri)
+                            if (encrypted) {
+                                if (exportPass == null || exportPass.isEmpty()) {
+                                    runOnUiThread {
+                                        if (!isFinishing) {
+                                            Toasty.error(appCtx, getString(R.string.error_exporting_config_file), Toast.LENGTH_SHORT, true).show()
+                                        }
+                                    }
+                                    return@Thread
+                                }
+                                rclone.exportEncryptedConfigFile(uri, exportPass)
+                            } else {
+                                rclone.exportConfigFile(uri)
+                            }
                         } catch (e: IOException) {
-                            FLog.e(TAG, "Could not export config file to %s", e, uri)
+                            FLog.e(TAG, "Could not export config file", e)
+                            runOnUiThread {
+                                if (!isFinishing) {
+                                    Toasty.error(appCtx, getString(R.string.error_exporting_config_file), Toast.LENGTH_SHORT, true).show()
+                                }
+                            }
+                        } catch (_: OutOfMemoryError) {
                             runOnUiThread {
                                 if (!isFinishing) {
                                     Toasty.error(appCtx, getString(R.string.error_exporting_config_file), Toast.LENGTH_SHORT, true).show()
                                 }
                             }
                         } finally {
-                            VaultManager.isExternalFlowActive = false
+                            ca.pkay.rcloneexplorer.security.VaultCrypto.zero(exportPass)
+                            endExportFlow()
                         }
                     }.start()
                 } else {
-                    VaultManager.isExternalFlowActive = false
+                    ca.pkay.rcloneexplorer.security.VaultCrypto.zero(exportPass)
+                    endExportFlow()
                 }
             }
             FileExplorerFragment.STREAMING_INTENT_RESULT -> {
@@ -651,6 +709,8 @@ class MainActivity : AppCompatActivity(),
     }
 
     override fun onDestroy() {
+        ca.pkay.rcloneexplorer.security.VaultCrypto.zero(pendingExportPassword)
+        pendingExportPassword = null
         mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
         backgroundExecutor.shutdown()
@@ -713,11 +773,92 @@ class MainActivity : AppCompatActivity(),
     }
 
     fun startConfigExportFlow() {
-        if (rclone.isConfigFileCreated()) {
-            exportConfigFile()
-        } else {
+        if (!rclone.isConfigFileCreated()) {
             Toasty.info(this, getString(R.string.no_config_found), Toast.LENGTH_SHORT, true).show()
+            return
         }
+        val options = arrayOf(
+            getString(R.string.backup_export_encrypted),
+            getString(R.string.backup_export_plaintext)
+        )
+        MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog)
+            .setTitle(R.string.backup_export_dialog_title)
+            .setItems(options) { _, which ->
+                if (which == 0) {
+                    promptEncryptedBackupPassword()
+                } else {
+                    MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog)
+                        .setTitle(R.string.backup_export_plaintext)
+                        .setMessage(R.string.backup_export_plaintext_warning)
+                        .setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(R.string.continue_statement) { _, _ ->
+                            pendingExportPassword = null
+                            pendingExportEncrypted = false
+                            exportConfigFile(encrypted = false)
+                        }
+                        .show()
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun promptEncryptedBackupPassword() {
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        val passInput = android.widget.EditText(this).apply {
+            hint = getString(R.string.backup_password_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(this)
+        }
+        val confirmInput = android.widget.EditText(this).apply {
+            hint = getString(R.string.backup_password_confirm_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(this)
+        }
+        container.addView(passInput)
+        container.addView(confirmInput)
+        val dialog = MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog)
+            .setTitle(R.string.backup_password_title)
+            .setView(container)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.ok) { _, _ ->
+                val e1 = passInput.text
+                val e2 = confirmInput.text
+                val p1 = CharArray(e1?.length ?: 0).also { e1?.getChars(0, it.size, it, 0); e1?.clear() }
+                val p2 = CharArray(e2?.length ?: 0).also { e2?.getChars(0, it.size, it, 0); e2?.clear() }
+                when {
+                    p1.size < 8 -> {
+                        ca.pkay.rcloneexplorer.security.VaultCrypto.zero(p1)
+                        ca.pkay.rcloneexplorer.security.VaultCrypto.zero(p2)
+                        Toasty.error(context, getString(R.string.vault_password_too_short), Toast.LENGTH_SHORT, true).show()
+                    }
+                    !p1.contentEquals(p2) -> {
+                        ca.pkay.rcloneexplorer.security.VaultCrypto.zero(p1)
+                        ca.pkay.rcloneexplorer.security.VaultCrypto.zero(p2)
+                        Toasty.error(context, getString(R.string.vault_password_mismatch), Toast.LENGTH_SHORT, true).show()
+                    }
+                    else -> {
+                        ca.pkay.rcloneexplorer.security.VaultCrypto.zero(p2)
+                        ca.pkay.rcloneexplorer.security.VaultCrypto.zero(pendingExportPassword)
+                        pendingExportPassword = p1
+                        pendingExportEncrypted = true
+                        exportConfigFile(encrypted = true)
+                    }
+                }
+            }
+            .create()
+        dialog.setOnShowListener {
+            ca.pkay.rcloneexplorer.security.SecurityUtils.applyOverlayProtection(dialog.window, dialog.window?.decorView)
+        }
+        dialog.setOnDismissListener {
+            passInput.text?.clear()
+            confirmInput.text?.clear()
+        }
+        dialog.show()
     }
 
     fun startConfigImportFlow() {
@@ -834,23 +975,27 @@ class MainActivity : AppCompatActivity(),
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
         }
-        VaultManager.isExternalFlowActive = true
+        importFlowToken = VaultManager.beginExternalFlow()
         if (!tryStartActivityForResult(this, intent, READ_REQUEST_CODE)) {
-            VaultManager.isExternalFlowActive = false
+            endImportFlow()
         }
     }
 
-    fun exportConfigFile() {
+    fun exportConfigFile(encrypted: Boolean = false) {
         val date = SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.US)
         val localTime = date.format(Calendar.getInstance().time)
+        val ext = if (encrypted) "sbk" else "zip"
+        val mime = if (encrypted) "application/octet-stream" else "application/zip"
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/zip"
-            putExtra(Intent.EXTRA_TITLE, "${getString(R.string.app_name)}-backup-$localTime.zip")
+            type = mime
+            putExtra(Intent.EXTRA_TITLE, "${getString(R.string.app_name)}-backup-$localTime.$ext")
         }
-        VaultManager.isExternalFlowActive = true
+        exportFlowToken = VaultManager.beginExternalFlow()
         if (!tryStartActivityForResult(this, intent, WRITE_REQUEST_CODE)) {
-            VaultManager.isExternalFlowActive = false
+            ca.pkay.rcloneexplorer.security.VaultCrypto.zero(pendingExportPassword)
+            pendingExportPassword = null
+            endExportFlow()
         }
     }
 
@@ -898,15 +1043,19 @@ class MainActivity : AppCompatActivity(),
         AppShortcutsHelper.reportAppShortcutUsage(this, remote.name)
     }
 
-    private fun runCopyConfigFile(uri: Uri) {
+    private fun runCopyConfigFile(uri: Uri, decryptPassword: CharArray? = null) {
         val failureUnspecified = 1
         val failureRcloneConfNotValid = 2
         val failureZipNoJson = 3
         val failureZipInvalidJson = 4
         val failureZipInvalidConf = 5
         val failureZipMissingConf = 6
+        val failureEncryptedDecrypt = 7
         val successImport = 0
-        if (backgroundExecutor.isShutdown) return
+        if (backgroundExecutor.isShutdown) {
+            ca.pkay.rcloneexplorer.security.VaultCrypto.zero(decryptPassword)
+            return
+        }
 
         findViewById<View>(R.id.locked_config).visibility = View.GONE
         val loadingDialog = LoadingDialog()
@@ -920,11 +1069,84 @@ class MainActivity : AppCompatActivity(),
             try {
             var statusCode = failureUnspecified
             val resolver = context.contentResolver
-            val mime = resolver.getType(uri)
+            val header = ByteArray(4)
+            val isEncryptedSbk = try {
+                resolver.openInputStream(uri)?.use { ins ->
+                    var readTotal = 0
+                    while (readTotal < 4) {
+                        val r = ins.read(header, readTotal, 4 - readTotal)
+                        if (r <= 0) break
+                        readTotal += r
+                    }
+                    readTotal == 4 && ca.pkay.rcloneexplorer.security.VaultCrypto.isEncryptedBackup(header)
+                } ?: false
+            } catch (_: Exception) {
+                false
+            }
+            if (isEncryptedSbk && decryptPassword == null) {
+                mainHandler.post {
+                    Dialogs.dismissSilently(loadingDialog)
+                    if (!isFinishing && !isDestroyed) {
+                        askForEncryptedBackupPassword(uri)
+                    }
+                }
+                return@execute
+            }
 
-            val isZip = mime == "application/zip" ||
+            val importUri: Uri
+            var decryptedZipTemp: File? = null
+            if (isEncryptedSbk && decryptPassword != null) {
+                val maxEncryptedBytes = 32 * 1024 * 1024L
+                val decryptedBytes = try {
+                    val encBytes = resolver.openInputStream(uri)?.use { ins ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val r = ins.read(buf)
+                            if (r == -1) break
+                            total += r
+                            if (total > maxEncryptedBytes) throw IOException("Encrypted backup too large")
+                            out.write(buf, 0, r)
+                        }
+                        out.toByteArray()
+                    } ?: throw IOException("Cannot open backup")
+                    ca.pkay.rcloneexplorer.security.VaultCrypto.decryptWithPassword(encBytes, decryptPassword)
+                } catch (_: Throwable) {
+                    statusCode = failureEncryptedDecrypt
+                    null
+                } finally {
+                    ca.pkay.rcloneexplorer.security.VaultCrypto.zero(decryptPassword)
+                }
+                if (decryptedBytes == null) {
+                    mainHandler.post {
+                        Dialogs.dismissSilently(loadingDialog)
+                        if (!isFinishing && !isDestroyed) {
+                            Toasty.error(context, getString(R.string.backup_decrypt_failed), Toast.LENGTH_LONG, true).show()
+                        }
+                    }
+                    return@execute
+                }
+                val temp = File.createTempFile("sbk_import_", ".zip", context.filesDir)
+                try {
+                    ca.pkay.rcloneexplorer.security.VaultCrypto.writeAtomic(temp, decryptedBytes)
+                } finally {
+                    ca.pkay.rcloneexplorer.security.VaultCrypto.zero(decryptedBytes)
+                }
+                decryptedZipTemp = temp
+                importUri = Uri.fromFile(temp)
+            } else {
+                ca.pkay.rcloneexplorer.security.VaultCrypto.zero(decryptPassword)
+                importUri = uri
+            }
+
+            try {
+            val mime = if (decryptedZipTemp != null) "application/zip" else resolver.getType(importUri)
+
+            val isZip = decryptedZipTemp != null ||
+                mime == "application/zip" ||
                 mime == "application/x-zip-compressed" ||
-                (uri.lastPathSegment?.lowercase(Locale.ROOT)?.endsWith(".zip") == true)
+                (importUri.lastPathSegment?.lowercase(Locale.ROOT)?.endsWith(".zip") == true)
 
             if (VaultManager.isLocked(context)) {
                 mainHandler.post {
@@ -946,22 +1168,19 @@ class MainActivity : AppCompatActivity(),
                 val backupConf = File(context.filesDir, "rclone.conf.import.bak")
                 var hadPriorConf = false
                 try {
-                    dbJson = rclone.readDatabaseJson(uri)
-                    prefsJson = rclone.readSharedPrefs(uri)
+                    dbJson = rclone.readDatabaseJson(importUri)
+                    prefsJson = rclone.readSharedPrefs(importUri)
                     // Fully parse/validate DB triggers, tasks, favorites, and prefs JSON BEFORE overwriting rclone.conf.
                     Importer.createTriggerlist(dbJson)
                     Importer.createTasklist(dbJson)
                     Importer.createFavoritesList(dbJson)
                     JSONObject(prefsJson)
-                    if (VaultManager.isLocked(context)) {
-                        statusCode = failureUnspecified
-                        false
-                    } else {
+                    VaultManager.runIfUnlocked(context) {
                         if (confFile.exists()) {
                             hadPriorConf = confFile.copyTo(backupConf, overwrite = true).exists()
                         }
                         val validRclone = try {
-                            rclone.copyConfigFileFromZip(uri)
+                            rclone.copyConfigFileFromZip(importUri)
                         } catch (e: Exception) {
                             statusCode = failureZipMissingConf
                             false
@@ -984,25 +1203,20 @@ class MainActivity : AppCompatActivity(),
                                 null
                             }
                             try {
-                                if (VaultManager.isLocked(context)) {
-                                    statusCode = failureUnspecified
-                                    false
-                                } else {
-                                    prefs.edit()
-                                        .remove(getString(R.string.shared_preferences_pinned_remotes))
-                                        .remove(getString(R.string.shared_preferences_drawer_pinned_remotes))
-                                        .remove(getString(R.string.shared_preferences_hidden_remotes))
-                                        .remove(getString(R.string.pref_key_accessible_storage_locations))
-                                        .apply()
-                                    Importer.importJson(dbJson, context)
-                                    SharedPreferencesBackup.importJson(prefsJson, context)
-                                    Rclone.invalidateConfigCache()
-                                    VaultManager.syncRcloneConfToVault(context)
-                                    VaultManager.syncTasksToVault(context)
-                                    VaultManager.syncPrefsToVault(context)
-                                    statusCode = successImport
-                                    true
-                                }
+                                prefs.edit()
+                                    .remove(getString(R.string.shared_preferences_pinned_remotes))
+                                    .remove(getString(R.string.shared_preferences_drawer_pinned_remotes))
+                                    .remove(getString(R.string.shared_preferences_hidden_remotes))
+                                    .remove(getString(R.string.pref_key_accessible_storage_locations))
+                                    .apply()
+                                Importer.importJson(dbJson, context, fromExternalBackup = true)
+                                SharedPreferencesBackup.importJson(prefsJson, context, fromExternalBackup = true)
+                                Rclone.invalidateConfigCache()
+                                VaultManager.syncRcloneConfToVault(context)
+                                VaultManager.syncTasksToVault(context)
+                                VaultManager.syncPrefsToVault(context)
+                                statusCode = successImport
+                                true
                             } catch (e: Exception) {
                                 if (hadPriorConf && backupConf.exists()) {
                                     try {
@@ -1034,6 +1248,9 @@ class MainActivity : AppCompatActivity(),
                 } catch (e: JSONException) {
                     statusCode = failureZipInvalidJson
                     false
+                } catch (_: OutOfMemoryError) {
+                    statusCode = failureZipInvalidJson
+                    false
                 } catch (e: Exception) {
                     statusCode = failureZipNoJson
                     false
@@ -1044,23 +1261,28 @@ class MainActivity : AppCompatActivity(),
                 }
             } else {
                 try {
-                    if (rclone.copyConfigFile(uri)) {
-                        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-                        prefs.edit()
-                            .remove(getString(R.string.shared_preferences_pinned_remotes))
-                            .remove(getString(R.string.shared_preferences_drawer_pinned_remotes))
-                            .remove(getString(R.string.shared_preferences_hidden_remotes))
-                            .remove(getString(R.string.pref_key_accessible_storage_locations))
-                            .apply()
-                        Rclone.invalidateConfigCache()
-                        VaultManager.syncRcloneConfToVault(context)
-                        statusCode = successImport
-                        true
-                    } else {
-                        statusCode = failureRcloneConfNotValid
-                        false
+                    VaultManager.runIfUnlocked(context) {
+                        if (rclone.copyConfigFile(importUri)) {
+                            val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+                            prefs.edit()
+                                .remove(getString(R.string.shared_preferences_pinned_remotes))
+                                .remove(getString(R.string.shared_preferences_drawer_pinned_remotes))
+                                .remove(getString(R.string.shared_preferences_hidden_remotes))
+                                .remove(getString(R.string.pref_key_accessible_storage_locations))
+                                .apply()
+                            Rclone.invalidateConfigCache()
+                            VaultManager.syncRcloneConfToVault(context)
+                            statusCode = successImport
+                            true
+                        } else {
+                            statusCode = failureRcloneConfNotValid
+                            false
+                        }
                     }
                 } catch (e: IOException) {
+                    statusCode = failureRcloneConfNotValid
+                    false
+                } catch (_: OutOfMemoryError) {
                     statusCode = failureRcloneConfNotValid
                     false
                 }
@@ -1087,6 +1309,7 @@ class MainActivity : AppCompatActivity(),
                         failureRcloneConfNotValid, failureZipInvalidConf -> getString(R.string.import_configuration_fail_rclone)
                         failureZipMissingConf -> getString(R.string.import_configuration_fail_zip_conf_missing)
                         failureZipNoJson, failureZipInvalidJson -> getString(R.string.import_configuration_fail_zip_json_missing)
+                        failureEncryptedDecrypt -> getString(R.string.backup_decrypt_failed)
                         else -> getString(R.string.copying_rclone_config_fail)
                     }
                     Toasty.error(context, errorMessage, Toast.LENGTH_LONG, true).show()
@@ -1110,9 +1333,45 @@ class MainActivity : AppCompatActivity(),
                 }
             }
             } finally {
-                VaultManager.isExternalFlowActive = false
+                decryptedZipTemp?.let { ca.pkay.rcloneexplorer.security.VaultCrypto.secureDelete(it) }
+            }
+            } finally {
+                endImportFlow()
             }
         }
+    }
+
+    private fun askForEncryptedBackupPassword(uri: Uri) {
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        val passInput = android.widget.EditText(this).apply {
+            hint = getString(R.string.backup_decrypt_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(this)
+        }
+        container.addView(passInput)
+        val dialog = MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog)
+            .setTitle(R.string.backup_decrypt_title)
+            .setView(container)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.ok) { _, _ ->
+                val e = passInput.text
+                val chars = CharArray(e?.length ?: 0).also { e?.getChars(0, it.size, it, 0); e?.clear() }
+                if (chars.isEmpty()) {
+                    Toasty.error(context, getString(R.string.backup_decrypt_failed), Toast.LENGTH_SHORT, true).show()
+                    return@setPositiveButton
+                }
+                runCopyConfigFile(uri, chars)
+            }
+            .create()
+        dialog.setOnShowListener {
+            ca.pkay.rcloneexplorer.security.SecurityUtils.applyOverlayProtection(dialog.window, dialog.window?.decorView)
+        }
+        dialog.setOnDismissListener { passInput.text?.clear() }
+        dialog.show()
     }
 
     private inner class RefreshLocalAliases {

@@ -86,6 +86,8 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
 
     @Volatile
     private var sRcloneProcess: Process? = null
+    @Volatile
+    private var stagedUploadFile: String? = null
     private val statusObject = StatusObject(mContext)
     @Volatile
     private var failureReason = FAILURE_REASON.NO_FAILURE
@@ -188,6 +190,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                             return Result.failure()
                         }
                         broadcastPath = target
+                        stagedUploadFile = file
                         Rclone(mContext).uploadFile(
                             remoteItem,
                             target,
@@ -273,6 +276,20 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         } finally {
             mNotificationManager?.cancelSyncNotification(ongoingNotificationID)
             unregisterConnectivityReceiver()
+            cleanupStagedShareFile()
+        }
+    }
+
+    private fun cleanupStagedShareFile() {
+        val path = stagedUploadFile ?: return
+        stagedUploadFile = null
+        val stagingDir = java.io.File(mContext.cacheDir, "share_staging")
+        val target = java.io.File(path)
+        if (ca.pkay.rcloneexplorer.security.SecurityUtils.isPathInside(target, stagingDir)) {
+            try {
+                ca.pkay.rcloneexplorer.security.VaultCrypto.secureDelete(target)
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -298,8 +315,10 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             }
         }
         mNotificationManager?.cancelSyncNotification(ongoingNotificationID)
-        SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_sync_cancelled))
-        SyncLog.info(mContext, mTitle, statusObject.toString())
+        if (!VaultManager.isLocked(mContext)) {
+            SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_sync_cancelled))
+            SyncLog.info(mContext, mTitle, statusObject.toString())
+        }
         finishWork()
     }
 
@@ -359,7 +378,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                             val level = logline.optString("level")
                             val hasStats = logline.has("stats")
                             if (level == "error" || level == "critical") {
-                                if (sIsLoggingEnabled) {
+                                if (sIsLoggingEnabled && !VaultManager.isLocked(mContext)) {
                                     log2File?.log(line)
                                 }
                                 statusObject.parseLoglineToStatusObject(logline)
@@ -383,7 +402,11 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                                 }
                             }
                         } catch (e: JSONException) {
-                            Log.e(tag(), "Error: the offending line: $line")
+                            ca.pkay.rcloneexplorer.util.FLog.e(
+                                tag(),
+                                "Error: malformed log line: %s",
+                                ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(line)
+                            )
                         }
                     }
                 }
