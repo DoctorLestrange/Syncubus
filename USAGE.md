@@ -191,7 +191,7 @@ Customize how Syncubus looks under **Settings → Look and Feel**:
   - **Light Mode**
   - **Dark theme**
   - **AMOLED** *(pure black background)*
-- **Accent color (10 palettes):** Pick from `Slate Teal`, `Ocean Blue`, `Emerald`, `Indigo`, `Violet`, `Rose`, `Amber`, `Coral`, `Sky`, or `Graphite` using the visual swatch picker and live preview card.
+- **Accent color (10 palettes):** Pick from `Slate Teal`, `Ocean Blue`, `Emerald`, `Indigo`, `Violet`, `Rose`, `Amber`, `Coral`, `Sky`, or `Graphite` using the visual swatch picker.
 - **Material You (Dynamic Colors):** Optional toggle on **Android 12+** *(default: OFF)* to pull wallpaper colors instead of custom accent palettes, with its own **Light**, **Dark**, and **AMOLED** mode selector.
 - **Wrap filenames:** Toggle multi-line wrapping for long file and folder names in the explorer *(default: ON)*.
 

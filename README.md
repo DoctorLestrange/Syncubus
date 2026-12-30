@@ -57,7 +57,7 @@ Syncubus brings full-featured **rclone** cloud management to Android in a **100%
 | **📁 Full File Manager** | Browse, preview, download, upload, copy, move, rename, and delete files and folders — including local storage, SD cards, and USB drives via **Storage Access Framework (SAF)**. |
 | **🔄 Tasks & Triggers** | Run **Sync** or **Copy** tasks on a schedule or interval, with Wi-Fi-only transfers, idle-trigger options, notifications, and third-party automation intents. |
 | **📡 Streaming & Serving** | Stream media directly or serve any remote locally over **HTTP**, **WebDAV**, **FTP**, or **DLNA**. |
-| **🎨 Theme Engine & AMOLED** | Light, Dark, pure-black **AMOLED**, and System themes with **10 dual-tone accent palettes**, a live preview card, adaptive & monochrome icons, and separate **Material You** modes (**Light**, **Dark**, **AMOLED**) on Android 12+. |
+| **🎨 Theme Engine & AMOLED** | Light, Dark, pure-black **AMOLED**, and System themes with **10 dual-tone accent palettes**, adaptive & monochrome icons, and separate **Material You** modes (**Light**, **Dark**, **AMOLED**) on Android 12+. |
 | **🛡️ Verified Updates** | Optional GitHub Releases update check that validates HTTPS redirects, `SHA256SUMS.txt`, package ID, and signing certificate before offering an install. |
 | **⚡ Modern Kotlin & Native Build** | **100% Kotlin** (`2.5.0`) on **AGP 9.5.3** / **Gradle 9.9.4**, shipping **rclone v1.76.1** built with **Go 1.27.5** and **NDK r30** (**16 KB ELF page-size alignment**). |
 
