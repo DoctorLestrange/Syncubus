@@ -40,7 +40,6 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
             Preference.SummaryProvider<FilesizePreference> { preference ->
                 val size = preference.getValue()
                 val sizeMb = (size / 1024 / 1024)
-                Log.e(TAG(), "test: $sizeMb")
                 resources.getString(R.string.pref_thumbnails_size_summary, sizeMb.toFloat())
             }
 
@@ -55,6 +54,16 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
         languagePreference?.setOnPreferenceClickListener {
             LanguagePicker(requireContext()).showPicker()
             true
+        }
+
+        findPreference<androidx.preference.EditTextPreference>(getString(R.string.pref_key_proxy_password))
+            ?.setOnBindEditTextListener { editText ->
+                editText.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(editText)
+            }
+        findPreference<androidx.preference.EditTextPreference>(getString(R.string.pref_key_proxy_password))
+            ?.summaryProvider = Preference.SummaryProvider<androidx.preference.EditTextPreference> { pref ->
+            if (pref.text.isNullOrEmpty()) getString(R.string.optional) else "••••••••"
         }
 
     }

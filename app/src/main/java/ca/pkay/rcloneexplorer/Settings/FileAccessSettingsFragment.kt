@@ -64,6 +64,15 @@ class FileAccessSettingsFragment : Fragment() {
         addButtonContainer = view.findViewById(R.id.permission_add_container)
 
         getViews(view)
+        ca.pkay.rcloneexplorer.security.SecurityUtils.applyOverlayProtection(
+            activity?.window,
+            safEnabledView,
+            safEnabledSwitch,
+            vcpEnabledContainer,
+            vcpEnabledSwitch,
+            vcpGrantAllContainer,
+            vcpGrantAllSwitch
+        )
         setDefaultStates(ctx)
         setClickListeners(ctx)
 

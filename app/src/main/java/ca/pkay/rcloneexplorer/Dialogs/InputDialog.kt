@@ -79,6 +79,14 @@ class InputDialog : DialogFragment() {
         }
         if (inputType > 0) {
             editText.inputType = inputType
+            val variation = inputType and android.text.InputType.TYPE_MASK_VARIATION
+            if (variation == android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation == android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                variation == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            ) {
+                ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(editText)
+            }
         }
 
         val textContainer = view.findViewById<TextInputLayout>(R.id.dialog_input_layout)
@@ -99,7 +107,14 @@ class InputDialog : DialogFragment() {
         outState.putInt(SAVED_MESSAGE_ID, messageId)
         outState.putInt(SAVED_POSITIVE_TEXT_ID, positiveTextId)
         outState.putInt(SAVED_NEGATIVE_TEXT_ID, negativeTextId)
-        outState.putString(SAVED_FILLED_TEXT, filledText)
+        val variation = inputType and android.text.InputType.TYPE_MASK_VARIATION
+        val isPassword = variation == android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+            variation == android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+            variation == android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+            variation == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        if (!isPassword) {
+            outState.putString(SAVED_FILLED_TEXT, filledText)
+        }
         outState.putInt(SAVED_INPUT_TYPE, inputType)
         outState.putString(SAVED_INPUT_HINT, inputHint)
         outState.putInt(SAVED_INPUT_HINT_ID, inputHintId)

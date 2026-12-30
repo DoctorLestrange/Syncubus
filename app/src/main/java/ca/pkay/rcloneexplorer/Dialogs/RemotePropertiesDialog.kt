@@ -171,6 +171,7 @@ class RemotePropertiesDialog : DialogFragment() {
             hint = getString(R.string.remote_auth_manual_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             maxLines = 5
+            ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(this)
         }
         container.addView(input)
 
@@ -181,7 +182,8 @@ class RemotePropertiesDialog : DialogFragment() {
             .setView(container)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.ok) { _, _ ->
-                val token = input.text?.toString()?.trim().orEmpty()
+                val token = input.text?.toString()?.replace("\r", "")?.replace("\n", "")?.replace("\u0000", "")?.trim().orEmpty()
+                input.text?.clear()
                 if (token.isEmpty()) {
                     Toasty.error(ctx.applicationContext, getString(R.string.remote_auth_manual_empty), Toast.LENGTH_SHORT, true).show()
                 } else {

@@ -35,9 +35,9 @@ object VaultCrypto {
     const val DEFAULT_PARALLELISM = 2
 
     // Upper bounds to prevent OOM/CPU DoS from corrupted or tampered vault metadata/backups
-    const val MAX_MEMORY_KIB = 524288 // 512 MiB
-    const val MAX_ITERATIONS = 32
-    const val MAX_PARALLELISM = 16
+    const val MAX_MEMORY_KIB = 262144 // 256 MiB
+    const val MAX_ITERATIONS = 16
+    const val MAX_PARALLELISM = 8
 
     private val ENVELOPE_MAGIC = byteArrayOf('S'.code.toByte(), 'V'.code.toByte(), '0'.code.toByte(), '1'.code.toByte())
     private val BACKUP_MAGIC = byteArrayOf('S'.code.toByte(), 'B'.code.toByte(), 'K'.code.toByte(), '1'.code.toByte())
@@ -135,8 +135,9 @@ object VaultCrypto {
     }
 
     /**
-     * Self-contained encrypted backup format (for exporting/importing encrypted zip backups):
+     * Self-contained encrypted backup format (for exporting/importing encrypted backups):
      * "SBK1" (4) || memoryKiB (4) || iterations (4) || parallelism (4) || salt (64) || AES-GCM envelope
+     * The entire header is authenticated inside the AES-GCM AAD so KDF parameters cannot be tampered.
      */
     fun encryptWithPassword(
         plaintext: ByteArray,
@@ -147,15 +148,19 @@ object VaultCrypto {
         val salt = generateSalt(SALT_LENGTH_BYTES)
         val key = deriveKey(password, salt, params)
         return try {
-            val envelope = encrypt(plaintext, key, aad)
-            val buffer = ByteBuffer.allocate(BACKUP_HEADER_LENGTH + envelope.size)
-            buffer.put(BACKUP_MAGIC)
-            buffer.putInt(params.memoryKiB)
-            buffer.putInt(params.iterations)
-            buffer.putInt(params.parallelism)
-            buffer.put(salt)
-            buffer.put(envelope)
-            buffer.array()
+            val header = ByteBuffer.allocate(BACKUP_HEADER_LENGTH)
+            header.put(BACKUP_MAGIC)
+            header.putInt(params.memoryKiB)
+            header.putInt(params.iterations)
+            header.putInt(params.parallelism)
+            header.put(salt)
+            val headerBytes = header.array()
+            val boundAad = "$aad:${bytesToHex(headerBytes)}"
+            val envelope = encrypt(plaintext, key, boundAad)
+            val out = ByteArray(headerBytes.size + envelope.size)
+            System.arraycopy(headerBytes, 0, out, 0, headerBytes.size)
+            System.arraycopy(envelope, 0, out, headerBytes.size, envelope.size)
+            out
         } finally {
             zero(key)
         }
@@ -176,7 +181,8 @@ object VaultCrypto {
     ): ByteArray {
         require(backup.size > BACKUP_HEADER_LENGTH) { "Encrypted backup is truncated or invalid" }
         require(isEncryptedBackup(backup)) { "Not a Syncubus encrypted backup" }
-        val buffer = ByteBuffer.wrap(backup)
+        val headerBytes = Arrays.copyOfRange(backup, 0, BACKUP_HEADER_LENGTH)
+        val buffer = ByteBuffer.wrap(headerBytes)
         val magic = ByteArray(4)
         buffer.get(magic)
         val params = KdfParams(
@@ -186,12 +192,12 @@ object VaultCrypto {
         )
         val salt = ByteArray(SALT_LENGTH_BYTES)
         buffer.get(salt)
-        val envelope = ByteArray(buffer.remaining())
-        buffer.get(envelope)
+        val envelope = Arrays.copyOfRange(backup, BACKUP_HEADER_LENGTH, backup.size)
 
         val key = deriveKey(password, salt, params)
         return try {
-            decrypt(envelope, key, aad)
+            val boundAad = "$aad:${bytesToHex(headerBytes)}"
+            decrypt(envelope, key, boundAad)
         } finally {
             zero(key)
         }

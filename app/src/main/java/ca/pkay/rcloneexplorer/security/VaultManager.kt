@@ -41,6 +41,10 @@ object VaultManager {
     private const val BACKOFF_PREFS_NAME = "syncubus_vault_backoff"
     private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
     private const val KEY_NEXT_ATTEMPT_MS = "next_attempt_ms"
+    private const val KEY_NEXT_ATTEMPT_ELAPSED_MS = "next_attempt_elapsed_ms"
+    private const val KEY_BACKOFF_BOOT_COUNT = "backoff_boot_count"
+    private const val MAX_ENVELOPE_BYTES = 16 * 1024 * 1024 // 16 MiB cap for vault envelopes
+    private const val MAX_META_BYTES = 64 * 1024 // 64 KiB cap for vault_meta.json
 
     private const val AAD_SECRETS = "syncubus.vault.v1:secrets"
     private const val AAD_TASKS = "syncubus.vault.v1:tasks"
@@ -69,7 +73,7 @@ object VaultManager {
         ERROR
     }
 
-    private const val MAX_BACKOFF_MS = 30_000L
+    private const val MAX_BACKOFF_MS = 5 * 60 * 1000L // 5 min ceiling
     private const val MAX_EXTERNAL_FLOW_GRACE_MS = 5 * 60 * 1000L
 
     @Volatile
@@ -80,6 +84,11 @@ object VaultManager {
 
     @Volatile
     private var pendingLock: Boolean = false
+
+    @Volatile
+    private var lastLockSyncFailed: Boolean = false
+
+    private val sessionGeneration = java.util.concurrent.atomic.AtomicLong(0L)
 
     private val kdfInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -93,13 +102,63 @@ object VaultManager {
     private var nextAllowedAttemptAtMs: Long = 0L
 
     @Volatile
+    private var nextAllowedAttemptElapsedMs: Long = 0L
+
+    @Volatile
+    private var backoffBootCount: Int = -1
+
+    @Volatile
     private var backoffLoaded: Boolean = false
 
-    private fun clampBackoffDeadline() {
-        val now = System.currentTimeMillis()
-        if (nextAllowedAttemptAtMs - now > MAX_BACKOFF_MS) {
-            nextAllowedAttemptAtMs = now + MAX_BACKOFF_MS
+    private fun currentBootCount(context: Context): Int {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+            try {
+                android.provider.Settings.Global.getInt(
+                    context.applicationContext.contentResolver,
+                    android.provider.Settings.Global.BOOT_COUNT
+                )
+            } catch (_: Exception) {
+                -1
+            }
+        } else {
+            -1
         }
+    }
+
+    private fun clampBackoffDeadline() {
+        val nowWall = System.currentTimeMillis()
+        if (nextAllowedAttemptAtMs - nowWall > MAX_BACKOFF_MS) {
+            nextAllowedAttemptAtMs = nowWall + MAX_BACKOFF_MS
+        }
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        if (nextAllowedAttemptElapsedMs - nowElapsed > MAX_BACKOFF_MS) {
+            nextAllowedAttemptElapsedMs = nowElapsed + MAX_BACKOFF_MS
+        }
+    }
+
+    private fun isBackoffActive(context: Context): Boolean {
+        return remainingBackoffMs(context) > 0L
+    }
+
+    private fun remainingBackoffMs(context: Context?): Long {
+        clampBackoffDeadline()
+        val nowWall = System.currentTimeMillis()
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        val wallRem = (nextAllowedAttemptAtMs - nowWall).coerceAtLeast(0L)
+        val sameBoot = if (context != null) {
+            val currentBoot = currentBootCount(context)
+            currentBoot >= 0 && backoffBootCount == currentBoot
+        } else {
+            backoffBootCount >= 0
+        }
+        val elapsedRem = if (sameBoot) {
+            (nextAllowedAttemptElapsedMs - nowElapsed).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        // Using max of monotonic elapsedRealtime (when same boot) and wall clock prevents
+        // bypassing backoff by advancing the wall clock forward in Android Settings.
+        return maxOf(wallRem, elapsedRem)
     }
 
     private fun ensureBackoffLoaded(context: Context) {
@@ -110,6 +169,8 @@ object VaultManager {
         val prefs = context.applicationContext.getSharedPreferences(BACKOFF_PREFS_NAME, Context.MODE_PRIVATE)
         failedAttempts = prefs.getInt(KEY_FAILED_ATTEMPTS, 0)
         nextAllowedAttemptAtMs = prefs.getLong(KEY_NEXT_ATTEMPT_MS, 0L)
+        nextAllowedAttemptElapsedMs = prefs.getLong(KEY_NEXT_ATTEMPT_ELAPSED_MS, 0L)
+        backoffBootCount = prefs.getInt(KEY_BACKOFF_BOOT_COUNT, -1)
         clampBackoffDeadline()
         backoffLoaded = true
     }
@@ -119,12 +180,16 @@ object VaultManager {
         prefs.edit()
             .putInt(KEY_FAILED_ATTEMPTS, failedAttempts)
             .putLong(KEY_NEXT_ATTEMPT_MS, nextAllowedAttemptAtMs)
+            .putLong(KEY_NEXT_ATTEMPT_ELAPSED_MS, nextAllowedAttemptElapsedMs)
+            .putInt(KEY_BACKOFF_BOOT_COUNT, backoffBootCount)
             .commit()
     }
 
     private fun resetBackoff(context: Context) {
         failedAttempts = 0
         nextAllowedAttemptAtMs = 0L
+        nextAllowedAttemptElapsedMs = 0L
+        backoffBootCount = -1
         backoffLoaded = true
         persistBackoff(context)
     }
@@ -132,37 +197,74 @@ object VaultManager {
     private fun recordFailedAttempt(context: Context) {
         ensureBackoffLoaded(context)
         failedAttempts++
-        val backoffMs = minOf(30_000L, 1000L shl (failedAttempts - 1).coerceAtMost(5))
+        val shift = (failedAttempts - 1).coerceAtMost(9)
+        val backoffMs = minOf(MAX_BACKOFF_MS, 1000L shl shift)
         nextAllowedAttemptAtMs = System.currentTimeMillis() + backoffMs
+        nextAllowedAttemptElapsedMs = android.os.SystemClock.elapsedRealtime() + backoffMs
+        backoffBootCount = currentBootCount(context)
         persistBackoff(context)
     }
 
-    /**
-     * Temporarily pauses immediate auto-lock while an OAuth Custom Tab, biometric prompt,
-     * or document picker is open. Automatically expires after 5 minutes so a leaked flag
-     * can never permanently disable auto-lock.
-     */
-    @Volatile
-    private var externalFlowDeadlineMs: Long = 0L
+    private val externalFlowTokenSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val activeExternalFlows = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
     @JvmStatic
-    var isExternalFlowActive: Boolean
-        get() {
-            val deadline = externalFlowDeadlineMs
-            if (deadline == 0L) return false
-            if (android.os.SystemClock.elapsedRealtime() >= deadline) {
-                externalFlowDeadlineMs = 0L
-                return false
-            }
-            return true
+    fun currentSessionGeneration(): Long = sessionGeneration.get()
+
+    @JvmStatic
+    fun didLastLockSyncFail(): Boolean = lastLockSyncFailed
+
+    /**
+     * Registers an active external flow (OAuth Custom Tab, biometric prompt, document picker)
+     * and returns a token that must be passed to [endExternalFlow]. Each flow expires after
+     * 5 minutes so a leaked token can never permanently disable auto-lock.
+     */
+    @JvmStatic
+    fun beginExternalFlow(): Long {
+        pruneExpiredExternalFlows()
+        val token = externalFlowTokenSeq.incrementAndGet()
+        activeExternalFlows[token] = android.os.SystemClock.elapsedRealtime() + MAX_EXTERNAL_FLOW_GRACE_MS
+        return token
+    }
+
+    @JvmStatic
+    fun endExternalFlow(token: Long) {
+        if (token > 0L) {
+            activeExternalFlows.remove(token)
         }
-        set(value) {
-            externalFlowDeadlineMs = if (value) {
-                android.os.SystemClock.elapsedRealtime() + MAX_EXTERNAL_FLOW_GRACE_MS
-            } else {
-                0L
+        pruneExpiredExternalFlows()
+    }
+
+    @JvmStatic
+    fun clearExternalFlows() {
+        activeExternalFlows.clear()
+    }
+
+    @JvmStatic
+    fun getExternalFlowDeadlineMs(): Long {
+        pruneExpiredExternalFlows()
+        var maxDeadline = 0L
+        for (deadline in activeExternalFlows.values) {
+            if (deadline > maxDeadline) {
+                maxDeadline = deadline
             }
         }
+        return maxDeadline
+    }
+
+    private fun pruneExpiredExternalFlows() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val it = activeExternalFlows.entries.iterator()
+        while (it.hasNext()) {
+            if (now >= it.next().value) {
+                it.remove()
+            }
+        }
+    }
+
+    @JvmStatic
+    val isExternalFlowActive: Boolean
+        get() = getExternalFlowDeadlineMs() > 0L
 
     private const val TAG = "VaultManager"
 
@@ -217,15 +319,54 @@ object VaultManager {
         }
     }
 
+    private fun readBoundedBytes(file: File, maxBytes: Int = MAX_ENVELOPE_BYTES): ByteArray {
+        val len = file.length()
+        if (len > maxBytes.toLong()) {
+            throw SecurityException("Vault file exceeds maximum allowed size: ${file.name}")
+        }
+        return file.readBytes()
+    }
+
     private fun wipePlaintextCaches(appCtx: Context) {
-        wipeCacheDirectoryFast(vfsCacheDir(appCtx))
-        wipeCacheDirectoryFast(File(appCtx.cacheDir, "viewer"))
-        wipeCacheDirectoryFast(File(appCtx.cacheDir, "rclone"))
-        wipeCacheDirectoryFast(File(appCtx.cacheDir, "cache-backend"))
+        // Wipe all internal cache contents (Glide image_manager_disk_cache, viewer, share_staging,
+        // rclone_vfs, rclone chunks/temp, cache-backend) while preserving pending verified APK updates.
+        val cacheRoot = appCtx.cacheDir
+        if (cacheRoot.exists()) {
+            cacheRoot.listFiles()?.forEach { child ->
+                if (child.name == "updates") return@forEach
+                if (child.isDirectory) {
+                    wipeCacheDirectoryFast(child, deleteRoot = true)
+                } else {
+                    child.delete()
+                }
+            }
+        }
         androidx.core.content.ContextCompat.getExternalCacheDirs(appCtx).forEach { dir ->
             if (dir != null) {
                 wipeCacheDirectoryFast(dir, deleteRoot = false)
             }
+        }
+        try {
+            val glide = com.bumptech.glide.Glide.get(appCtx)
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                glide.clearMemory()
+            } else {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    try { glide.clearMemory() } catch (_: Exception) {}
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun wipePlaintextLogsAndCrashFiles(appCtx: Context) {
+        wipeDirectorySecurely(File(appCtx.filesDir, "logs"))
+        VaultCrypto.secureDelete(File(appCtx.filesDir, "sync.log"))
+        VaultCrypto.secureDelete(File(appCtx.filesDir, "sync.log.tmp"))
+        VaultCrypto.secureDelete(File(appCtx.filesDir, "last_crash.txt"))
+        try {
+            ca.pkay.rcloneexplorer.notifications.ReportNotifications.clearAll(appCtx)
+        } catch (_: Exception) {
         }
     }
 
@@ -250,8 +391,7 @@ object VaultManager {
 
     @JvmStatic
     fun getRemainingBackoffSeconds(): Int {
-        clampBackoffDeadline()
-        val diff = nextAllowedAttemptAtMs - System.currentTimeMillis()
+        val diff = remainingBackoffMs(null)
         return if (diff > 0) ((diff + 999) / 1000).toInt() else 0
     }
 
@@ -265,7 +405,11 @@ object VaultManager {
     @JvmStatic
     fun isFlagSecureEnabled(context: Context): Boolean {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context.applicationContext)
-        return prefs.getBoolean(PREF_FLAG_SECURE, false)
+        return if (prefs.contains(PREF_FLAG_SECURE)) {
+            prefs.getBoolean(PREF_FLAG_SECURE, true)
+        } else {
+            isVaultEnabled(context)
+        }
     }
 
     /**
@@ -285,7 +429,10 @@ object VaultManager {
             }
             wipeLeftoverConfTempFiles(appCtx)
             wipePlaintextCaches(appCtx)
+            wipePlaintextLogsAndCrashFiles(appCtx)
+            io.github.x0b.safdav.SafAccessProvider.clearLegacyPersistedAuth(appCtx)
             ca.pkay.rcloneexplorer.Rclone.invalidateConfigCache()
+            ca.pkay.rcloneexplorer.VirtualContentProvider.clearInMemoryState()
             // Also wipe plaintext SQLite rows if encrypted vault_tasks.enc exists and DB/WAL isn't already empty
             if (tasksFile(appCtx).exists()) {
                 val db = DatabaseHandler.getInstance(appCtx)
@@ -331,6 +478,7 @@ object VaultManager {
             val name = file.name
             if (file.isFile && (
                     (name.startsWith(RCLONE_CONF_FILE) && (name.endsWith(".tmp") || name.endsWith(".bak"))) ||
+                        name == "rclone.conf.import.bak" ||
                         name == "rcx.json-tmp" ||
                         name == "rcx.prefs-tmp"
                     )
@@ -450,11 +598,11 @@ object VaultManager {
     fun unlockWithResult(context: Context, password: CharArray): UnlockResult {
         val appCtx = context.applicationContext
         val meta = synchronized(this) {
-            if (!isVaultEnabled(appCtx) || (masterKey != null && !isLocking)) {
+            if (!isVaultEnabled(appCtx) || (masterKey != null && !isLocking && !pendingLock)) {
                 return UnlockResult.SUCCESS
             }
             ensureBackoffLoaded(appCtx)
-            if (System.currentTimeMillis() < nextAllowedAttemptAtMs) {
+            if (isBackoffActive(appCtx)) {
                 return UnlockResult.BACKOFF
             }
             readMeta(appCtx) ?: return UnlockResult.ERROR
@@ -476,7 +624,7 @@ object VaultManager {
 
         return synchronized(this) {
             try {
-                if (!isVaultEnabled(appCtx) || (masterKey != null && !isLocking)) {
+                if (!isVaultEnabled(appCtx) || (masterKey != null && !isLocking && !pendingLock)) {
                     return@synchronized UnlockResult.SUCCESS
                 }
                 val latestMeta = readMeta(appCtx) ?: return@synchronized UnlockResult.ERROR
@@ -485,7 +633,7 @@ object VaultManager {
                     return@synchronized UnlockResult.BACKOFF
                 }
                 ensureBackoffLoaded(appCtx)
-                if (System.currentTimeMillis() < nextAllowedAttemptAtMs) {
+                if (isBackoffActive(appCtx)) {
                     return@synchronized UnlockResult.BACKOFF
                 }
                 val key = candidateKey ?: return@synchronized UnlockResult.ERROR
@@ -493,6 +641,10 @@ object VaultManager {
                 VaultCrypto.zero(masterKey)
                 masterKey = key
                 candidateKey = null
+                pendingLock = false
+                isLocking = false
+                lastLockSyncFailed = false
+                sessionGeneration.incrementAndGet()
                 ca.pkay.rcloneexplorer.Rclone.invalidateConfigCache()
                 resetBackoff(appCtx)
                 UnlockResult.SUCCESS
@@ -557,11 +709,11 @@ object VaultManager {
     @Synchronized
     fun unlockWithBiometric(context: Context, cipher: javax.crypto.Cipher): BiometricUnlockResult {
         val appCtx = context.applicationContext
-        if (!isVaultEnabled(appCtx) || masterKey != null) {
+        if (!isVaultEnabled(appCtx) || (masterKey != null && !isLocking && !pendingLock)) {
             return BiometricUnlockResult.SUCCESS
         }
         ensureBackoffLoaded(appCtx)
-        if (System.currentTimeMillis() < nextAllowedAttemptAtMs) {
+        if (isBackoffActive(appCtx)) {
             return BiometricUnlockResult.BACKOFF
         }
         val saltHex = readMetaSaltHex(appCtx) ?: return BiometricUnlockResult.INVALIDATED
@@ -573,6 +725,10 @@ object VaultManager {
             VaultCrypto.zero(masterKey)
             masterKey = candidateKey
             candidateKey = null
+            pendingLock = false
+            isLocking = false
+            lastLockSyncFailed = false
+            sessionGeneration.incrementAndGet()
             ca.pkay.rcloneexplorer.Rclone.invalidateConfigCache()
             resetBackoff(appCtx)
             BiometricUnlockResult.SUCCESS
@@ -614,7 +770,7 @@ object VaultManager {
         var wrotePlaintext = false
         try {
             // Decrypt and validate ALL envelopes in memory before writing any plaintext to disk.
-            secretsPlain = VaultCrypto.decrypt(secretsFile(appCtx).readBytes(), candidateKey, AAD_SECRETS)
+            secretsPlain = VaultCrypto.decrypt(readBoundedBytes(secretsFile(appCtx)), candidateKey, AAD_SECRETS)
             val secretsJson = JSONObject(String(secretsPlain, StandardCharsets.UTF_8))
             if (secretsJson.optString("magic") != VERIFY_MAGIC) {
                 throw SecurityException("Vault verification marker mismatch")
@@ -622,15 +778,15 @@ object VaultManager {
 
             val confEncFile = rcloneConfEncFile(appCtx)
             if (confEncFile.exists()) {
-                confBytes = VaultCrypto.decrypt(confEncFile.readBytes(), candidateKey, AAD_RCLONE_CONF)
+                confBytes = VaultCrypto.decrypt(readBoundedBytes(confEncFile), candidateKey, AAD_RCLONE_CONF)
             }
             val tFile = tasksFile(appCtx)
             if (tFile.exists()) {
-                tasksBytes = VaultCrypto.decrypt(tFile.readBytes(), candidateKey, AAD_TASKS)
+                tasksBytes = VaultCrypto.decrypt(readBoundedBytes(tFile), candidateKey, AAD_TASKS)
             }
             val pFile = prefsFile(appCtx)
             val prefsJson = if (pFile.exists()) {
-                prefsBytes = VaultCrypto.decrypt(pFile.readBytes(), candidateKey, AAD_PREFS)
+                prefsBytes = VaultCrypto.decrypt(readBoundedBytes(pFile), candidateKey, AAD_PREFS)
                 JSONObject(String(prefsBytes, StandardCharsets.UTF_8))
             } else {
                 null
@@ -737,37 +893,59 @@ object VaultManager {
     }
 
     /**
+     * Atomically runs [action] under the vault lock monitor if and only if the vault is
+     * currently unlocked (or disabled). Prevents lock-vs-import/OAuth races from writing
+     * plaintext `rclone.conf` after lock completes.
+     */
+    @JvmStatic
+    @Synchronized
+    fun runIfUnlocked(context: Context, action: () -> Boolean): Boolean {
+        val appCtx = context.applicationContext
+        if (isLocked(appCtx)) {
+            return false
+        }
+        return action()
+    }
+
+    /**
      * Locks the vault: saves any updated plaintext data back into encrypted envelopes,
-     * securely wipes plaintext copies on disk, and zeroes the in-memory master key.
+     * securely wipes plaintext copies on disk, stops local servers/searches, and zeroes
+     * the in-memory master key. Returns true if encrypted sync succeeded cleanly.
      */
     @JvmStatic
     @JvmOverloads
     @Synchronized
-    fun lock(context: Context, reason: String = "manual") {
+    fun lock(context: Context, reason: String = "manual"): Boolean {
         val appCtx = context.applicationContext
         if (!isVaultEnabled(appCtx)) {
-            return
+            return true
         }
         FLog.w(TAG, "Vault locked (reason=%s)", reason)
         isLocking = true
-        isExternalFlowActive = false
+        clearExternalFlows()
+        sessionGeneration.incrementAndGet()
 
+        var syncSucceeded = true
         try {
-            // Stop services that hold live access to rclone.conf / remotes
+            // Stop services, local WebDAV/RCD/search processes, and workers that hold live access.
             try {
                 RcdService.stopActiveProcess()
                 StreamingService.stopActiveProcess()
                 ThumbnailsLoadingService.stopActiveProcess()
+                ca.pkay.rcloneexplorer.search.RemoteSearchEngine.cancelAll()
+                io.github.x0b.safdav.SafAccessProvider.stopServer()
+                io.github.x0b.safdav.SafAccessProvider.clearLegacyPersistedAuth(appCtx)
+                ca.pkay.rcloneexplorer.VirtualContentProvider.clearInMemoryState()
                 appCtx.stopService(Intent(appCtx, RcdService::class.java))
                 appCtx.stopService(Intent(appCtx, StreamingService::class.java))
                 appCtx.stopService(Intent(appCtx, ThumbnailsLoadingService::class.java))
                 appCtx.stopService(Intent(appCtx, SyncService::class.java))
                 ca.pkay.rcloneexplorer.workmanager.SyncManager(appCtx).cancel()
                 ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager(appCtx).cancel()
+                androidx.work.WorkManager.getInstance(appCtx).pruneWork()
             } catch (_: Exception) {
             }
 
-            var syncSucceeded = true
             if (masterKey != null) {
                 try {
                     syncRcloneConfToVault(appCtx)
@@ -780,29 +958,37 @@ object VaultManager {
                     syncSucceeded = false
                 }
             }
-            // Always wipe cached streamed/downloaded plaintext files on lock
+            // Always wipe cached streamed/downloaded plaintext files, thumbnails, logs, and crash files on lock.
             wipePlaintextCaches(appCtx)
+            wipePlaintextLogsAndCrashFiles(appCtx)
             if (syncSucceeded) {
-                // Wipe plaintext rclone.conf, leftover temp files, DB rows, and sensitive pref keys from disk
                 VaultCrypto.secureDelete(rcloneConfFile(appCtx))
                 wipeLeftoverConfTempFiles(appCtx)
                 val db = DatabaseHandler.getInstance(appCtx)
                 try {
                     db.deleteEveryting()
-                    db.purgePlaintextFromDisk()
-                } catch (_: Exception) {
+                    if (!db.purgePlaintextFromDisk()) {
+                        FLog.w(TAG, "lock: DB WAL checkpoint did not complete cleanly")
+                    }
+                } catch (e: Exception) {
+                    FLog.e(TAG, "lock: DB purge error", e)
                 }
                 clearSensitivePrefs(appCtx)
                 try {
                     ca.pkay.rcloneexplorer.AppShortcutsHelper.removeAllAppShortcuts(appCtx)
                 } catch (_: Exception) {
                 }
+                lastLockSyncFailed = false
             } else {
+                lastLockSyncFailed = true
                 FLog.e(TAG, "lock: plaintext retained on disk because encrypted vault sync failed")
+                notifyLockSyncFailure(appCtx)
             }
             VaultCrypto.zero(masterKey)
             masterKey = null
             ca.pkay.rcloneexplorer.Rclone.invalidateConfigCache()
+            ca.pkay.rcloneexplorer.SyncubusApplication.enforceSecureFlagOnLiveActivities()
+            return syncSucceeded
         } finally {
             pendingLock = false
             isLocking = false
@@ -835,12 +1021,17 @@ object VaultManager {
             return false
         }
 
+        if (!kdfInFlight.compareAndSet(false, true)) {
+            return false
+        }
         val newSalt = VaultCrypto.generateSalt(VaultCrypto.SALT_LENGTH_BYTES)
         val params = VaultCrypto.KdfParams()
         val newKey = try {
             VaultCrypto.deriveKey(newPassword, newSalt, params)
         } catch (_: OutOfMemoryError) {
             return false
+        } finally {
+            kdfInFlight.set(false)
         }
         val stagedPairs = mutableListOf<Pair<File, File>>()
 
@@ -954,6 +1145,12 @@ object VaultManager {
                 }
             }
             BiometricVaultHelper.clearBiometricData(appCtx)
+            // Delete vault_meta.json FIRST so a partial failure never leaves the vault marked enabled
+            // with missing encrypted envelopes.
+            val meta = metaFile(appCtx)
+            if (meta.exists()) {
+                VaultCrypto.secureDelete(meta)
+            }
             vaultDir(appCtx).listFiles()?.forEach { VaultCrypto.secureDelete(it) }
             vaultDir(appCtx).delete()
             val stillEnabled = metaFile(appCtx).exists() && secretsFile(appCtx).exists()
@@ -977,7 +1174,7 @@ object VaultManager {
         val meta = synchronized(this) {
             if (!isVaultEnabled(appCtx)) return false
             ensureBackoffLoaded(appCtx)
-            if (System.currentTimeMillis() < nextAllowedAttemptAtMs) {
+            if (isBackoffActive(appCtx)) {
                 return false
             }
             readMeta(appCtx) ?: return false
@@ -1038,12 +1235,21 @@ object VaultManager {
 
     private fun readMeta(context: Context): Pair<ByteArray, VaultCrypto.KdfParams>? {
         return try {
-            val json = JSONObject(String(metaFile(context).readBytes(), StandardCharsets.UTF_8))
+            val json = JSONObject(String(readBoundedBytes(metaFile(context), MAX_META_BYTES), StandardCharsets.UTF_8))
             if (json.optInt("version", -1) != VaultCrypto.VAULT_FORMAT_VERSION) {
                 FLog.w(TAG, "Unsupported vault metadata version: %d", json.optInt("version", -1))
                 return null
             }
+            val kdf = json.optString("kdf", "argon2id")
+            if (kdf != "argon2id") {
+                FLog.w(TAG, "Unsupported vault KDF: %s", kdf)
+                return null
+            }
             val salt = VaultCrypto.hexToBytes(json.getString("saltHex"))
+            if (salt.size != VaultCrypto.SALT_LENGTH_BYTES) {
+                FLog.w(TAG, "Unexpected vault salt length: %d", salt.size)
+                return null
+            }
             val params = VaultCrypto.KdfParams(
                 memoryKiB = json.getInt("memoryKiB"),
                 iterations = json.getInt("iterations"),
@@ -1057,7 +1263,7 @@ object VaultManager {
 
     private fun readMetaSaltHex(context: Context): String? {
         return try {
-            val json = JSONObject(String(metaFile(context).readBytes(), StandardCharsets.UTF_8))
+            val json = JSONObject(String(readBoundedBytes(metaFile(context), MAX_META_BYTES), StandardCharsets.UTF_8))
             val saltHex = json.getString("saltHex").trim()
             saltHex.ifEmpty { null }
         } catch (_: Exception) {
@@ -1065,27 +1271,149 @@ object VaultManager {
         }
     }
 
+    private fun extractStringSetJson(prefs: android.content.SharedPreferences, key: String): org.json.JSONArray {
+        val arr = org.json.JSONArray()
+        prefs.getStringSet(key, emptySet())?.forEach { arr.put(it) }
+        return arr
+    }
+
+    private fun restoreStringSet(
+        editor: android.content.SharedPreferences.Editor,
+        json: JSONObject,
+        jsonKey: String,
+        prefKey: String
+    ) {
+        if (!json.has(jsonKey) || json.isNull(jsonKey)) return
+        val arr = json.optJSONArray(jsonKey) ?: return
+        val set = HashSet<String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val v = arr.optString(i, "")
+            if (v.isNotEmpty()) set.add(v)
+        }
+        editor.putStringSet(prefKey, set)
+    }
+
     private fun extractSensitivePrefs(context: Context): JSONObject {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        val prefixKeyRoot = context.getString(R.string.pref_key_renamed_remote_prefix)
+        val renamedPrefixes = JSONObject()
+        for ((k, v) in prefs.all) {
+            if (k.startsWith(prefixKeyRoot) && v is String) {
+                renamedPrefixes.put(k, v)
+            }
+        }
         return JSONObject().apply {
             put("proxyUser", prefs.getString(context.getString(R.string.pref_key_proxy_username), "") ?: "")
             put("proxyPass", prefs.getString(context.getString(R.string.pref_key_proxy_password), "") ?: "")
+            put("useProxy", prefs.getBoolean(context.getString(R.string.pref_key_use_proxy), false))
+            put("proxyProtocol", prefs.getString(context.getString(R.string.pref_key_proxy_protocol), "http") ?: "http")
+            put("proxyHost", prefs.getString(context.getString(R.string.pref_key_proxy_host), "localhost") ?: "localhost")
+            put("proxyPort", prefs.getInt(context.getString(R.string.pref_key_proxy_port), 8080))
+            put("noProxyHosts", prefs.getString(context.getString(R.string.pref_key_no_proxy_hosts), "localhost,127.0.0.1,::1") ?: "localhost,127.0.0.1,::1")
+            put("renamedRemotes", extractStringSetJson(prefs, context.getString(R.string.pref_key_renamed_remotes)))
+            put("renamedPrefixes", renamedPrefixes)
+            put("pinnedRemotes", extractStringSetJson(prefs, context.getString(R.string.shared_preferences_pinned_remotes)))
+            put("drawerPinnedRemotes", extractStringSetJson(prefs, context.getString(R.string.shared_preferences_drawer_pinned_remotes)))
+            put("hiddenRemotes", extractStringSetJson(prefs, context.getString(R.string.shared_preferences_hidden_remotes)))
+            put("localAliasRemotes", extractStringSetJson(prefs, context.getString(R.string.pref_key_local_alias_remotes)))
+            put("accessibleStorageLocations", extractStringSetJson(prefs, context.getString(R.string.pref_key_accessible_storage_locations)))
+            put("appShortcuts", extractStringSetJson(prefs, context.getString(R.string.shared_preferences_app_shortcuts)))
         }
     }
 
     private fun restoreSensitivePrefs(context: Context, json: JSONObject) {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-        prefs.edit()
+        val editor = prefs.edit()
             .putString(context.getString(R.string.pref_key_proxy_username), json.optString("proxyUser", ""))
             .putString(context.getString(R.string.pref_key_proxy_password), json.optString("proxyPass", ""))
-            .commit()
+        // Restore additional keys only when present (preserves compatibility with existing v1 vaults).
+        if (json.has("useProxy")) {
+            editor.putBoolean(context.getString(R.string.pref_key_use_proxy), json.optBoolean("useProxy", false))
+        }
+        if (json.has("proxyProtocol")) {
+            editor.putString(context.getString(R.string.pref_key_proxy_protocol), json.optString("proxyProtocol", "http"))
+        }
+        if (json.has("proxyHost")) {
+            editor.putString(context.getString(R.string.pref_key_proxy_host), json.optString("proxyHost", "localhost"))
+        }
+        if (json.has("proxyPort")) {
+            editor.putInt(context.getString(R.string.pref_key_proxy_port), json.optInt("proxyPort", 8080))
+        }
+        if (json.has("noProxyHosts")) {
+            editor.putString(context.getString(R.string.pref_key_no_proxy_hosts), json.optString("noProxyHosts", "localhost,127.0.0.1,::1"))
+        }
+        restoreStringSet(editor, json, "renamedRemotes", context.getString(R.string.pref_key_renamed_remotes))
+        json.optJSONObject("renamedPrefixes")?.let { prefixes ->
+            val keys = prefixes.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                editor.putString(k, prefixes.optString(k, ""))
+            }
+        }
+        restoreStringSet(editor, json, "pinnedRemotes", context.getString(R.string.shared_preferences_pinned_remotes))
+        restoreStringSet(editor, json, "drawerPinnedRemotes", context.getString(R.string.shared_preferences_drawer_pinned_remotes))
+        restoreStringSet(editor, json, "hiddenRemotes", context.getString(R.string.shared_preferences_hidden_remotes))
+        restoreStringSet(editor, json, "localAliasRemotes", context.getString(R.string.pref_key_local_alias_remotes))
+        restoreStringSet(editor, json, "accessibleStorageLocations", context.getString(R.string.pref_key_accessible_storage_locations))
+        restoreStringSet(editor, json, "appShortcuts", context.getString(R.string.shared_preferences_app_shortcuts))
+        editor.commit()
     }
 
     private fun clearSensitivePrefs(context: Context) {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-        prefs.edit()
+        val prefixKeyRoot = context.getString(R.string.pref_key_renamed_remote_prefix)
+        val editor = prefs.edit()
             .remove(context.getString(R.string.pref_key_proxy_username))
             .remove(context.getString(R.string.pref_key_proxy_password))
-            .commit()
+            .remove(context.getString(R.string.pref_key_use_proxy))
+            .remove(context.getString(R.string.pref_key_proxy_protocol))
+            .remove(context.getString(R.string.pref_key_proxy_host))
+            .remove(context.getString(R.string.pref_key_proxy_port))
+            .remove(context.getString(R.string.pref_key_no_proxy_hosts))
+            .remove(context.getString(R.string.pref_key_renamed_remotes))
+            .remove(context.getString(R.string.shared_preferences_pinned_remotes))
+            .remove(context.getString(R.string.shared_preferences_drawer_pinned_remotes))
+            .remove(context.getString(R.string.shared_preferences_hidden_remotes))
+            .remove(context.getString(R.string.pref_key_local_alias_remotes))
+            .remove(context.getString(R.string.pref_key_accessible_storage_locations))
+            .remove(context.getString(R.string.shared_preferences_app_shortcuts))
+        prefs.all.keys.filter { it.startsWith(prefixKeyRoot) }.forEach { editor.remove(it) }
+        editor.commit()
+    }
+
+    private fun notifyLockSyncFailure(context: Context) {
+        try {
+            if (!ca.pkay.rcloneexplorer.util.PermissionManager(context).grantedNotifications()) {
+                return
+            }
+            val channelId = "syncubus_vault_alerts"
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                ca.pkay.rcloneexplorer.util.NotificationUtils.createNotificationChannel(
+                    context,
+                    channelId,
+                    context.getString(R.string.security_settings_header),
+                    android.app.NotificationManager.IMPORTANCE_HIGH,
+                    context.getString(R.string.vault_lock_sync_warning)
+                )
+            }
+            val intent = Intent(context, ca.pkay.rcloneexplorer.Activities.VaultUnlockActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            val piFlags = (if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                android.app.PendingIntent.FLAG_IMMUTABLE
+            } else 0) or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+            val pi = android.app.PendingIntent.getActivity(context, 49101, intent, piFlags)
+            val notification = androidx.core.app.NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_stat_syncubus)
+                .setContentTitle(context.getString(R.string.vault_unlock_title))
+                .setContentText(context.getString(R.string.vault_lock_sync_warning))
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                .setVisibility(androidx.core.app.NotificationCompat.VISIBILITY_PRIVATE)
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+            ca.pkay.rcloneexplorer.util.NotificationUtils.createNotification(context, 49101, notification)
+        } catch (_: Exception) {
+        }
     }
 }

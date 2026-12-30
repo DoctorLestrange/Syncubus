@@ -39,14 +39,11 @@ class ServeDialog : DialogFragment() {
         user = view.findViewById(R.id.edit_text_user)
         password = view.findViewById(R.id.edit_text_password)
 
-        val pref = PreferenceManager.getDefaultSharedPreferences(hostContext)
-        val prefKey = getString(R.string.pref_choice_serve_dialog_allow_ext)
-        if (pref.contains(prefKey)) {
-            allowRemoteAccess.isChecked = pref.getBoolean(prefKey, false)
-        }
+        // Do not persist allowRemoteAccess across sessions so LAN exposure is always explicit.
+        allowRemoteAccess.isChecked = false
 
         if (savedInstanceState != null) {
-            allowRemoteAccess.isChecked = savedInstanceState.getBoolean("allowRemoteAccess", allowRemoteAccess.isChecked)
+            allowRemoteAccess.isChecked = savedInstanceState.getBoolean("allowRemoteAccess", false)
             savedInstanceState.getString("user")?.let { user.setText(it) }
             val savedProtocol = savedInstanceState.getInt("protocol", -1)
             if (savedProtocol == R.id.radio_http ||
@@ -58,8 +55,30 @@ class ServeDialog : DialogFragment() {
             }
         }
 
-        view.findViewById<TextInputLayout>(R.id.text_input_layout_user).hint = "Username"
-        view.findViewById<TextInputLayout>(R.id.text_input_layout_password).hint = "Password"
+        val userLayout = view.findViewById<TextInputLayout>(R.id.text_input_layout_user)
+        val passLayout = view.findViewById<TextInputLayout>(R.id.text_input_layout_password)
+        userLayout.hint = "Username"
+        passLayout.hint = "Password"
+        ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(password)
+
+        fun updateAuthVisibility(checkedId: Int) {
+            val isDlna = checkedId == R.id.radio_dlna
+            userLayout.isEnabled = !isDlna
+            passLayout.isEnabled = !isDlna
+            user.isEnabled = !isDlna
+            password.isEnabled = !isDlna
+            if (isDlna) {
+                user.setText("")
+                password.setText("")
+            }
+        }
+        updateAuthVisibility(protocol.checkedRadioButtonId)
+        protocol.setOnCheckedChangeListener { _, checkedId ->
+            updateAuthVisibility(checkedId)
+            if (checkedId == R.id.radio_dlna) {
+                Snackbar.make(protocol, R.string.serve_dlna_no_auth_warning, Snackbar.LENGTH_LONG).show()
+            }
+        }
 
         builder.setTitle(R.string.serve_dialog_title)
         builder.setPositiveButton(R.string.ok) { _, _ -> sendCallback() }
@@ -68,7 +87,7 @@ class ServeDialog : DialogFragment() {
 
         allowRemoteAccess.setOnCheckedChangeListener { btn, isChecked ->
             val msgRes = if (isChecked) {
-                R.string.serve_dialog_remote_notice_enabled
+                R.string.serve_remote_access_warning
             } else {
                 R.string.serve_dialog_remote_notice_disabled
             }
@@ -104,16 +123,19 @@ class ServeDialog : DialogFragment() {
             else -> Rclone.SERVE_PROTOCOL_HTTP
         }
 
+        // Clear persisted flag so LAN access never silently survives across sessions.
         PreferenceManager.getDefaultSharedPreferences(hostContext)
             .edit()
-            .putBoolean(getString(R.string.pref_choice_serve_dialog_allow_ext), allowRemoteAccess.isChecked)
+            .putBoolean(getString(R.string.pref_choice_serve_dialog_allow_ext), false)
             .apply()
 
+        val passText = password.text.toString()
+        password.text?.clear()
         callback?.onServeOptionsSelected(
             selectedProtocol,
             allowRemoteAccess.isChecked,
             user.text.toString(),
-            password.text.toString()
+            passText
         )
     }
 }

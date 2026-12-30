@@ -71,6 +71,18 @@ class VaultUnlockActivity : AppCompatActivity() {
         errorText = findViewById(R.id.vault_unlock_error)
         progressBar = findViewById(R.id.vault_unlock_progress)
 
+        ca.pkay.rcloneexplorer.security.SecurityUtils.applyOverlayProtection(
+            window,
+            scrollView,
+            passwordInput,
+            unlockButton,
+            biometricButton
+        )
+        ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(passwordInput)
+        if (VaultManager.didLastLockSyncFail()) {
+            showError(getString(R.string.vault_lock_sync_warning))
+        }
+
         biometricPrompt = BiometricPrompt(
             this,
             ContextCompat.getMainExecutor(this),
@@ -191,6 +203,9 @@ class VaultUnlockActivity : AppCompatActivity() {
         }
         if (::biometricButton.isInitialized) {
             updateBiometricButtonVisibility(autoPromptIfActive = false)
+        }
+        if (VaultManager.didLastLockSyncFail()) {
+            showError(getString(R.string.vault_lock_sync_warning))
         }
     }
 

@@ -93,8 +93,7 @@ class PasswordGeneratorDialog : DialogFragment() {
             checkBoxNumbers.isChecked = savedInstanceState.getBoolean(SAVED_CHECKBOX_NUMBERS)
             checkBoxSpecialChars.isChecked = savedInstanceState.getBoolean(SAVED_CHECKBOX_SPECIAL_CHARS)
             seekBar.progress = savedInstanceState.getInt(SAVED_PASSWORD_LENGTH)
-            generatedPassword = savedInstanceState.getString(SAVED_GENERATED_PASSWORD).orEmpty()
-            passwordDisplay.text = generatedPassword
+            generatePassword()
         } else {
             generatePassword()
         }
@@ -115,7 +114,6 @@ class PasswordGeneratorDialog : DialogFragment() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(SAVED_GENERATED_PASSWORD, generatedPassword)
         outState.putBoolean(SAVED_CHECKBOX_LOWERCASE, checkBoxLowerCase.isChecked)
         outState.putBoolean(SAVED_CHECKBOX_UPPERCASE, checkBoxUpperCase.isChecked)
         outState.putBoolean(SAVED_CHECKBOX_NUMBERS, checkBoxNumbers.isChecked)
@@ -152,7 +150,6 @@ class PasswordGeneratorDialog : DialogFragment() {
         private const val MIN_PASSWORD_LENGTH = 4
         private const val DEFAULT_PASSWORD_LENGTH = 16
         private const val MAX_PASSWORD_LENGTH = 128
-        private const val SAVED_GENERATED_PASSWORD = "ca.pkay.rcexplorer.PasswordGeneratorDialog.GENERATED_PASSWORD"
         private const val SAVED_PASSWORD_LENGTH = "ca.pkay.rcexplorer.PasswordGeneratorDialog.PASSWORD_LENGTH"
         private const val SAVED_CHECKBOX_LOWERCASE = "ca.pkay.rcexplorer.PasswordGeneratorDialog.CHECKBOX_LOWERCASE"
         private const val SAVED_CHECKBOX_UPPERCASE = "ca.pkay.rcexplorer.PasswordGeneratorDialog.CHECKBOX_UPPERCASE"

@@ -148,7 +148,7 @@
     <string name="pref_locale_dlg_title">Select Language</string>
     <string name="pref_locale_restart_notice">Changing the language will take effect after restarting the app</string>
     <string name="use_logs">Log rclone errors</string>
-    <string name="use_logs_summary">Error logs will be saved to a local file at (Android/data/com.doctorlestrange.syncubus/files/logs)</string>
+    <string name="use_logs_summary">Redacted error logs will be saved to internal app storage (files/logs)</string>
     <string name="notifications_pref_title">Notifications</string>
     <string name="open_notification_settings_title">More notification settings</string>
     <string name="open_notification_settings_summary">Open the settings to further change how we notify you!</string>
@@ -855,4 +855,21 @@
     <string name="onboarding_permission_denied_settings_message">This permission was permanently denied. You can enable it manually in system settings.</string>
     <string name="onboarding_permission_already_granted">Already granted</string>
     <string name="onboarding_notifications_denied_hint">Denied — sync alerts won\'t show until enabled in Settings.</string>
+    <string name="vault_lock_sync_warning">Warning: could not re-encrypt latest changes during last lock. Unlock immediately to check your data.</string>
+    <string name="pref_allow_external_tasks_title">Allow external task triggers</string>
+    <string name="pref_allow_external_tasks_summary">Let other apps (e.g. Tasker) start tasks via SyncService when unlocked</string>
+    <string name="backup_export_dialog_title">Export backup</string>
+    <string name="backup_export_encrypted">Encrypted backup (recommended)</string>
+    <string name="backup_export_plaintext">Unencrypted ZIP (not recommended)</string>
+    <string name="backup_export_plaintext_warning">Unencrypted ZIP backups store your cloud credentials and tokens in plaintext. Continue only if you trust the destination.</string>
+    <string name="backup_password_title">Backup password</string>
+    <string name="backup_password_hint">Enter backup password (min 8 characters)</string>
+    <string name="backup_password_confirm_hint">Confirm backup password</string>
+    <string name="backup_decrypt_title">Encrypted backup</string>
+    <string name="backup_decrypt_hint">Enter password to decrypt backup</string>
+    <string name="backup_decrypt_failed">Wrong backup password or corrupted backup file.</string>
+    <string name="remote_name_invalid">Use 1–64 chars: start with letter/digit, then letters, digits, ., _, or -</string>
+    <string name="serve_dlna_no_auth_warning">DLNA does not support authentication. Anyone on the local network can view served files.</string>
+    <string name="serve_remote_access_warning">Remote access serves unencrypted traffic on your local network. Use a strong username and password.</string>
+    <string name="notification_private_content">Background operation in progress</string>
 </resources>

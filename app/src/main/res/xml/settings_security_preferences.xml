@@ -42,10 +42,18 @@
             app:useSimpleSummaryProvider="true" />
 
         <SwitchPreference
-            android:defaultValue="false"
+            android:defaultValue="true"
             android:key="pref_vault_flag_secure"
+            android:persistent="true"
             android:summary="@string/vault_flag_secure_summary"
             android:title="@string/vault_flag_secure_title"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreference
+            android:defaultValue="false"
+            android:key="pref_allow_external_tasks"
+            android:summary="@string/pref_allow_external_tasks_summary"
+            android:title="@string/pref_allow_external_tasks_title"
             app:iconSpaceReserved="false" />
     </PreferenceCategory>
 </PreferenceScreen>

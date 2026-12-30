@@ -15,6 +15,8 @@ import ca.pkay.rcloneexplorer.util.SyncLog
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
+import java.lang.ref.WeakReference
+import java.util.Collections
 
 class SyncubusApplication : Application() {
 
@@ -24,38 +26,68 @@ class SyncubusApplication : Application() {
         installCrashRecorder()
         // If process previously crashed/died while unlocked, ensure no plaintext rclone.conf lingers.
         VaultManager.wipeOrphanedPlaintextIfLocked(this)
+        // Clear any legacy persisted SafDAV password left by earlier versions.
+        io.github.x0b.safdav.SafAccessProvider.isLockedPredicate = { VaultManager.isLocked(this) }
+        io.github.x0b.safdav.SafAccessProvider.clearLegacyPersistedAuth(this)
+        // Remove stale cached APK installers if left over from a previous update.
+        pruneStaleUpdatesCache()
         ProcessLifecycleOwner.get().lifecycle.addObserver(VaultSessionGuard(this))
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                liveActivities.add(WeakReference(activity))
                 applySecureWindowFlag(activity)
             }
 
-            override fun onActivityResumed(activity: Activity) {
-                val locked = VaultManager.isLocked(this@SyncubusApplication)
-                applySecureWindowFlag(activity, locked)
-                if (activity.isFinishing || activity.isDestroyed) {
-                    return
-                }
-                // Enforce vault lock across every screen (e.g. Settings, GlobalSearch, TaskActivity)
-                if (activity !is VaultUnlockActivity
-                    && activity !is OnboardingActivity
-                    && activity !is ShortcutServiceActivity
-                    && locked
-                ) {
-                    val intent = Intent(activity, VaultUnlockActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    }
-                    activity.startActivity(intent)
-                }
+            override fun onActivityStarted(activity: Activity) {
+                enforceLockAndSecureFlag(activity)
             }
 
-            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) {
+                enforceLockAndSecureFlag(activity)
+            }
+
             override fun onActivityPaused(activity: Activity) = Unit
             override fun onActivityStopped(activity: Activity) = Unit
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
-            override fun onActivityDestroyed(activity: Activity) = Unit
+
+            override fun onActivityDestroyed(activity: Activity) {
+                liveActivities.removeAll { ref ->
+                    val a = ref.get()
+                    a == null || a === activity
+                }
+            }
         })
+    }
+
+    private fun enforceLockAndSecureFlag(activity: Activity) {
+        val locked = VaultManager.isLocked(this@SyncubusApplication)
+        applySecureWindowFlag(activity, locked)
+        if (activity.isFinishing || activity.isDestroyed) {
+            return
+        }
+        // Enforce vault lock across every screen (including split-screen started panes).
+        if (activity !is VaultUnlockActivity
+            && activity !is OnboardingActivity
+            && activity !is ShortcutServiceActivity
+            && locked
+        ) {
+            val intent = Intent(activity, VaultUnlockActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            activity.startActivity(intent)
+        }
+    }
+
+    private fun pruneStaleUpdatesCache() {
+        val updatesDir = File(cacheDir, "updates")
+        if (!updatesDir.exists()) return
+        val cutoff = System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1000L
+        updatesDir.listFiles()?.forEach { file ->
+            if (file.name.endsWith(".part") || file.lastModified() < cutoff) {
+                file.delete()
+            }
+        }
     }
 
     private fun installCrashRecorder() {
@@ -70,13 +102,18 @@ class SyncubusApplication : Application() {
                         val read = reader.read(buf)
                         if (read > 0) String(buf, 0, read) else ""
                     }
-                    android.util.Log.e("SyncubusApp", "Recovered from previous uncaught crash:\n$report")
-                    val logsEnabled = androidx.preference.PreferenceManager.getDefaultSharedPreferences(appCtx)
-                        .getBoolean(appCtx.getString(R.string.pref_key_logs), false)
-                    if (logsEnabled) {
-                        Log2File(appCtx).log("CRASH:\n$report")
+                    if (BuildConfig.DEBUG) {
+                        android.util.Log.e("SyncubusApp", "Recovered from previous uncaught crash:\n$report")
                     }
-                    SyncLog.error(appCtx, "Crash recovered", report.take(4000))
+                    if (!VaultManager.isLocked(appCtx)) {
+                        val sanitized = ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(report)
+                        val logsEnabled = androidx.preference.PreferenceManager.getDefaultSharedPreferences(appCtx)
+                            .getBoolean(appCtx.getString(R.string.pref_key_logs), false)
+                        if (logsEnabled) {
+                            Log2File(appCtx).log("CRASH:\n$sanitized")
+                        }
+                        SyncLog.error(appCtx, "Crash recovered", sanitized.take(4000))
+                    }
                     crashFile.delete()
                 } catch (_: Exception) {
                 }
@@ -88,9 +125,14 @@ class SyncubusApplication : Application() {
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
-                val sw = StringWriter()
-                PrintWriter(sw).use { throwable.printStackTrace(it) }
-                crashFile.writeText(("Thread: ${thread.name}\n${sw}").take(maxCrashBytes))
+                if (!VaultManager.isVaultEnabled(applicationContext)) {
+                    val sw = StringWriter()
+                    PrintWriter(sw).use { throwable.printStackTrace(it) }
+                    val sanitized = ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(
+                        "Thread: ${thread.name}\n$sw"
+                    )
+                    crashFile.writeText(sanitized.take(maxCrashBytes))
+                }
             } catch (_: Exception) {
             }
             previousHandler?.uncaughtException(thread, throwable)
@@ -102,6 +144,25 @@ class SyncubusApplication : Application() {
             activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    companion object {
+        private val liveActivities: MutableList<WeakReference<Activity>> =
+            Collections.synchronizedList(ArrayList())
+
+        @JvmStatic
+        fun enforceSecureFlagOnLiveActivities() {
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            main.post {
+                val snapshot = synchronized(liveActivities) { ArrayList(liveActivities) }
+                for (ref in snapshot) {
+                    val activity = ref.get() ?: continue
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                }
+            }
         }
     }
 }

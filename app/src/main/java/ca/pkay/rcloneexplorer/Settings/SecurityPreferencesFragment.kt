@@ -36,6 +36,15 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var biometricPrompt: BiometricPrompt
     private var isBiometricPromptShowing = false
+    private var bioExternalFlowToken: Long = 0L
+
+    private fun endBioExternalFlow() {
+        val token = bioExternalFlowToken
+        bioExternalFlowToken = 0L
+        if (token > 0L) {
+            VaultManager.endExternalFlow(token)
+        }
+    }
 
     private fun runVaultOperation(block: () -> Unit): Boolean {
         if (executor.isShutdown || !isOperationInProgress.compareAndSet(false, true)) {
@@ -62,9 +71,22 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
         }
     }
 
-    private fun showSecuredDialog(builder: AlertDialog.Builder, ctx: android.content.Context) {
+    private fun showSecuredDialog(builder: AlertDialog.Builder, ctx: android.content.Context, vararg passwordInputs: EditText) {
         val dialog = builder.create()
         applySecureFlagIfNeeded(dialog, ctx)
+        dialog.setOnShowListener {
+            ca.pkay.rcloneexplorer.security.SecurityUtils.applyOverlayProtection(
+                dialog.window,
+                dialog.window?.decorView,
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE),
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
+            )
+        }
+        if (passwordInputs.isNotEmpty()) {
+            dialog.setOnDismissListener {
+                passwordInputs.forEach { it.text?.clear() }
+            }
+        }
         dialog.show()
     }
 
@@ -76,7 +98,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     isBiometricPromptShowing = false
-                    VaultManager.isExternalFlowActive = false
+                    endBioExternalFlow()
                     if (!isAdded) {
                         BiometricVaultHelper.cleanupPendingEnrollmentKey()
                         return
@@ -113,7 +135,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     isBiometricPromptShowing = false
-                    VaultManager.isExternalFlowActive = false
+                    endBioExternalFlow()
                     BiometricVaultHelper.cleanupPendingEnrollmentKey()
                     if (!isAdded) {
                         return
@@ -240,6 +262,9 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
         findPreference<Preference>("pref_vault_lock_now")?.isVisible = enabled
         findPreference<ListPreference>(VaultManager.PREF_AUTOLOCK_TIMEOUT_MS)?.isVisible = enabled
 
+        findPreference<SwitchPreference>(VaultManager.PREF_FLAG_SECURE)?.let { pref ->
+            pref.isChecked = VaultManager.isFlagSecureEnabled(ctx)
+        }
         findPreference<SwitchPreference>(VaultManager.PREF_BIOMETRIC_UNLOCK)?.apply {
             isVisible = enabled
             if (enabled) {
@@ -280,12 +305,12 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
         }
         val appCtx = requireContext().applicationContext
         isBiometricPromptShowing = true
-        VaultManager.isExternalFlowActive = true
+        bioExternalFlowToken = VaultManager.beginExternalFlow()
         try {
             executor.execute {
                 if (VaultManager.isBiometricUnlockActive(appCtx)) {
                     isBiometricPromptShowing = false
-                    VaultManager.isExternalFlowActive = false
+                    endBioExternalFlow()
                     activity?.runOnUiThread {
                         if (isAdded) updatePreferenceStates()
                     }
@@ -295,7 +320,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                 val hostActivity = activity
                 if (hostActivity == null || hostActivity.isFinishing || hostActivity.isDestroyed) {
                     isBiometricPromptShowing = false
-                    VaultManager.isExternalFlowActive = false
+                    endBioExternalFlow()
                     if (cipher != null) BiometricVaultHelper.cleanupPendingEnrollmentKey()
                     return@execute
                 }
@@ -305,7 +330,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                         cipher == null
                     ) {
                         isBiometricPromptShowing = false
-                        VaultManager.isExternalFlowActive = false
+                        endBioExternalFlow()
                         BiometricVaultHelper.cleanupPendingEnrollmentKey()
                         if (isAdded && cipher == null) {
                             Toasty.error(requireContext(), getString(R.string.vault_biometric_enable_failed), Toast.LENGTH_LONG, true).show()
@@ -325,7 +350,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                         biometricPrompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
                     } catch (_: Exception) {
                         isBiometricPromptShowing = false
-                        VaultManager.isExternalFlowActive = false
+                        endBioExternalFlow()
                         BiometricVaultHelper.cleanupPendingEnrollmentKey()
                         Toasty.error(appCtx, getString(R.string.vault_biometric_enable_failed), Toast.LENGTH_LONG, true).show()
                         updatePreferenceStates()
@@ -334,7 +359,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
             isBiometricPromptShowing = false
-            VaultManager.isExternalFlowActive = false
+            endBioExternalFlow()
         }
     }
 
@@ -353,6 +378,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
         val passInput = EditText(ctx).apply {
             hint = getString(R.string.vault_password_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(this)
         }
         val strengthLabel = TextView(ctx).apply {
             textSize = 12f
@@ -361,6 +387,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
         val confirmInput = EditText(ctx).apply {
             hint = getString(R.string.vault_password_confirm_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(this)
         }
         passInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -433,7 +460,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                     }
                 }
             }
-        showSecuredDialog(enableBuilder, ctx)
+        showSecuredDialog(enableBuilder, ctx, passInput, confirmInput)
     }
 
     private fun showChangePasswordDialog() {
@@ -446,14 +473,17 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
         val currentInput = EditText(ctx).apply {
             hint = getString(R.string.vault_password_current_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(this)
         }
         val newInput = EditText(ctx).apply {
             hint = getString(R.string.vault_password_new_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(this)
         }
         val confirmInput = EditText(ctx).apply {
             hint = getString(R.string.vault_password_confirm_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(this)
         }
         container.addView(currentInput)
         container.addView(newInput)
@@ -524,7 +554,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                     }
                 }
             }
-        showSecuredDialog(changeBuilder, ctx)
+        showSecuredDialog(changeBuilder, ctx, currentInput, newInput, confirmInput)
     }
 
     private fun showDisableVaultDialog() {
@@ -537,6 +567,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
         val currentInput = EditText(ctx).apply {
             hint = getString(R.string.vault_password_current_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(this)
         }
         container.addView(currentInput)
 
@@ -582,7 +613,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                     VaultCrypto.zero(cur)
                 }
             }
-        showSecuredDialog(disableBuilder, ctx)
+        showSecuredDialog(disableBuilder, ctx, currentInput)
     }
 
     private fun extractAndClear(editText: EditText): CharArray {
@@ -595,8 +626,8 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
 
     override fun onDestroy() {
         val changing = activity?.isChangingConfigurations == true
-        if (isBiometricPromptShowing && !changing) {
-            VaultManager.isExternalFlowActive = false
+        if (isBiometricPromptShowing) {
+            endBioExternalFlow()
             isBiometricPromptShowing = false
         }
         val ctx = context?.applicationContext

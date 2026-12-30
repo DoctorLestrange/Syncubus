@@ -8,6 +8,7 @@
     android:background="?android:attr/colorBackground"
     android:clipToPadding="false"
     android:fillViewport="true"
+    android:filterTouchesWhenObscured="true"
     android:overScrollMode="ifContentScrolls"
     tools:context=".Activities.VaultUnlockActivity">
 

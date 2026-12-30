@@ -11,13 +11,42 @@ import org.json.JSONObject
 
 object Importer {
     @JvmStatic
+    @JvmOverloads
     @Throws(JSONException::class)
-    fun importJson(json: String, context: Context) {
-        val triggers = createTriggerlist(json)
-        val tasks = createTasklist(json)
+    fun importJson(json: String, context: Context, fromExternalBackup: Boolean = false) {
+        val appCtx = context.applicationContext
+        val triggers = createTriggerlist(json).let { list ->
+            if (fromExternalBackup) {
+                // Require users to re-enable triggers explicitly after importing an external backup.
+                ArrayList(list.onEach { it.isEnabled = false })
+            } else {
+                list
+            }
+        }
+        val tasks = createTasklist(json).let { list ->
+            if (fromExternalBackup) {
+                val privateDirs = listOfNotNull(
+                    appCtx.filesDir,
+                    appCtx.cacheDir,
+                    appCtx.noBackupFilesDir,
+                    java.io.File(appCtx.applicationInfo.dataDir)
+                )
+                ArrayList(list.filter { task ->
+                    val lp = task.localPath
+                    if (lp.isNullOrBlank()) {
+                        true
+                    } else {
+                        val f = java.io.File(lp)
+                        privateDirs.none { dir -> ca.pkay.rcloneexplorer.security.SecurityUtils.isPathInside(f, dir) }
+                    }
+                })
+            } else {
+                list
+            }
+        }
         val favorites = createFavoritesList(json)
 
-        DatabaseHandler.getInstance(context.applicationContext)
+        DatabaseHandler.getInstance(appCtx)
             .replaceAllInTransaction(tasks, triggers, favorites)
     }
 

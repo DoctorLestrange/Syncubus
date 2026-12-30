@@ -777,12 +777,12 @@ class DatabaseHandler(context: Context?) :
         }
     }
 
-    fun purgePlaintextFromDisk() {
+    fun purgePlaintextFromDisk(): Boolean {
         val db = try {
             writableDatabase
         } catch (e: Exception) {
             android.util.Log.w("DatabaseHandler", "Could not open DB to purge plaintext", e)
-            return
+            return false
         }
         try {
             db.execSQL("VACUUM")
@@ -790,7 +790,7 @@ class DatabaseHandler(context: Context?) :
             android.util.Log.w("DatabaseHandler", "VACUUM failed during purge", e)
         }
         // Run TRUNCATE checkpoint AFTER VACUUM so rebuilt WAL pages are wiped too.
-        for (attempt in 0 until 3) {
+        for (attempt in 0 until 6) {
             var busy = 0
             try {
                 db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
@@ -800,22 +800,23 @@ class DatabaseHandler(context: Context?) :
                 }
             } catch (e: Exception) {
                 android.util.Log.w("DatabaseHandler", "WAL checkpoint failed during purge", e)
-                return
+                return false
             }
             if (busy == 0) {
-                return
+                return true
             }
-            if (attempt < 2) {
+            if (attempt < 5) {
                 try {
-                    Thread.sleep(50L)
+                    Thread.sleep(50L * (attempt + 1))
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
-                    return
+                    return false
                 }
             } else {
                 android.util.Log.w("DatabaseHandler", "WAL checkpoint remained busy after retries")
             }
         }
+        return false
     }
 
     private fun getBoolean(cursor: Cursor, cursorid: Int): Boolean {

@@ -38,6 +38,7 @@ object BiometricVaultHelper {
     private const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
     private const val VAULT_DIR_NAME = "vault"
     private const val BIO_ENVELOPE_FILE = "vault_bio.enc"
+    private const val MAX_BIO_ENVELOPE_BYTES = 16 * 1024L
     const val PREF_BIOMETRIC_UNLOCK = "pref_vault_biometric_unlock"
 
     enum class Availability {
@@ -141,6 +142,9 @@ object BiometricVaultHelper {
             return DecryptCipherResult.Invalidated
         }
         val parsed = try {
+            if (file.length() > MAX_BIO_ENVELOPE_BYTES) {
+                throw SecurityException("Biometric envelope exceeds max allowed size")
+            }
             BiometricVaultEnvelope.decode(file.readBytes())
         } catch (e: Exception) {
             FLog.w(TAG, "Corrupted biometric envelope; clearing", e)
@@ -217,6 +221,9 @@ object BiometricVaultHelper {
         val file = bioFile(appCtx)
         if (!file.exists()) {
             return null
+        }
+        if (file.length() > MAX_BIO_ENVELOPE_BYTES) {
+            throw SecurityException("Biometric envelope exceeds max allowed size")
         }
         val parsed = BiometricVaultEnvelope.decode(file.readBytes())
         cipher.updateAAD(BiometricVaultEnvelope.buildAad(saltHex))

@@ -37,23 +37,44 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
             return
         }
 
-        // Do not lock or start the lock timer mid-OAuth browser flow or document picker import/export
-        if (VaultManager.isExternalFlowActive) {
+        val now = SystemClock.elapsedRealtime()
+        // If an external flow (OAuth, document picker, biometric prompt) is active, still record
+        // backgroundedAtMs and schedule a fallback lock at the flow's grace deadline so expiring
+        // in the background can never bypass auto-lock.
+        val externalDeadline = VaultManager.getExternalFlowDeadlineMs()
+        if (externalDeadline > now) {
             timerExecutor.execute { syncVaultBestEffort() }
-            FLog.d(TAG, "onStop: external flow active, pausing auto-lock timer")
-            backgroundedAtMs = 0L
             pendingImmediateLock = false
+            backgroundedAtMs = now
+            val gen = VaultManager.currentSessionGeneration()
+            val delayMs = (externalDeadline - now).coerceAtLeast(1_000L)
+            scheduledLock = timerExecutor.schedule({
+                if (!VaultManager.isExternalFlowActive &&
+                    VaultManager.isVaultEnabled(context) &&
+                    VaultManager.isUnlocked() &&
+                    VaultManager.currentSessionGeneration() == gen
+                ) {
+                    VaultManager.lock(context, "autolock_external_flow_expired")
+                }
+            }, delayMs, TimeUnit.MILLISECONDS)
+            FLog.d(TAG, "onStop: external flow active, fallback lock scheduled in %dms", delayMs)
             return
         }
 
         val timeout = VaultManager.getAutoLockTimeoutMs(context)
+        val gen = VaultManager.currentSessionGeneration()
         if (timeout == 0L) {
             // Mark immediate lock synchronously so a quick return to foreground cannot bypass it,
             // while executing fsync / DB vacuum off the main thread to avoid ANRs.
             backgroundedAtMs = 0L
             pendingImmediateLock = true
+            VaultManager.markPendingLock()
             scheduledLock = timerExecutor.schedule({
-                if (!VaultManager.isExternalFlowActive && VaultManager.isVaultEnabled(context) && VaultManager.isUnlocked()) {
+                if (!VaultManager.isExternalFlowActive &&
+                    VaultManager.isVaultEnabled(context) &&
+                    VaultManager.isUnlocked() &&
+                    VaultManager.currentSessionGeneration() == gen
+                ) {
                     VaultManager.lock(context, "autolock_immediate")
                 }
                 pendingImmediateLock = false
@@ -61,10 +82,14 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
         } else {
             pendingImmediateLock = false
             timerExecutor.execute { syncVaultBestEffort() }
-            backgroundedAtMs = SystemClock.elapsedRealtime()
+            backgroundedAtMs = now
             if (timeout > 0L) {
                 scheduledLock = timerExecutor.schedule({
-                    if (!VaultManager.isExternalFlowActive && VaultManager.isVaultEnabled(context) && VaultManager.isUnlocked()) {
+                    if (!VaultManager.isExternalFlowActive &&
+                        VaultManager.isVaultEnabled(context) &&
+                        VaultManager.isUnlocked() &&
+                        VaultManager.currentSessionGeneration() == gen
+                    ) {
                         VaultManager.lock(context, "autolock_bg_timer_${timeout}ms")
                     }
                 }, timeout, TimeUnit.MILLISECONDS)
@@ -80,17 +105,20 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
             pendingImmediateLock = false
             return
         }
+        val gen = VaultManager.currentSessionGeneration()
         if (pendingImmediateLock) {
             pendingImmediateLock = false
             backgroundedAtMs = 0L
             VaultManager.markPendingLock()
             timerExecutor.execute {
-                VaultManager.lock(context, "autolock_immediate_resume")
+                if (VaultManager.currentSessionGeneration() == gen) {
+                    VaultManager.lock(context, "autolock_immediate_resume")
+                }
             }
             return
         }
         if (VaultManager.isExternalFlowActive) {
-            FLog.d(TAG, "onStart: returning from external flow, skipping auto-lock")
+            FLog.d(TAG, "onStart: returning from active external flow, skipping auto-lock")
             backgroundedAtMs = 0L
             return
         }
@@ -103,7 +131,9 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
         if (elapsed >= timeout) {
             VaultManager.markPendingLock()
             timerExecutor.execute {
-                VaultManager.lock(context, "autolock_timeout_${elapsed}ms")
+                if (VaultManager.currentSessionGeneration() == gen) {
+                    VaultManager.lock(context, "autolock_timeout_${elapsed}ms")
+                }
             }
         } else {
             FLog.d(TAG, "onStart: resuming unlocked (elapsed=%dms < timeout=%dms)", elapsed, timeout)
