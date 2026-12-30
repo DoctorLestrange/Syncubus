@@ -9,7 +9,7 @@
 [![Android](https://img.shields.io/badge/Android-6.0%2B%20(API%2023%2B)-1F2937?style=for-the-badge&logo=android&logoColor=3DDC84)](#installation)
 [![License](https://img.shields.io/badge/License-GPLv3-6B3FA0?style=for-the-badge)](./LICENSE)
 
-[Features](#features) · [Installation](#installation) · [Usage Guide](./USAGE.md) · [Changelog](./CHANGELOG.md) · [Security](#security) · [Intents](#automation--intents) · [Building](#building-from-source)
+[Screenshots](#screenshots) · [Features](#features) · [Installation](#installation) · [Usage Guide](./USAGE.md) · [Changelog](./CHANGELOG.md) · [Security](#security) · [Intents](#automation--intents) · [Building](#building-from-source)
 
 </div>
 
@@ -18,6 +18,31 @@
 Syncubus brings full-featured **rclone** cloud management to Android in a **100% Kotlin** codebase with a clean, neutral **Material 3** interface, a **non-recoverable password vault**, **recursive and cross-remote search**, automated background sync tasks, verified in-app updates, and built-in media/file serving.
 
 > Maintained by [**DoctorLestrange**](https://github.com/DoctorLestrange) · Forked from [Round Sync](https://github.com/newhinton/Round-Sync) (v2.5.6)
+
+---
+
+## Screenshots
+
+<div align="center">
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="assets/screenshot_welcome.png" alt="Welcome & Permissions" width="250" /><br />
+      <sub><b>Welcome &amp; Permissions</b><br />Single-screen setup with clear explanations</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="assets/screenshot_remotes.png" alt="Remotes" width="250" /><br />
+      <sub><b>Remotes</b><br />Pinned remotes, global search &amp; Material 3 tabs</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="assets/screenshot_vault.png" alt="Password Vault" width="250" /><br />
+      <sub><b>Password Vault</b><br />Non-recoverable Argon2id + AES-256-GCM unlock</sub>
+    </td>
+  </tr>
+</table>
+
+</div>
 
 ---
 
