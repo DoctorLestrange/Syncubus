@@ -62,12 +62,6 @@ class AboutLibsActivity : AppCompatActivity(), AboutLibrariesAdapter.OnClickList
             "http://www.apache.org/licenses/LICENSE-2.0"
         )
         addLibrary(
-            "Floating Action Button Speed Dial",
-            "https://github.com/leinardi/FloatingActionButtonSpeedDial",
-            "Licensed under Apache-2.0",
-            "https://github.com/leinardi/FloatingActionButtonSpeedDial/blob/master/LICENSE"
-        )
-        addLibrary(
             "Glide",
             "https://github.com/bumptech/glide",
             "BSD, part MIT and Apache 2.0",
@@ -90,12 +84,6 @@ class AboutLibsActivity : AppCompatActivity(), AboutLibrariesAdapter.OnClickList
             "https://github.com/ncw/rclone",
             "Licensed under MIT",
             "https://github.com/ncw/rclone/blob/master/COPYING"
-        )
-        addLibrary(
-            "Recyclerview Animators",
-            "https://github.com/wasabeef/recyclerview-animators",
-            "Licensed under Apache 2.0",
-            "https://github.com/wasabeef/recyclerview-animators/blob/master/LICENSE"
         )
         addLibrary(
             "Toasty",

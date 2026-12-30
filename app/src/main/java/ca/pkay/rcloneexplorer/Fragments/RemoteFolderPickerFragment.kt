@@ -20,6 +20,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -40,7 +41,6 @@ import ca.pkay.rcloneexplorer.util.LargeParcel
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
-import jp.wasabeef.recyclerview.animators.LandingAnimator
 import java.io.IOException
 import java.net.ServerSocket
 import java.security.SecureRandom
@@ -204,7 +204,7 @@ class RemoteFolderPickerFragment :
         val layoutManager = LinearLayoutManager(ctx)
         recyclerViewLinearLayoutManager = layoutManager
         recyclerView.setHasFixedSize(true)
-        recyclerView.itemAnimator = LandingAnimator()
+        recyclerView.itemAnimator = DefaultItemAnimator()
         recyclerView.layoutManager = layoutManager
         val adapter = FileExplorerRecyclerViewAdapter(
             ctx,

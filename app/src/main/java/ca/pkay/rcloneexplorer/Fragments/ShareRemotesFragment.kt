@@ -5,13 +5,13 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
+import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.ShareRemotesRecyclerViewAdapter
-import jp.wasabeef.recyclerview.animators.LandingAnimator
 
 class ShareRemotesFragment : Fragment() {
     interface OnRemoteClickListener {
@@ -38,7 +38,7 @@ class ShareRemotesFragment : Fragment() {
     ): View? {
         val view = inflater.inflate(R.layout.fragment_share_remotes_list, container, false)
         val recyclerView = view.findViewById<RecyclerView>(R.id.share_remotes_list)
-        recyclerView.itemAnimator = LandingAnimator()
+        recyclerView.itemAnimator = DefaultItemAnimator()
         recyclerView.layoutManager = LinearLayoutManager(view.context)
         recyclerView.adapter = ShareRemotesRecyclerViewAdapter(remotes, remoteClickListener)
         return view

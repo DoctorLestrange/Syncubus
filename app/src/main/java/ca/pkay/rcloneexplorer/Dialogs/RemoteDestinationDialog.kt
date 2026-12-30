@@ -14,6 +14,7 @@ import android.widget.Toast
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -27,7 +28,6 @@ import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FileExplorerRecyclerViewAdapt
 import ca.pkay.rcloneexplorer.util.LargeParcel
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import es.dmoral.toasty.Toasty
-import jp.wasabeef.recyclerview.animators.LandingAnimator
 import java.util.Collections
 import java.util.Stack
 import java.util.concurrent.Executors
@@ -98,7 +98,7 @@ class RemoteDestinationDialog :
         refreshLayout.setOnRefreshListener(this)
 
         val recyclerView = view.findViewById<RecyclerView>(R.id.recycler_view)
-        recyclerView.itemAnimator = LandingAnimator()
+        recyclerView.itemAnimator = DefaultItemAnimator()
         recyclerView.layoutManager = LinearLayoutManager(hostContext)
         val emptyFolderView = view.findViewById<View>(R.id.empty_folder_view)
         val noSearchResultsView = view.findViewById<View>(R.id.no_search_results_view)

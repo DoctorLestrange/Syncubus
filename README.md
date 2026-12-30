@@ -151,10 +151,8 @@ Syncubus builds on open-source software across Go, Kotlin, and the JVM:
 - [rfc3339parser](https://github.com/x0b/rfc3339parser) — RFC 3339 timestamp parsing
 - [Glide](https://github.com/bumptech/glide) — image and thumbnail loading
 - [AppIntro](https://github.com/AppIntro/AppIntro) — onboarding flow
-- [Floating Action Button SpeedDial](https://github.com/leinardi/FloatingActionButtonSpeedDial)
 - [MarkdownJ](https://github.com/myabc/markdownj) — renders the bundled [`CHANGELOG.md`](./CHANGELOG.md) inside the app
 - [Material Design Icons](https://github.com/Templarian/MaterialDesign)
-- [RecyclerView Animators](https://github.com/wasabeef/recyclerview-animators)
 - [Toasty](https://github.com/GrenderG/Toasty)
 - Icons in `docs/` courtesy of [Flaticon](https://www.flaticon.com) ([Smashicons](https://www.flaticon.com/authors/smashicons), [Freepik](https://www.flaticon.com/authors/freepik))
 
