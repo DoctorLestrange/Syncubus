@@ -22,11 +22,11 @@ A lot of problems are errors in `rclone.conf`. If you have [Termux](https://gith
 If you experience the same issue on your PC or in Termux, you can use the rclone forum to post your problem. If you are really sure that you have discovered an issue in rclone itself, you can also open an issue in the rclone repository.
 
 When filing a new bug report, answer all the questions in the template. This includes:
- - App version (e.g. `0.3.1`)
+ - App version (e.g. `0.4.0`)
  - Exact Android version (e.g. `8.1.0`)
  - Your device model and manufacturer
  - An exact list of steps that leads to your issue. Please also enable local logging in Settings > Logging > Log rclone errors.
- - Paste or attach your rclone log located in `Android/data/com.doctorlestrange.syncubus/files/logs/log.txt`. Make sure to remove any confidential information such as passwords, tokens or authorization info.
+ - Paste or attach your diagnostic log (stored in internal app storage under `files/logs/log.txt` when logging is enabled). Make sure to remove any confidential information such as passwords, tokens or authorization info.
  - If your issue happens when using a remote, please also add a redacted version of your configuration file (passwords and tokens removed).
  - We may also ask you to test your config file on a PC or in Termux.
 
