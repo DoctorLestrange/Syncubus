@@ -30,12 +30,14 @@ class FavoritesRepositoryTest {
         assertEquals("/", FavoriteItem.displayParentPath("gdrive", "//gdrive"))
         assertEquals("Docs/Finance", FavoriteItem.displayParentPath("gdrive", "Docs/Finance/report.pdf"))
         assertTrue(FavoriteItem.isRootPath("gdrive", "//gdrive/"))
+        assertTrue(FavoriteItem.isRootPath("gdrive", "/"))
         assertFalse(FavoriteItem.isRootPath("gdrive", "Docs"))
     }
 
     @Test
     fun buildMovedPath_handlesRootAndSubfolders() {
         assertEquals("report.pdf", FavoriteItem.buildMovedPath("gdrive", "//gdrive", "report.pdf"))
+        assertEquals("/report.pdf", FavoriteItem.buildMovedPath("gdrive", "/", "report.pdf"))
         assertEquals("Archive/report.pdf", FavoriteItem.buildMovedPath("gdrive", "Archive", "report.pdf"))
         assertEquals("Archive/2026/report.pdf", FavoriteItem.buildMovedPath("gdrive", "Archive/2026/", "report.pdf"))
     }

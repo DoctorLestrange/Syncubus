@@ -125,4 +125,15 @@ class VirtualContentProviderTest {
         val actualName = VirtualContentProvider.getRemoteName(documentId)
         assertEquals(actualName, expectedName)
     }
+
+    @Test
+    fun isSafeDocumentId_rejectsTraversalAndControlChars() {
+        assertTrue(VirtualContentProvider.isSafeDocumentId("rclone/remotes/gdrive:/Docs/file.txt"))
+        assertTrue(VirtualContentProvider.isSafeDocumentId("gdrive:"))
+        assertFalse(VirtualContentProvider.isSafeDocumentId("gdrive:/Docs/../secret"))
+        assertFalse(VirtualContentProvider.isSafeDocumentId("gdrive:/Docs/./file"))
+        assertFalse(VirtualContentProvider.isSafeDocumentId("gdrive:/Docs//file"))
+        assertFalse(VirtualContentProvider.isSafeDocumentId("gdrive:/Docs\\file"))
+        assertFalse(VirtualContentProvider.isSafeDocumentId("gdrive:/Docs/file\u0000.txt"))
+    }
 }
