@@ -22,8 +22,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
-import androidx.core.view.GravityCompat
-import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.AppShortcutsHelper
@@ -33,6 +31,7 @@ import ca.pkay.rcloneexplorer.Database.json.SharedPreferencesBackup
 import ca.pkay.rcloneexplorer.Dialogs.Dialogs
 import ca.pkay.rcloneexplorer.Dialogs.InputDialog
 import ca.pkay.rcloneexplorer.Dialogs.LoadingDialog
+import ca.pkay.rcloneexplorer.Fragments.AutomationFragment
 import ca.pkay.rcloneexplorer.Fragments.FavoritesFragment
 import ca.pkay.rcloneexplorer.Fragments.FileExplorerFragment
 import ca.pkay.rcloneexplorer.Fragments.LogFragment
@@ -45,7 +44,6 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfigHelper
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
-import ca.pkay.rcloneexplorer.Services.StreamingService
 import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.util.ActivityHelper
@@ -53,8 +51,11 @@ import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivityForResult
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.PermissionManager
 import ca.pkay.rcloneexplorer.util.SharedPreferencesUtil
+import ca.pkay.rcloneexplorer.util.ThemeEngine
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.navigation.NavigationView
+import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.transition.MaterialFadeThrough
+import com.google.android.material.transition.MaterialSharedAxis
 import de.felixnuesse.extract.updates.UpdateChecker
 import es.dmoral.toasty.Toasty
 import org.json.JSONException
@@ -69,9 +70,7 @@ import java.util.UUID
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity(),
-    NavigationView.OnNavigationItemSelectedListener,
     RemotesFragment.OnRemoteClickListener,
-    RemotesFragment.AddRemoteToNavDrawer,
     InputDialog.OnPositive {
 
     companion object {
@@ -85,29 +84,31 @@ class MainActivity : AppCompatActivity(),
         private const val SETTINGS_CODE = 71 // code when coming back from settings
         private const val WRITE_REQUEST_CODE = 81 // code when exporting config
         private const val SAVED_PENDING_IMPORT_URI = "syncubus_pending_import_uri"
+        private const val SAVED_CURRENT_TAB = "syncubus_current_tab"
     }
 
     private val fileExplorerFragmentTag = "ca.pkay.rcexplorer.MAIN_ACTIVITY_FILE_EXPLORER_TAG"
-    private lateinit var navigationView: NavigationView
-    private lateinit var drawer: DrawerLayout
+    private var navBar: NavigationBarView? = null
+    private var navDivider: View? = null
+    private var isPhoneBottomNav = false
+    private var isProgrammaticNavSelection = false
+    private var currentTabKey: String = SharedPreferencesUtil.TAB_REMOTES
     private lateinit var rclone: Rclone
     private var fragment: Fragment? = null
     private lateinit var context: Context
-    private lateinit var drawerPinnedRemoteIds: HashMap<Int, RemoteItem>
-    private var availableDrawerPinnedRemoteId = 2
     private var pendingVaultInit = false
     private var savedInstanceStateForVault: Bundle? = null
     private var pendingImportUri: Uri? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val backgroundExecutor = Executors.newSingleThreadExecutor()
     private lateinit var backPressedCallback: OnBackPressedCallback
-    private var appliedThemeConfig: ca.pkay.rcloneexplorer.util.ThemeEngine.ThemeConfig? = null
+    private var appliedThemeConfig: ThemeEngine.ThemeConfig? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val initialConfig = ThemeEngine.applyThemeOverlays(this)
         super.onCreate(savedInstanceState)
-
-        ActivityHelper.applyTheme(this)
-        appliedThemeConfig = ca.pkay.rcloneexplorer.util.ThemeEngine.resolveCurrentConfig(this)
+        ThemeEngine.applySystemBars(this, initialConfig)
+        appliedThemeConfig = initialConfig
 
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this)
         val allPermissionsGranted = PermissionManager(this).hasAllRequiredPermissions()
@@ -119,23 +120,39 @@ class MainActivity : AppCompatActivity(),
         }
 
         context = this
-        drawerPinnedRemoteIds = HashMap()
-        availableDrawerPinnedRemoteId = 2
+        currentTabKey = savedInstanceState?.getString(SAVED_CURRENT_TAB)
+            ?: SharedPreferencesUtil.TAB_REMOTES
         setContentView(R.layout.activity_main)
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
-        supportActionBar?.apply {
-            setDisplayHomeAsUpEnabled(true)
-            setHomeAsUpIndicator(R.drawable.ic_menu)
-        }
+        supportActionBar?.setDisplayHomeAsUpEnabled(false)
 
-        drawer = findViewById(R.id.drawer_layout)
-        navigationView = findViewById(R.id.nav_view)
-        navigationView.setNavigationItemSelectedListener(this)
+        val bottomNav = findViewById<NavigationBarView>(R.id.bottom_nav)
+        val railNav = findViewById<NavigationBarView>(R.id.nav_rail)
+        isPhoneBottomNav = bottomNav != null
+        navBar = bottomNav ?: railNav
+        navDivider = findViewById(R.id.bottom_nav_divider)
+        navBar?.setOnItemSelectedListener { item ->
+            if (isProgrammaticNavSelection) return@setOnItemSelectedListener true
+            when (item.itemId) {
+                R.id.nav_remotes -> switchToTab(SharedPreferencesUtil.TAB_REMOTES)
+                R.id.nav_favorites -> switchToTab(SharedPreferencesUtil.TAB_FAVORITES)
+                R.id.nav_automation -> switchToTab(SharedPreferencesUtil.TAB_AUTOMATION)
+                R.id.nav_logs -> switchToTab(SharedPreferencesUtil.TAB_LOGS)
+                else -> return@setOnItemSelectedListener false
+            }
+            true
+        }
+        navBar?.setOnItemReselectedListener { item ->
+            if (item.itemId == R.id.nav_remotes && fragment is FileExplorerFragment) {
+                switchToTab(SharedPreferencesUtil.TAB_REMOTES)
+            }
+        }
 
         setupBackPressedCallback()
         supportFragmentManager.addOnBackStackChangedListener {
             fragment = supportFragmentManager.findFragmentById(R.id.flFragment)
+            syncChromeForCurrentFragment()
         }
 
         rclone = Rclone(this)
@@ -154,58 +171,130 @@ class MainActivity : AppCompatActivity(),
         if (VaultManager.isLocked(this)) {
             pendingVaultInit = true
             savedInstanceStateForVault = savedInstanceState
-            setupDrawerFooterListeners()
             startActivity(Intent(this, VaultUnlockActivity::class.java))
             return
         }
 
-        setupDrawerFooterListeners()
         completeUnlockedInit(sharedPreferences, intent, savedInstanceState)
     }
 
-    private fun setupDrawerFooterListeners() {
-        findViewById<View>(R.id.navAbout).setOnClickListener {
-            startActivity(Intent(this, AboutActivity::class.java))
+    fun openSettings() {
+        val settingsIntent = Intent(this, SettingsActivity::class.java)
+        tryStartActivityForResult(this, settingsIntent, SETTINGS_CODE)
+    }
+
+    fun openAbout() {
+        startActivity(Intent(this, AboutActivity::class.java))
+    }
+
+    fun openPermissionScreen() {
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return
+        val perm = PermissionFragment.newInstance()
+        perm.enterTransition = MaterialSharedAxis(MaterialSharedAxis.X, true).setDuration(220)
+        perm.returnTransition = MaterialSharedAxis(MaterialSharedAxis.X, false).setDuration(180)
+        fragment = perm
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.flFragment, perm)
+            .addToBackStack(null)
+            .commitAllowingStateLoss()
+        syncChromeForCurrentFragment()
+    }
+
+    private fun syncChromeForCurrentFragment() {
+        val current = fragment
+        val inExplorer = current is FileExplorerFragment
+        val inPermission = current is PermissionFragment
+        val showSubpageBack = inExplorer || inPermission
+        supportActionBar?.setDisplayHomeAsUpEnabled(showSubpageBack)
+        if (!inExplorer) {
+            findViewById<View>(R.id.searchButton)?.visibility = View.GONE
+            findViewById<View>(R.id.search_bar)?.visibility = View.GONE
+            findViewById<View>(R.id.breadcrumb_view)?.visibility = View.GONE
         }
-        findViewById<View>(R.id.navSettings).setOnClickListener {
-            val settingsIntent = Intent(this, SettingsActivity::class.java)
-            tryStartActivityForResult(this, settingsIntent, SETTINGS_CODE)
+        setBottomNavVisible(!showSubpageBack, animate = true)
+        invalidateOptionsMenu()
+    }
+
+    fun setBottomNavVisible(visible: Boolean, animate: Boolean = true) {
+        if (!isPhoneBottomNav) return
+        val bar = navBar ?: return
+        val divider = navDivider
+        val targetTranslation = if (visible) 0f else (bar.height.takeIf { it > 0 }?.toFloat() ?: 240f)
+        if (!animate) {
+            bar.animate().cancel()
+            bar.translationY = targetTranslation
+            bar.visibility = if (visible) View.VISIBLE else View.GONE
+            divider?.visibility = if (visible) View.VISIBLE else View.GONE
+            return
         }
+        if (visible) {
+            if (bar.visibility == View.VISIBLE && bar.translationY == 0f) return
+            bar.animate().cancel()
+            bar.visibility = View.VISIBLE
+            divider?.visibility = View.VISIBLE
+            bar.animate()
+                .translationY(0f)
+                .setDuration(200)
+                .start()
+        } else {
+            if (bar.visibility == View.GONE) return
+            bar.animate().cancel()
+            bar.animate()
+                .translationY(targetTranslation)
+                .setDuration(180)
+                .withEndAction {
+                    bar.visibility = View.GONE
+                    divider?.visibility = View.GONE
+                }
+                .start()
+        }
+    }
+
+    private fun selectNavItem(tabKey: String) {
+        val bar = navBar ?: return
+        val itemId = when (tabKey) {
+            SharedPreferencesUtil.TAB_FAVORITES -> R.id.nav_favorites
+            SharedPreferencesUtil.TAB_AUTOMATION -> R.id.nav_automation
+            SharedPreferencesUtil.TAB_LOGS -> R.id.nav_logs
+            else -> R.id.nav_remotes
+        }
+        if (bar.selectedItemId == itemId) return
+        isProgrammaticNavSelection = true
+        bar.selectedItemId = itemId
+        isProgrammaticNavSelection = false
     }
 
     private fun setupBackPressedCallback() {
         backPressedCallback = object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                val drawerLayout = findViewById<DrawerLayout>(R.id.drawer_layout)
+                val current = fragment
                 var shouldDelegateToSuper = true
 
-                if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
-                    drawerLayout.closeDrawer(GravityCompat.START)
-                    shouldDelegateToSuper = false
-                } else {
-                    val current = fragment
-                    if (current != null) {
-                        when (current) {
-                            is FileExplorerFragment -> {
-                                if (current.onBackButtonPressed()) {
-                                    return
-                                } else {
-                                    findViewById<View>(R.id.searchButton)?.visibility = View.INVISIBLE
-                                    fragment = null
-                                }
-                            }
-                            is TasksFragment, is TriggerFragment, is FavoritesFragment -> {
-                                findViewById<View>(R.id.searchButton)?.visibility = View.INVISIBLE
-                                startRemotesFragment()
-                                shouldDelegateToSuper = false
-                            }
-                            else -> {
-                                findViewById<View>(R.id.searchButton)?.visibility = View.INVISIBLE
+                if (current != null) {
+                    when (current) {
+                        is FileExplorerFragment -> {
+                            if (current.onBackButtonPressed()) {
+                                return
+                            } else {
+                                findViewById<View>(R.id.searchButton)?.visibility = View.GONE
+                                fragment = null
                             }
                         }
-                    } else {
-                        findViewById<View>(R.id.searchButton)?.visibility = View.INVISIBLE
+                        is PermissionFragment -> {
+                            fragment = null
+                        }
+                        is AutomationFragment, is TasksFragment, is TriggerFragment, is FavoritesFragment, is LogFragment -> {
+                            findViewById<View>(R.id.searchButton)?.visibility = View.GONE
+                            switchToTab(SharedPreferencesUtil.TAB_REMOTES)
+                            shouldDelegateToSuper = false
+                        }
+                        else -> {
+                            findViewById<View>(R.id.searchButton)?.visibility = View.GONE
+                        }
                     }
+                } else {
+                    findViewById<View>(R.id.searchButton)?.visibility = View.GONE
                 }
                 if (shouldDelegateToSuper) {
                     isEnabled = false
@@ -250,6 +339,9 @@ class MainActivity : AppCompatActivity(),
             fragment = restored
             if (restored == null) {
                 startRemotesFragment()
+            } else {
+                selectNavItem(currentTabKey)
+                syncChromeForCurrentFragment()
             }
         } else if (bundle != null && bundle.containsKey(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)) {
             val remoteName = bundle.getString(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)
@@ -274,21 +366,21 @@ class MainActivity : AppCompatActivity(),
                 intent.removeExtra(GlobalSearchActivity.EXTRA_MOVE_FILE_ITEM)
             }
             if (MAIN_ACTIVITY_START_LOG == intent.action) {
-                startLogFragment()
+                switchToTab(SharedPreferencesUtil.TAB_LOGS)
                 intent.action = null
             }
             if (MAIN_ACTIVITY_START_IMPORT == intent.action) {
+                switchToTab(SharedPreferencesUtil.TAB_REMOTES)
                 startConfigImportFlow()
                 intent.action = null
             }
             if (MAIN_ACTIVITY_START_EXPORT == intent.action) {
+                switchToTab(SharedPreferencesUtil.TAB_REMOTES)
                 startConfigExportFlow()
                 intent.action = null
             }
         }
 
-        pinRemotesToDrawer()
-        updatePermissionFragmentVisibility()
         val appContext = applicationContext
         if (!backgroundExecutor.isShutdown) {
             backgroundExecutor.execute {
@@ -312,15 +404,16 @@ class MainActivity : AppCompatActivity(),
         }
         when (intent.action) {
             MAIN_ACTIVITY_START_LOG -> {
-                startLogFragment()
-                navigationView.setCheckedItem(R.id.nav_logs)
+                switchToTab(SharedPreferencesUtil.TAB_LOGS)
                 intent.action = null
             }
             MAIN_ACTIVITY_START_IMPORT -> {
+                switchToTab(SharedPreferencesUtil.TAB_REMOTES)
                 startConfigImportFlow()
                 intent.action = null
             }
             MAIN_ACTIVITY_START_EXPORT -> {
+                switchToTab(SharedPreferencesUtil.TAB_REMOTES)
                 startConfigExportFlow()
                 intent.action = null
             }
@@ -350,19 +443,23 @@ class MainActivity : AppCompatActivity(),
             return
         }
         val explorerFragment = FileExplorerFragment.newInstance(remoteItem, targetPath, moveItem)
+        explorerFragment.enterTransition = MaterialSharedAxis(MaterialSharedAxis.X, true).setDuration(220)
+        explorerFragment.returnTransition = MaterialSharedAxis(MaterialSharedAxis.X, false).setDuration(180)
         fragment = explorerFragment
         val tx = supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
             .replace(R.id.flFragment, explorerFragment, fileExplorerFragmentTag)
         if (addToBackStack) {
             tx.addToBackStack(null)
         }
         tx.commitAllowingStateLoss()
+        syncChromeForCurrentFragment()
         AppShortcutsHelper.reportAppShortcutUsage(this, remoteItem.name)
     }
 
     override fun onResume() {
         super.onResume()
-        if (isFinishing || !::navigationView.isInitialized) {
+        if (isFinishing || navBar == null) {
             return
         }
         if (VaultManager.isLocked(this)) {
@@ -371,7 +468,6 @@ class MainActivity : AppCompatActivity(),
         }
         if (pendingVaultInit) {
             pendingVaultInit = false
-            setupDrawerFooterListeners()
             val saved = savedInstanceStateForVault
             savedInstanceStateForVault = null
             completeUnlockedInit(PreferenceManager.getDefaultSharedPreferences(this), intent, saved)
@@ -386,16 +482,16 @@ class MainActivity : AppCompatActivity(),
             pendingImportUri = null
             runCopyConfigFile(uriToImport)
         }
-        updatePermissionFragmentVisibility()
         if (MAIN_ACTIVITY_START_LOG == intent?.action) {
-            startLogFragment()
-            navigationView.setCheckedItem(R.id.nav_logs)
+            switchToTab(SharedPreferencesUtil.TAB_LOGS)
             intent.action = null
         }
+        syncChromeForCurrentFragment()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString(SAVED_CURRENT_TAB, currentTabKey)
         pendingImportUri?.let {
             outState.putString(SAVED_PENDING_IMPORT_URI, it.toString())
         }
@@ -412,17 +508,42 @@ class MainActivity : AppCompatActivity(),
         super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return if (item.itemId == android.R.id.home && fragment !is FileExplorerFragment) {
-            drawer.openDrawer(GravityCompat.START)
-            true
-        } else {
-            super.onOptionsItemSelected(item)
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        if (fragment is FileExplorerFragment || fragment is PermissionFragment) {
+            return false
         }
+        menuInflater.inflate(R.menu.main_top_menu, menu)
+        return true
     }
 
-    fun openNavigationDrawer() {
-        drawer.openDrawer(GravityCompat.START)
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        return when (item.itemId) {
+            android.R.id.home -> {
+                if (fragment is FileExplorerFragment || fragment is PermissionFragment) {
+                    onBackPressedDispatcher.onBackPressed()
+                    true
+                } else {
+                    super.onOptionsItemSelected(item)
+                }
+            }
+            R.id.action_settings -> {
+                openSettings()
+                true
+            }
+            R.id.action_import_config -> {
+                startConfigImportFlow()
+                true
+            }
+            R.id.action_export_config -> {
+                startConfigExportFlow()
+                true
+            }
+            R.id.action_about -> {
+                openAbout()
+                true
+            }
+            else -> super.onOptionsItemSelected(item)
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -500,46 +621,25 @@ class MainActivity : AppCompatActivity(),
         backgroundExecutor.shutdown()
     }
 
-    override fun onNavigationItemSelected(item: MenuItem): Boolean {
-        val id = item.itemId
-        navigationView.setCheckedItem(id)
-        if (drawerPinnedRemoteIds.containsKey(id)) {
-            drawerPinnedRemoteIds[id]?.let { startPinnedRemote(it) }
-            return true
+    fun switchToTab(tabKey: String) {
+        val normalized = SharedPreferencesUtil.normalizeTabKey(tabKey)
+        currentTabKey = normalized
+        SharedPreferencesUtil.setLastOpenTab(this, normalized)
+        selectNavItem(normalized)
+        val target: Fragment = when (normalized) {
+            SharedPreferencesUtil.TAB_FAVORITES -> FavoritesFragment.newInstance()
+            SharedPreferencesUtil.TAB_AUTOMATION -> AutomationFragment.newInstance()
+            SharedPreferencesUtil.TAB_LOGS -> LogFragment.newInstance()
+            else -> RemotesFragment.newInstance()
         }
-
-        // Hide search icon when navigating away from the file explorer
-        findViewById<View>(R.id.searchButton)?.visibility = View.INVISIBLE
-
-        // set the last used fragment on each call.
-        when (id) {
-            R.id.nav_remotes,
-            R.id.nav_favorites,
-            R.id.nav_tasks,
-            R.id.nav_trigger,
-            R.id.nav_logs,
-            R.id.nav_permissions -> SharedPreferencesUtil.setLastOpenFragment(this, id)
-            R.id.nav_import,
-            R.id.nav_export -> SharedPreferencesUtil.setLastOpenFragment(this, R.id.nav_remotes)
+        if (target !is RemotesFragment && target !is AutomationFragment) {
+            target.enterTransition = MaterialFadeThrough().setDuration(180)
+            target.exitTransition = MaterialFadeThrough().setDuration(140)
         }
-        startFragmentById(id)
-
-        findViewById<DrawerLayout>(R.id.drawer_layout).closeDrawer(GravityCompat.START)
-        return true
+        startFragment(target)
     }
 
-    private fun startFragmentById(id: Int) {
-        when (id) {
-            R.id.nav_remotes -> startRemotesFragment()
-            R.id.nav_favorites -> startFavoritesFragment()
-            R.id.nav_tasks -> startTasksFragment()
-            R.id.nav_trigger -> startTriggerFragment()
-            R.id.nav_logs -> startLogFragment()
-            R.id.nav_permissions -> startPermissionFragment()
-        }
-    }
-
-    private fun startConfigExportFlow() {
+    fun startConfigExportFlow() {
         if (rclone.isConfigFileCreated()) {
             exportConfigFile()
         } else {
@@ -547,7 +647,7 @@ class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun startConfigImportFlow() {
+    fun startConfigImportFlow() {
         val configUri = rclone.searchExternalConfig()
         if (rclone.isConfigFileCreated()) {
             warnUserAboutOverwritingConfiguration()
@@ -556,26 +656,6 @@ class MainActivity : AppCompatActivity(),
         } else {
             importConfigFile()
         }
-    }
-
-    private fun startFavoritesFragment() {
-        startFragment(FavoritesFragment.newInstance())
-    }
-
-    private fun startTasksFragment() {
-        startFragment(TasksFragment.newInstance())
-    }
-
-    private fun startTriggerFragment() {
-        startFragment(TriggerFragment.newInstance())
-    }
-
-    private fun startLogFragment() {
-        startFragment(LogFragment.newInstance())
-    }
-
-    private fun startPermissionFragment() {
-        startFragment(PermissionFragment.newInstance())
     }
 
     private fun startFragment(fragmentToStart: Fragment) {
@@ -589,55 +669,20 @@ class MainActivity : AppCompatActivity(),
         }
 
         if (!isFinishing && !isDestroyed) {
-            fragmentManager.beginTransaction().replace(R.id.flFragment, fragmentToStart).commitAllowingStateLoss()
+            fragmentManager.beginTransaction()
+                .setReorderingAllowed(true)
+                .replace(R.id.flFragment, fragmentToStart)
+                .commitAllowingStateLoss()
         }
-    }
-
-    private fun pinRemotesToDrawer(preloadedRemotes: List<RemoteItem>? = null) {
-        val menu = navigationView.menu
-        if (menu.findItem(1) != null) {
-            return
-        }
-
-        val subMenu = menu.addSubMenu(R.id.drawer_pinned_header, 1, Menu.NONE, R.string.nav_drawer_pinned_header)
-
-        val remoteItems = (preloadedRemotes ?: rclone.getRemotes()).sorted().toMutableList()
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-        val renamedRemotes = sharedPreferences.getStringSet(getString(R.string.pref_key_renamed_remotes), emptySet()) ?: emptySet()
-        for (item in remoteItems) {
-            if (renamedRemotes.contains(item.name)) {
-                val displayName = sharedPreferences.getString(
-                    getString(R.string.pref_key_renamed_remote_prefix, item.name),
-                    item.name
-                )
-                item.displayName = displayName ?: item.name
-            }
-        }
-        for (remoteItem in remoteItems) {
-            if (remoteItem.isDrawerPinned) {
-                val menuItem = subMenu.add(R.id.nav_pinned, availableDrawerPinnedRemoteId, Menu.NONE, remoteItem.displayName)
-                drawerPinnedRemoteIds[availableDrawerPinnedRemoteId] = remoteItem
-                availableDrawerPinnedRemoteId++
-                menuItem.setIcon(remoteItem.remoteIcon)
-            }
-        }
+        syncChromeForCurrentFragment()
     }
 
     fun startRemotesFragment() {
+        currentTabKey = SharedPreferencesUtil.TAB_REMOTES
+        SharedPreferencesUtil.setLastOpenTab(this, currentTabKey)
+        selectNavItem(currentTabKey)
         val remotesFragment = RemotesFragment.newInstance()
-        fragment = remotesFragment
-        val fragmentManager = supportFragmentManager
-
-        if (!fragmentManager.isStateSaved && !isDestroyed) {
-            repeat(fragmentManager.backStackEntryCount) {
-                fragmentManager.popBackStack()
-            }
-        }
-
-        if (!isFinishing && !isDestroyed) {
-            fragmentManager.beginTransaction().replace(R.id.flFragment, remotesFragment).commitAllowingStateLoss()
-        }
-        navigationView.setCheckedItem(R.id.nav_remotes)
+        startFragment(remotesFragment)
     }
 
     private fun warnUserAboutOverwritingConfiguration() {
@@ -736,11 +781,6 @@ class MainActivity : AppCompatActivity(),
         }
     }
 
-    private fun updatePermissionFragmentVisibility() {
-        val navMenu = navigationView.menu
-        navMenu.findItem(R.id.nav_permissions)?.isVisible = !PermissionManager(this).hasAllPermissions()
-    }
-
     override fun onRemoteClick(remote: RemoteItem) {
         startRemote(remote, true)
     }
@@ -750,53 +790,19 @@ class MainActivity : AppCompatActivity(),
             return
         }
         val explorerFragment = FileExplorerFragment.newInstance(remote)
+        explorerFragment.enterTransition = MaterialSharedAxis(MaterialSharedAxis.X, true).setDuration(220)
+        explorerFragment.returnTransition = MaterialSharedAxis(MaterialSharedAxis.X, false).setDuration(180)
         fragment = explorerFragment
         val transaction = supportFragmentManager.beginTransaction()
-        transaction.replace(R.id.flFragment, explorerFragment, fileExplorerFragmentTag)
+            .setReorderingAllowed(true)
+            .replace(R.id.flFragment, explorerFragment, fileExplorerFragmentTag)
         if (addToBackStack) {
             transaction.addToBackStack(null)
         }
         transaction.commitAllowingStateLoss()
+        syncChromeForCurrentFragment()
 
         AppShortcutsHelper.reportAppShortcutUsage(this, remote.name)
-    }
-
-    private fun startPinnedRemote(remoteItem: RemoteItem) {
-        if (fragment is FileExplorerFragment) {
-            val fragmentManager = supportFragmentManager
-            // this is the case when remote gets started from a shortcut
-            // therefore back should exit the app, and not go into remotes screen
-            if (fragmentManager.backStackEntryCount == 0) {
-                startRemote(remoteItem, false)
-            } else {
-                if (!fragmentManager.isStateSaved && !isDestroyed) {
-                    repeat(fragmentManager.backStackEntryCount) {
-                        fragmentManager.popBackStack()
-                    }
-                }
-                startRemote(remoteItem, true)
-            }
-        } else {
-            startRemote(remoteItem, true)
-        }
-
-        findViewById<DrawerLayout>(R.id.drawer_layout).closeDrawer(GravityCompat.START)
-    }
-
-    override fun addRemoteToNavDrawer() {
-        refreshPinnedDrawer()
-    }
-
-    override fun removeRemoteFromNavDrawer() {
-        refreshPinnedDrawer()
-    }
-
-    private fun refreshPinnedDrawer(preloadedRemotes: List<RemoteItem>? = null) {
-        val menu = navigationView.menu
-        menu.removeItem(1)
-        drawerPinnedRemoteIds.clear()
-        availableDrawerPinnedRemoteId = 2
-        pinRemotesToDrawer(preloadedRemotes)
     }
 
     private fun runCopyConfigFile(uri: Uri) {
@@ -970,10 +976,8 @@ class MainActivity : AppCompatActivity(),
                 }
 
                 if (importedIsEncrypted) {
-                    refreshPinnedDrawer(emptyList())
                     askForConfigPassword()
                 } else {
-                    refreshPinnedDrawer(importedRemotes)
                     startRemotesFragment()
                     if (importedRemotes.isEmpty()) {
                         Toasty.warning(context, getString(R.string.import_config_empty_warning), Toast.LENGTH_LONG, true).show()
@@ -1076,7 +1080,6 @@ class MainActivity : AppCompatActivity(),
                     if (isFinishing || isDestroyed) {
                         return@post
                     }
-                    refreshPinnedDrawer(refreshedRemotes)
                     if (fragment is RemotesFragment) {
                         startRemotesFragment()
                     }
@@ -1183,7 +1186,6 @@ class MainActivity : AppCompatActivity(),
                     askForConfigPassword()
                 } else {
                     findViewById<View>(R.id.locked_config).visibility = View.GONE
-                    refreshPinnedDrawer(decryptedRemotes)
                     startRemotesFragment()
                 }
             }

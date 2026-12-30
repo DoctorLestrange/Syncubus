@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/nav_remotes"
+        android:icon="@drawable/ic_nav_remotes"
+        android:title="@string/remotes" />
+    <item
+        android:id="@+id/nav_favorites"
+        android:icon="@drawable/ic_nav_favorites"
+        android:title="@string/favorites" />
+    <item
+        android:id="@+id/nav_automation"
+        android:icon="@drawable/ic_round_swap_vert_24"
+        android:title="@string/automation" />
+    <item
+        android:id="@+id/nav_logs"
+        android:icon="@drawable/ic_round_list_24"
+        android:title="@string/logFragment" />
+</menu>
