@@ -434,23 +434,23 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                         VaultCrypto.zero(p2)
                         val appCtx = ctx.applicationContext
                         val started = runVaultOperation {
-                            val ok = try {
+                            val errMsg: Int? = try {
                                 VaultManager.setupVault(appCtx, p1)
-                                true
-                            } catch (e: OutOfMemoryError) {
-                                false
-                            } catch (e: Exception) {
-                                false
+                                null
+                            } catch (_: OutOfMemoryError) {
+                                R.string.vault_unlock_oom
+                            } catch (_: Exception) {
+                                R.string.error_unlocking_config
                             } finally {
                                 VaultCrypto.zero(p1)
                             }
                             activity?.runOnUiThread {
                                 if (!isAdded) return@runOnUiThread
-                                if (ok) {
+                                if (errMsg == null) {
                                     Toasty.success(requireContext(), getString(R.string.vault_setup_success), Toast.LENGTH_SHORT, true).show()
                                     updatePreferenceStates()
                                 } else {
-                                    Toasty.error(requireContext(), getString(R.string.error_unlocking_config), Toast.LENGTH_LONG, true).show()
+                                    Toasty.error(requireContext(), getString(errMsg), Toast.LENGTH_LONG, true).show()
                                 }
                             }
                         }
@@ -508,7 +508,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                     }
                     else -> {
                         VaultCrypto.zero(p2)
-                        val waitSec = VaultManager.getRemainingBackoffSeconds()
+                        val waitSec = VaultManager.getRemainingBackoffSeconds(ctx)
                         if (waitSec > 0) {
                             VaultCrypto.zero(cur)
                             VaultCrypto.zero(p1)
@@ -518,32 +518,45 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                         val appCtx = ctx.applicationContext
                         val bioWasEnabled = BiometricVaultHelper.isPreferenceEnabled(appCtx)
                         val started = runVaultOperation {
-                            val ok = try {
-                                VaultManager.changePassword(appCtx, cur, p1)
-                            } catch (e: OutOfMemoryError) {
-                                false
+                            val result = try {
+                                VaultManager.changePasswordWithResult(appCtx, cur, p1)
                             } finally {
                                 VaultCrypto.zero(cur)
                                 VaultCrypto.zero(p1)
                             }
                             activity?.runOnUiThread {
                                 if (!isAdded) return@runOnUiThread
-                                if (ok) {
-                                    val msgRes = if (bioWasEnabled) {
-                                        R.string.vault_change_success_biometric_reset
-                                    } else {
-                                        R.string.vault_change_success
+                                when (result) {
+                                    VaultManager.VaultOperationResult.SUCCESS -> {
+                                        val msgRes = if (bioWasEnabled) {
+                                            R.string.vault_change_success_biometric_reset
+                                        } else {
+                                            R.string.vault_change_success
+                                        }
+                                        Toasty.success(requireContext(), getString(msgRes), Toast.LENGTH_LONG, true).show()
+                                        updatePreferenceStates()
                                     }
-                                    Toasty.success(requireContext(), getString(msgRes), Toast.LENGTH_LONG, true).show()
-                                    updatePreferenceStates()
-                                } else {
-                                    val backoff = VaultManager.getRemainingBackoffSeconds()
-                                    val msg = if (backoff > 1) {
-                                        getString(R.string.vault_backoff_wait, backoff)
-                                    } else {
-                                        getString(R.string.vault_wrong_password)
+                                    VaultManager.VaultOperationResult.BACKOFF -> {
+                                        val backoff = VaultManager.getRemainingBackoffSeconds(requireContext())
+                                        Toasty.error(requireContext(), getString(R.string.vault_backoff_wait, maxOf(1, backoff)), Toast.LENGTH_SHORT, true).show()
                                     }
-                                    Toasty.error(requireContext(), msg, Toast.LENGTH_SHORT, true).show()
+                                    VaultManager.VaultOperationResult.BUSY ->
+                                        Toasty.error(requireContext(), getString(R.string.vault_operation_busy), Toast.LENGTH_SHORT, true).show()
+                                    VaultManager.VaultOperationResult.OUT_OF_MEMORY ->
+                                        Toasty.error(requireContext(), getString(R.string.vault_unlock_oom), Toast.LENGTH_LONG, true).show()
+                                    VaultManager.VaultOperationResult.SYNC_FAILED ->
+                                        Toasty.error(requireContext(), getString(R.string.vault_lock_sync_warning), Toast.LENGTH_LONG, true).show()
+                                    VaultManager.VaultOperationResult.WRONG_PASSWORD -> {
+                                        val backoff = VaultManager.getRemainingBackoffSeconds(requireContext())
+                                        val msg = if (backoff > 1) {
+                                            getString(R.string.vault_backoff_wait, backoff)
+                                        } else {
+                                            getString(R.string.vault_wrong_password)
+                                        }
+                                        Toasty.error(requireContext(), msg, Toast.LENGTH_SHORT, true).show()
+                                    }
+                                    VaultManager.VaultOperationResult.ERROR ->
+                                        Toasty.error(requireContext(), getString(R.string.error_unlocking_config), Toast.LENGTH_LONG, true).show()
                                 }
                             }
                         }
@@ -578,7 +591,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.ok) { _, _ ->
                 val cur = extractAndClear(currentInput)
-                val waitSec = VaultManager.getRemainingBackoffSeconds()
+                val waitSec = VaultManager.getRemainingBackoffSeconds(ctx)
                 if (waitSec > 0) {
                     VaultCrypto.zero(cur)
                     Toasty.error(ctx, getString(R.string.vault_backoff_wait, waitSec), Toast.LENGTH_SHORT, true).show()
@@ -586,26 +599,38 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
                 }
                 val appCtx = ctx.applicationContext
                 val started = runVaultOperation {
-                    val ok = try {
-                        VaultManager.disableVault(appCtx, cur)
-                    } catch (e: OutOfMemoryError) {
-                        false
+                    val result = try {
+                        VaultManager.disableVaultWithResult(appCtx, cur)
                     } finally {
                         VaultCrypto.zero(cur)
                     }
                     activity?.runOnUiThread {
                         if (!isAdded) return@runOnUiThread
-                        if (ok) {
-                            Toasty.success(requireContext(), getString(R.string.vault_disable_success), Toast.LENGTH_SHORT, true).show()
-                            updatePreferenceStates()
-                        } else {
-                            val backoff = VaultManager.getRemainingBackoffSeconds()
-                            val msg = if (backoff > 1) {
-                                getString(R.string.vault_backoff_wait, backoff)
-                            } else {
-                                getString(R.string.vault_wrong_password)
+                        when (result) {
+                            VaultManager.VaultOperationResult.SUCCESS -> {
+                                Toasty.success(requireContext(), getString(R.string.vault_disable_success), Toast.LENGTH_SHORT, true).show()
+                                updatePreferenceStates()
                             }
-                            Toasty.error(requireContext(), msg, Toast.LENGTH_SHORT, true).show()
+                            VaultManager.VaultOperationResult.BACKOFF -> {
+                                val backoff = VaultManager.getRemainingBackoffSeconds(requireContext())
+                                Toasty.error(requireContext(), getString(R.string.vault_backoff_wait, maxOf(1, backoff)), Toast.LENGTH_SHORT, true).show()
+                            }
+                            VaultManager.VaultOperationResult.BUSY ->
+                                Toasty.error(requireContext(), getString(R.string.vault_operation_busy), Toast.LENGTH_SHORT, true).show()
+                            VaultManager.VaultOperationResult.OUT_OF_MEMORY ->
+                                Toasty.error(requireContext(), getString(R.string.vault_unlock_oom), Toast.LENGTH_LONG, true).show()
+                            VaultManager.VaultOperationResult.WRONG_PASSWORD -> {
+                                val backoff = VaultManager.getRemainingBackoffSeconds(requireContext())
+                                val msg = if (backoff > 1) {
+                                    getString(R.string.vault_backoff_wait, backoff)
+                                } else {
+                                    getString(R.string.vault_wrong_password)
+                                }
+                                Toasty.error(requireContext(), msg, Toast.LENGTH_SHORT, true).show()
+                            }
+                            VaultManager.VaultOperationResult.SYNC_FAILED,
+                            VaultManager.VaultOperationResult.ERROR ->
+                                Toasty.error(requireContext(), getString(R.string.error_unlocking_config), Toast.LENGTH_LONG, true).show()
                         }
                     }
                 }
@@ -626,7 +651,7 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
 
     override fun onDestroy() {
         val changing = activity?.isChangingConfigurations == true
-        if (isBiometricPromptShowing) {
+        if (!changing && isBiometricPromptShowing) {
             endBioExternalFlow()
             isBiometricPromptShowing = false
         }

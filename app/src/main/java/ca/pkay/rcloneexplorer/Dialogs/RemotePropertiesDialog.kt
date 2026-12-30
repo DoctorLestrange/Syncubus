@@ -176,7 +176,7 @@ class RemotePropertiesDialog : DialogFragment() {
         container.addView(input)
 
         manualTokenDialog?.dismiss()
-        manualTokenDialog = MaterialAlertDialogBuilder(ctx, R.style.RoundedCornersDialog)
+        val tokenDialog = MaterialAlertDialogBuilder(ctx, R.style.RoundedCornersDialog)
             .setTitle(R.string.remote_auth_manual_title)
             .setMessage(R.string.remote_auth_manual_message)
             .setView(container)
@@ -190,7 +190,18 @@ class RemotePropertiesDialog : DialogFragment() {
                     startReconnectFlow(remoteItem, useBrowser = false, manualToken = token)
                 }
             }
-            .show()
+            .create()
+        tokenDialog.setOnShowListener {
+            if (ca.pkay.rcloneexplorer.security.VaultManager.isFlagSecureEnabled(ctx)) {
+                tokenDialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            ca.pkay.rcloneexplorer.security.SecurityUtils.applyOverlayProtection(tokenDialog.window, input)
+        }
+        tokenDialog.setOnDismissListener {
+            input.text?.clear()
+        }
+        tokenDialog.show()
+        manualTokenDialog = tokenDialog
     }
 
     private fun startReconnectFlow(remoteItem: RemoteItem, useBrowser: Boolean, manualToken: String?) {
@@ -300,6 +311,9 @@ class RemotePropertiesDialog : DialogFragment() {
     }
 
     override fun onDestroyView() {
+        if (activity?.isChangingConfigurations != true && authProgressDialog?.isShowing == true) {
+            ca.pkay.rcloneexplorer.RemoteConfig.OauthHelper.cancelPending()
+        }
         try {
             if (authOptionsDialog?.isShowing == true) authOptionsDialog?.dismiss()
         } catch (_: Exception) {

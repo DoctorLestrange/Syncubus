@@ -53,6 +53,18 @@ class PasswordGeneratorDialog : DialogFragment() {
         passwordLength.text = DEFAULT_PASSWORD_LENGTH.toString()
         seekBar.progress = DEFAULT_PASSWORD_LENGTH
         seekBar.max = MAX_PASSWORD_LENGTH
+
+        if (savedInstanceState != null) {
+            checkBoxLowerCase.isChecked = savedInstanceState.getBoolean(SAVED_CHECKBOX_LOWERCASE)
+            checkBoxUpperCase.isChecked = savedInstanceState.getBoolean(SAVED_CHECKBOX_UPPERCASE)
+            checkBoxNumbers.isChecked = savedInstanceState.getBoolean(SAVED_CHECKBOX_NUMBERS)
+            checkBoxSpecialChars.isChecked = savedInstanceState.getBoolean(SAVED_CHECKBOX_SPECIAL_CHARS)
+            val savedLen = savedInstanceState.getInt(SAVED_PASSWORD_LENGTH, DEFAULT_PASSWORD_LENGTH)
+                .coerceIn(MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH)
+            seekBar.progress = savedLen
+            passwordLength.text = savedLen.toString()
+        }
+
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (progress < MIN_PASSWORD_LENGTH) {
@@ -87,16 +99,7 @@ class PasswordGeneratorDialog : DialogFragment() {
         }
         view.findViewById<View>(R.id.refresh_password).setOnClickListener { generatePassword() }
 
-        if (savedInstanceState != null) {
-            checkBoxLowerCase.isChecked = savedInstanceState.getBoolean(SAVED_CHECKBOX_LOWERCASE)
-            checkBoxUpperCase.isChecked = savedInstanceState.getBoolean(SAVED_CHECKBOX_UPPERCASE)
-            checkBoxNumbers.isChecked = savedInstanceState.getBoolean(SAVED_CHECKBOX_NUMBERS)
-            checkBoxSpecialChars.isChecked = savedInstanceState.getBoolean(SAVED_CHECKBOX_SPECIAL_CHARS)
-            seekBar.progress = savedInstanceState.getInt(SAVED_PASSWORD_LENGTH)
-            generatePassword()
-        } else {
-            generatePassword()
-        }
+        generatePassword()
 
         builder.setView(view)
         val dialog = builder.create()
@@ -122,11 +125,12 @@ class PasswordGeneratorDialog : DialogFragment() {
     }
 
     private fun generatePassword() {
+        val groups = ArrayList<String>(4)
         val pool = StringBuilder()
-        if (checkBoxLowerCase.isChecked) pool.append(LOWER_CASE)
-        if (checkBoxUpperCase.isChecked) pool.append(UPPER_CASE)
-        if (checkBoxNumbers.isChecked) pool.append(NUMBERS)
-        if (checkBoxSpecialChars.isChecked) pool.append(SPECIAL_CHARS)
+        if (checkBoxLowerCase.isChecked) { groups.add(LOWER_CASE); pool.append(LOWER_CASE) }
+        if (checkBoxUpperCase.isChecked) { groups.add(UPPER_CASE); pool.append(UPPER_CASE) }
+        if (checkBoxNumbers.isChecked) { groups.add(NUMBERS); pool.append(NUMBERS) }
+        if (checkBoxSpecialChars.isChecked) { groups.add(SPECIAL_CHARS); pool.append(SPECIAL_CHARS) }
         if (pool.isEmpty()) {
             generatedPassword = ""
             passwordDisplay.text = ""
@@ -136,11 +140,25 @@ class PasswordGeneratorDialog : DialogFragment() {
         }
 
         val length = passwordLength.text.toString().toIntOrNull() ?: DEFAULT_PASSWORD_LENGTH
-        val sb = StringBuilder(length)
-        repeat(length) {
-            sb.append(pool[secureRandom.nextInt(pool.length)])
+        val chars = CharArray(length)
+        var idx = 0
+        for (group in groups) {
+            if (idx < length) {
+                chars[idx++] = group[secureRandom.nextInt(group.length)]
+            }
         }
-        generatedPassword = sb.toString()
+        while (idx < length) {
+            chars[idx++] = pool[secureRandom.nextInt(pool.length)]
+        }
+        // Fisher-Yates shuffle using SecureRandom
+        for (i in length - 1 downTo 1) {
+            val j = secureRandom.nextInt(i + 1)
+            val tmp = chars[i]
+            chars[i] = chars[j]
+            chars[j] = tmp
+        }
+        generatedPassword = String(chars)
+        chars.fill('\u0000')
         passwordDisplay.text = generatedPassword
         (dialog as? androidx.appcompat.app.AlertDialog)
             ?.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.isEnabled = true

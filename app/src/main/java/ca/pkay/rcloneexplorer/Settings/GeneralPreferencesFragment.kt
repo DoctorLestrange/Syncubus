@@ -200,7 +200,7 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
         val savedAppShortcutIds = sharedPreferences.getStringSet(
             getString(R.string.shared_preferences_app_shortcuts),
             HashSet()
-        )
+        ).orEmpty()
         val updatedAppShortcutIDds: MutableSet<String> = HashSet(savedAppShortcutIds)
 
         // Remove app shortcuts first

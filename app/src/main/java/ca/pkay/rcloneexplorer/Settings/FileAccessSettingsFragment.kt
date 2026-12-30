@@ -49,6 +49,8 @@ class FileAccessSettingsFragment : Fragment() {
     private lateinit var vcpGrantAllContainer: View
     private lateinit var vcpGrantAllSwitch: Switch
     private var rclone: Rclone? = null
+    private var allFilesFlowToken: Long = 0L
+    private var docTreeFlowToken: Long = 0L
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -87,6 +89,10 @@ class FileAccessSettingsFragment : Fragment() {
     }
 
     override fun onDestroy() {
+        if (activity?.isChangingConfigurations != true) {
+            if (allFilesFlowToken != 0L) { VaultManager.endExternalFlow(allFilesFlowToken); allFilesFlowToken = 0L }
+            if (docTreeFlowToken != 0L) { VaultManager.endExternalFlow(docTreeFlowToken); docTreeFlowToken = 0L }
+        }
         safToggleExecutor.shutdown()
         super.onDestroy()
         hostContext = null
@@ -181,7 +187,13 @@ class FileAccessSettingsFragment : Fragment() {
         val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
             data = Uri.fromParts("package", BuildConfig.APPLICATION_ID, null)
         }
-        tryStartActivityForResult(this, intent, onAllFilesSettingOpened)
+        if (allFilesFlowToken != 0L) VaultManager.endExternalFlow(allFilesFlowToken)
+        allFilesFlowToken = VaultManager.beginExternalFlow()
+        val launched = tryStartActivityForResult(this, intent, onAllFilesSettingOpened)
+        if (!launched) {
+            VaultManager.endExternalFlow(allFilesFlowToken)
+            allFilesFlowToken = 0L
+        }
     }
 
     private fun setVcpEnabled(ctx: Context, isChecked: Boolean) {
@@ -216,21 +228,51 @@ class FileAccessSettingsFragment : Fragment() {
         val treeOpenIntent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(Intent.FLAG_GRANT_PREFIX_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
-        tryStartActivityForResult(this, treeOpenIntent, onDocumentTreeOpened)
+        if (docTreeFlowToken != 0L) VaultManager.endExternalFlow(docTreeFlowToken)
+        docTreeFlowToken = VaultManager.beginExternalFlow()
+        val launched = tryStartActivityForResult(this, treeOpenIntent, onDocumentTreeOpened)
+        if (!launched) {
+            VaultManager.endExternalFlow(docTreeFlowToken)
+            docTreeFlowToken = 0L
+        }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         val ctx = hostContext ?: return
         when (requestCode) {
-            onDocumentTreeOpened -> onTreeResult(ctx, resultCode, data)
+            onDocumentTreeOpened -> {
+                if (docTreeFlowToken != 0L) {
+                    VaultManager.endExternalFlow(docTreeFlowToken)
+                    docTreeFlowToken = 0L
+                }
+                onTreeResult(ctx, resultCode, data)
+            }
             onAllFilesSettingOpened -> {
+                if (allFilesFlowToken != 0L) {
+                    VaultManager.endExternalFlow(allFilesFlowToken)
+                    allFilesFlowToken = 0L
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()) {
                     Toasty.success(ctx, "You can now access all local storage", Toast.LENGTH_LONG, true).show()
                 } else {
                     Toasty.info(ctx, "Manage files not granted", Toast.LENGTH_LONG, true).show()
                 }
             }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong("allFilesFlowToken", allFilesFlowToken)
+        outState.putLong("docTreeFlowToken", docTreeFlowToken)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            allFilesFlowToken = savedInstanceState.getLong("allFilesFlowToken", 0L)
+            docTreeFlowToken = savedInstanceState.getLong("docTreeFlowToken", 0L)
         }
     }
 

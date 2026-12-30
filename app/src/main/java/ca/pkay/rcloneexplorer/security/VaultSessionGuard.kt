@@ -76,6 +76,8 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
                     VaultManager.currentSessionGeneration() == gen
                 ) {
                     VaultManager.lock(context, "autolock_immediate")
+                } else if (VaultManager.isUnlocked() && VaultManager.currentSessionGeneration() == gen) {
+                    VaultManager.clearPendingLock()
                 }
                 pendingImmediateLock = false
             }, 0L, TimeUnit.MILLISECONDS)

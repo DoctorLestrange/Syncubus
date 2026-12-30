@@ -81,7 +81,7 @@ class ServeDialog : DialogFragment() {
         }
 
         builder.setTitle(R.string.serve_dialog_title)
-        builder.setPositiveButton(R.string.ok) { _, _ -> sendCallback() }
+        builder.setPositiveButton(R.string.ok, null)
         builder.setNegativeButton(R.string.cancel, null)
         builder.setView(view)
 
@@ -94,7 +94,36 @@ class ServeDialog : DialogFragment() {
             Snackbar.make(btn, msgRes, Snackbar.LENGTH_LONG).show()
         }
 
-        return builder.create()
+        val dialog = builder.create()
+        dialog.setOnShowListener {
+            if (ca.pkay.rcloneexplorer.security.VaultManager.isFlagSecureEnabled(hostContext)) {
+                dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            ca.pkay.rcloneexplorer.security.SecurityUtils.applyOverlayProtection(dialog.window, user, password)
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+                val isDlna = protocol.checkedRadioButtonId == R.id.radio_dlna
+                val u = user.text.toString()
+                val p = password.text.toString()
+                if (!isDlna) {
+                    val hasUser = u.isNotBlank()
+                    val hasPass = p.isNotEmpty()
+                    if (hasUser != hasPass) {
+                        Snackbar.make(view, R.string.serve_auth_both_required, Snackbar.LENGTH_LONG).show()
+                        return@setOnClickListener
+                    }
+                    if (allowRemoteAccess.isChecked && (!hasUser || !hasPass)) {
+                        Snackbar.make(view, R.string.serve_remote_auth_required, Snackbar.LENGTH_LONG).show()
+                        return@setOnClickListener
+                    }
+                }
+                sendCallback()
+                dialog.dismiss()
+            }
+        }
+        dialog.setOnDismissListener {
+            password.text?.clear()
+        }
+        return dialog
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

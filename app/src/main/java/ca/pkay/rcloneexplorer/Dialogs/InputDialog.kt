@@ -77,14 +77,18 @@ class InputDialog : DialogFragment() {
             editText.setText(it, TextView.BufferType.EDITABLE)
             editText.setSelection(editText.text?.length ?: 0)
         }
+        var isPasswordField = false
         if (inputType > 0) {
             editText.inputType = inputType
+            val inputClass = inputType and android.text.InputType.TYPE_MASK_CLASS
             val variation = inputType and android.text.InputType.TYPE_MASK_VARIATION
-            if (variation == android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                variation == android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                variation == android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-                variation == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            ) {
+            isPasswordField = (inputClass == android.text.InputType.TYPE_CLASS_TEXT && (
+                variation == android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    variation == android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                    variation == android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                )) || (inputClass == android.text.InputType.TYPE_CLASS_NUMBER &&
+                variation == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+            if (isPasswordField) {
                 ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(editText)
             }
         }
@@ -96,7 +100,19 @@ class InputDialog : DialogFragment() {
             textContainer.setHint(inputHintId)
         }
 
-        return builder.create()
+        val createdDialog = builder.create()
+        if (isPasswordField) {
+            createdDialog.setOnShowListener {
+                if (ca.pkay.rcloneexplorer.security.VaultManager.isFlagSecureEnabled(hostContext)) {
+                    createdDialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                ca.pkay.rcloneexplorer.security.SecurityUtils.applyOverlayProtection(createdDialog.window, editText)
+            }
+            createdDialog.setOnDismissListener {
+                editText.text?.clear()
+            }
+        }
+        return createdDialog
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -107,11 +123,14 @@ class InputDialog : DialogFragment() {
         outState.putInt(SAVED_MESSAGE_ID, messageId)
         outState.putInt(SAVED_POSITIVE_TEXT_ID, positiveTextId)
         outState.putInt(SAVED_NEGATIVE_TEXT_ID, negativeTextId)
+        val inputClass = inputType and android.text.InputType.TYPE_MASK_CLASS
         val variation = inputType and android.text.InputType.TYPE_MASK_VARIATION
-        val isPassword = variation == android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-            variation == android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-            variation == android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-            variation == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        val isPassword = (inputClass == android.text.InputType.TYPE_CLASS_TEXT && (
+            variation == android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation == android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            )) || (inputClass == android.text.InputType.TYPE_CLASS_NUMBER &&
+            variation == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD)
         if (!isPassword) {
             outState.putString(SAVED_FILLED_TEXT, filledText)
         }

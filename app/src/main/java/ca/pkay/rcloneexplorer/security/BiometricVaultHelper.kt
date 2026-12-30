@@ -99,7 +99,24 @@ object BiometricVaultHelper {
             return false
         }
         return try {
-            getExistingKey() != null
+            val file = bioFile(appCtx)
+            if (file.length() > MAX_BIO_ENVELOPE_BYTES) {
+                clearBiometricData(appCtx)
+                return false
+            }
+            val parsed = BiometricVaultEnvelope.decode(file.readBytes())
+            val key = getExistingKey() ?: return false
+            val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(VaultCrypto.GCM_TAG_LENGTH_BITS, parsed.iv))
+            true
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            FLog.w(TAG, "Biometric key invalidated; clearing enrollment")
+            clearBiometricData(appCtx)
+            false
+        } catch (_: UnrecoverableKeyException) {
+            FLog.w(TAG, "Biometric key unrecoverable; clearing enrollment")
+            clearBiometricData(appCtx)
+            false
         } catch (e: Exception) {
             FLog.w(TAG, "Biometric key check failed", e)
             false

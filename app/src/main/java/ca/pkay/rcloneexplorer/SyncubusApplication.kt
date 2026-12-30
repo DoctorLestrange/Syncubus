@@ -23,9 +23,10 @@ class SyncubusApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         ca.pkay.rcloneexplorer.util.ThemeEngine.applyNightMode(this)
-        installCrashRecorder()
-        // If process previously crashed/died while unlocked, ensure no plaintext rclone.conf lingers.
+        // If process previously crashed/died while unlocked, ensure no plaintext rclone.conf/logs linger
+        // before starting the async crash-log-recovery thread.
         VaultManager.wipeOrphanedPlaintextIfLocked(this)
+        installCrashRecorder()
         // Clear any legacy persisted SafDAV password left by earlier versions.
         io.github.x0b.safdav.SafAccessProvider.isLockedPredicate = { VaultManager.isLocked(this) }
         io.github.x0b.safdav.SafAccessProvider.clearLegacyPersistedAuth(this)

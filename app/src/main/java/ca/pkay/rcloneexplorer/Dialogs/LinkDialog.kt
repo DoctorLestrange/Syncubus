@@ -31,7 +31,9 @@ class LinkDialog : DialogFragment() {
         textView.setOnClickListener {
             val clipboardManager = hostContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 ?: return@setOnClickListener
-            clipboardManager.setPrimaryClip(ClipData.newPlainText("Copied link", linkUrl))
+            val clip = ClipData.newPlainText("Copied link", linkUrl)
+            ca.pkay.rcloneexplorer.security.SecurityUtils.markClipSensitive(clip)
+            clipboardManager.setPrimaryClip(clip)
             Toasty.info(hostContext, getString(R.string.link_copied_to_clipboard), Toast.LENGTH_SHORT, true).show()
         }
 

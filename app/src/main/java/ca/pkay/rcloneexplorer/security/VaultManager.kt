@@ -43,6 +43,8 @@ object VaultManager {
     private const val KEY_NEXT_ATTEMPT_MS = "next_attempt_ms"
     private const val KEY_NEXT_ATTEMPT_ELAPSED_MS = "next_attempt_elapsed_ms"
     private const val KEY_BACKOFF_BOOT_COUNT = "backoff_boot_count"
+    private const val KEY_LOCK_SYNC_FAILED = "lock_sync_failed"
+    private const val LOCK_SYNC_NOTIFICATION_ID = 49101
     private const val MAX_ENVELOPE_BYTES = 16 * 1024 * 1024 // 16 MiB cap for vault envelopes
     private const val MAX_META_BYTES = 64 * 1024 // 64 KiB cap for vault_meta.json
 
@@ -62,7 +64,18 @@ object VaultManager {
         SUCCESS,
         WRONG_PASSWORD,
         BACKOFF,
+        BUSY,
         OUT_OF_MEMORY,
+        ERROR
+    }
+
+    enum class VaultOperationResult {
+        SUCCESS,
+        WRONG_PASSWORD,
+        BACKOFF,
+        BUSY,
+        OUT_OF_MEMORY,
+        SYNC_FAILED,
         ERROR
     }
 
@@ -141,16 +154,22 @@ object VaultManager {
     }
 
     private fun remainingBackoffMs(context: Context?): Long {
-        clampBackoffDeadline()
         val nowWall = System.currentTimeMillis()
         val nowElapsed = android.os.SystemClock.elapsedRealtime()
-        val wallRem = (nextAllowedAttemptAtMs - nowWall).coerceAtLeast(0L)
+        val currentBoot = if (context != null) currentBootCount(context) else -1
         val sameBoot = if (context != null) {
-            val currentBoot = currentBootCount(context)
             currentBoot >= 0 && backoffBootCount == currentBoot
         } else {
             backoffBootCount >= 0
         }
+        if (context != null && currentBoot >= 0 && backoffBootCount != currentBoot && nextAllowedAttemptElapsedMs != 0L) {
+            // Device rebooted since backoff was recorded; discard stale monotonic deadline
+            // instead of clamping it forward by MAX_BACKOFF_MS.
+            nextAllowedAttemptElapsedMs = 0L
+            backoffBootCount = -1
+        }
+        clampBackoffDeadline()
+        val wallRem = (nextAllowedAttemptAtMs - nowWall).coerceAtLeast(0L)
         val elapsedRem = if (sameBoot) {
             (nextAllowedAttemptElapsedMs - nowElapsed).coerceAtLeast(0L)
         } else {
@@ -171,8 +190,54 @@ object VaultManager {
         nextAllowedAttemptAtMs = prefs.getLong(KEY_NEXT_ATTEMPT_MS, 0L)
         nextAllowedAttemptElapsedMs = prefs.getLong(KEY_NEXT_ATTEMPT_ELAPSED_MS, 0L)
         backoffBootCount = prefs.getInt(KEY_BACKOFF_BOOT_COUNT, -1)
-        clampBackoffDeadline()
+        lastLockSyncFailed = prefs.getBoolean(KEY_LOCK_SYNC_FAILED, false)
         backoffLoaded = true
+    }
+
+    private fun setLastLockSyncFailed(context: Context, failed: Boolean) {
+        lastLockSyncFailed = failed
+        context.applicationContext.getSharedPreferences(BACKOFF_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LOCK_SYNC_FAILED, failed)
+            .commit()
+        if (!failed) {
+            try {
+                androidx.core.app.NotificationManagerCompat.from(context.applicationContext).cancel(LOCK_SYNC_NOTIFICATION_ID)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private val activeWorkerProcesses = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<Process, Boolean>()
+    )
+
+    @JvmStatic
+    fun registerWorkerProcess(process: Process) {
+        activeWorkerProcesses.add(process)
+    }
+
+    @JvmStatic
+    fun unregisterWorkerProcess(process: Process) {
+        activeWorkerProcesses.remove(process)
+    }
+
+    private fun terminateActiveWorkerProcesses() {
+        val snapshot = ArrayList(activeWorkerProcesses)
+        activeWorkerProcesses.clear()
+        for (proc in snapshot) {
+            try {
+                proc.destroy()
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    if (!proc.waitFor(500L, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        proc.destroyForcibly()
+                    }
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun persistBackoff(context: Context) {
@@ -360,9 +425,8 @@ object VaultManager {
     }
 
     private fun wipePlaintextLogsAndCrashFiles(appCtx: Context) {
-        wipeDirectorySecurely(File(appCtx.filesDir, "logs"))
-        VaultCrypto.secureDelete(File(appCtx.filesDir, "sync.log"))
-        VaultCrypto.secureDelete(File(appCtx.filesDir, "sync.log.tmp"))
+        ca.pkay.rcloneexplorer.Log2File.wipeLogsSync(appCtx)
+        ca.pkay.rcloneexplorer.util.SyncLog.wipeLogsSync(appCtx)
         VaultCrypto.secureDelete(File(appCtx.filesDir, "last_crash.txt"))
         try {
             ca.pkay.rcloneexplorer.notifications.ReportNotifications.clearAll(appCtx)
@@ -387,11 +451,21 @@ object VaultManager {
     }
 
     @JvmStatic
+    @Synchronized
+    fun clearPendingLock() {
+        if (!isLocking && masterKey != null) {
+            pendingLock = false
+        }
+    }
+
+    @JvmStatic
     fun isLocked(context: Context): Boolean = isVaultEnabled(context) && (pendingLock || !isUnlocked())
 
     @JvmStatic
-    fun getRemainingBackoffSeconds(): Int {
-        val diff = remainingBackoffMs(null)
+    fun getRemainingBackoffSeconds(context: Context): Int {
+        val appCtx = context.applicationContext
+        ensureBackoffLoaded(appCtx)
+        val diff = remainingBackoffMs(appCtx)
         return if (diff > 0) ((diff + 999) / 1000).toInt() else 0
     }
 
@@ -422,6 +496,12 @@ object VaultManager {
         val appCtx = context.applicationContext
         ensureBackoffLoaded(appCtx)
         if (isVaultEnabled(appCtx) && !isUnlocked()) {
+            // Preserve unsynced plaintext if the previous lock explicitly retained it after a sync error.
+            if (lastLockSyncFailed) {
+                FLog.w(TAG, "wipeOrphanedPlaintextIfLocked: preserving retained plaintext from previous failed lock sync")
+                notifyLockSyncFailure(appCtx)
+                return
+            }
             val plainConf = rcloneConfFile(appCtx)
             if (plainConf.exists()) {
                 FLog.w(TAG, "wipeOrphanedPlaintextIfLocked: orphaned plaintext rclone.conf found (previous process ended while unlocked)")
@@ -568,6 +648,10 @@ object VaultManager {
             VaultCrypto.zero(masterKey)
             masterKey = key
             cachedVaultEnabled = true
+            pendingLock = false
+            isLocking = false
+            setLastLockSyncFailed(appCtx, false)
+            sessionGeneration.incrementAndGet()
         } catch (t: Throwable) {
             VaultCrypto.zero(key)
             // Roll back partial vault directory if metadata wasn't written yet
@@ -609,7 +693,7 @@ object VaultManager {
         }
 
         if (!kdfInFlight.compareAndSet(false, true)) {
-            return UnlockResult.BACKOFF
+            return UnlockResult.BUSY
         }
         var candidateKey: ByteArray? = try {
             VaultCrypto.deriveKey(password, meta.first, meta.second)
@@ -630,7 +714,7 @@ object VaultManager {
                 val latestMeta = readMeta(appCtx) ?: return@synchronized UnlockResult.ERROR
                 if (!latestMeta.first.contentEquals(meta.first)) {
                     // Vault salt rotated while deriving; ask user to retry without penalizing.
-                    return@synchronized UnlockResult.BACKOFF
+                    return@synchronized UnlockResult.BUSY
                 }
                 ensureBackoffLoaded(appCtx)
                 if (isBackoffActive(appCtx)) {
@@ -643,10 +727,11 @@ object VaultManager {
                 candidateKey = null
                 pendingLock = false
                 isLocking = false
-                lastLockSyncFailed = false
+                setLastLockSyncFailed(appCtx, false)
                 sessionGeneration.incrementAndGet()
                 ca.pkay.rcloneexplorer.Rclone.invalidateConfigCache()
                 resetBackoff(appCtx)
+                restoreAppShortcutsAsync(appCtx)
                 UnlockResult.SUCCESS
             } catch (_: OutOfMemoryError) {
                 UnlockResult.OUT_OF_MEMORY
@@ -727,10 +812,11 @@ object VaultManager {
             candidateKey = null
             pendingLock = false
             isLocking = false
-            lastLockSyncFailed = false
+            setLastLockSyncFailed(appCtx, false)
             sessionGeneration.incrementAndGet()
             ca.pkay.rcloneexplorer.Rclone.invalidateConfigCache()
             resetBackoff(appCtx)
+            restoreAppShortcutsAsync(appCtx)
             BiometricUnlockResult.SUCCESS
         } catch (_: OutOfMemoryError) {
             BiometricUnlockResult.ERROR
@@ -942,6 +1028,7 @@ object VaultManager {
                 appCtx.stopService(Intent(appCtx, SyncService::class.java))
                 ca.pkay.rcloneexplorer.workmanager.SyncManager(appCtx).cancel()
                 ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager(appCtx).cancel()
+                terminateActiveWorkerProcesses()
                 androidx.work.WorkManager.getInstance(appCtx).pruneWork()
             } catch (_: Exception) {
             }
@@ -978,9 +1065,9 @@ object VaultManager {
                     ca.pkay.rcloneexplorer.AppShortcutsHelper.removeAllAppShortcuts(appCtx)
                 } catch (_: Exception) {
                 }
-                lastLockSyncFailed = false
+                setLastLockSyncFailed(appCtx, false)
             } else {
-                lastLockSyncFailed = true
+                setLastLockSyncFailed(appCtx, true)
                 FLog.e(TAG, "lock: plaintext retained on disk because encrypted vault sync failed")
                 notifyLockSyncFailure(appCtx)
             }
@@ -1001,124 +1088,161 @@ object VaultManager {
      * failure or crash cannot leave the vault partially encrypted with two different keys.
      */
     @JvmStatic
-    @Synchronized
-    fun changePassword(context: Context, currentPassword: CharArray, newPassword: CharArray): Boolean {
+    fun changePassword(context: Context, currentPassword: CharArray, newPassword: CharArray): Boolean =
+        changePasswordWithResult(context, currentPassword, newPassword) == VaultOperationResult.SUCCESS
+
+    /**
+     * Changes the vault password without holding the global monitor during Argon2id derivations.
+     */
+    @JvmStatic
+    fun changePasswordWithResult(
+        context: Context,
+        currentPassword: CharArray,
+        newPassword: CharArray
+    ): VaultOperationResult {
         val appCtx = context.applicationContext
         require(newPassword.size >= 8) { "New password must be at least 8 characters" }
-        val oldKey = masterKey ?: return false
-        if (!verifyPassword(appCtx, currentPassword)) {
-            return false
+        val verifyRes = verifyPasswordWithResult(appCtx, currentPassword)
+        if (verifyRes != VaultOperationResult.SUCCESS) {
+            return verifyRes
         }
-        // Ensure latest plaintext state is persisted into envelopes first
-        try {
-            syncRcloneConfToVault(appCtx)
-            if (!syncTasksToVault(appCtx)) {
-                return false
-            }
-            syncPrefsToVault(appCtx)
-        } catch (e: Exception) {
-            FLog.e(TAG, "changePassword: pre-rekey sync failed", e)
-            return false
+        val metaSnapshot = synchronized(this) {
+            if (!isVaultEnabled(appCtx) || masterKey == null) return VaultOperationResult.ERROR
+            readMeta(appCtx) ?: return VaultOperationResult.ERROR
         }
-
         if (!kdfInFlight.compareAndSet(false, true)) {
-            return false
+            return VaultOperationResult.BUSY
         }
         val newSalt = VaultCrypto.generateSalt(VaultCrypto.SALT_LENGTH_BYTES)
         val params = VaultCrypto.KdfParams()
         val newKey = try {
             VaultCrypto.deriveKey(newPassword, newSalt, params)
         } catch (_: OutOfMemoryError) {
-            return false
+            return VaultOperationResult.OUT_OF_MEMORY
+        } catch (e: Exception) {
+            FLog.e(TAG, "changePassword: key derivation failed", e)
+            return VaultOperationResult.ERROR
         } finally {
             kdfInFlight.set(false)
         }
-        val stagedPairs = mutableListOf<Pair<File, File>>()
-
-        return try {
-            val dir = vaultDir(appCtx)
-            val secretsPlain = VaultCrypto.decrypt(secretsFile(appCtx).readBytes(), oldKey, AAD_SECRETS)
-            val stagedSecrets = File(dir, "$SECRETS_FILE.rekey")
-            try {
-                VaultCrypto.writeAtomic(stagedSecrets, VaultCrypto.encrypt(secretsPlain, newKey, AAD_SECRETS))
-            } finally {
-                VaultCrypto.zero(secretsPlain)
+        return synchronized(this) {
+            val oldKey = masterKey ?: run {
+                VaultCrypto.zero(newKey)
+                return@synchronized VaultOperationResult.ERROR
             }
-            stagedPairs.add(stagedSecrets to secretsFile(appCtx))
-
-            stageReencryptIfPresent(tasksFile(appCtx), oldKey, newKey, AAD_TASKS, stagedPairs)
-            stageReencryptIfPresent(prefsFile(appCtx), oldKey, newKey, AAD_PREFS, stagedPairs)
-            stageReencryptIfPresent(rcloneConfEncFile(appCtx), oldKey, newKey, AAD_RCLONE_CONF, stagedPairs)
-
-            val meta = JSONObject().apply {
-                put("version", VaultCrypto.VAULT_FORMAT_VERSION)
-                put("kdf", "argon2id")
-                put("memoryKiB", params.memoryKiB)
-                put("iterations", params.iterations)
-                put("parallelism", params.parallelism)
-                put("saltHex", VaultCrypto.bytesToHex(newSalt))
+            val latestMeta = readMeta(appCtx) ?: run {
+                VaultCrypto.zero(newKey)
+                return@synchronized VaultOperationResult.ERROR
             }
-            val stagedMeta = File(dir, "$META_FILE.rekey")
-            VaultCrypto.writeAtomic(stagedMeta, meta.toString().toByteArray(StandardCharsets.UTF_8))
-            stagedPairs.add(stagedMeta to metaFile(appCtx))
-
-            // All new envelopes are encrypted and fsynced on disk; back up old files and write
-            // a rollback journal before swapping so any crash mid-swap recovers cleanly on next launch.
-            val swapped = mutableListOf<Pair<File, File>>()
-            val journal = rekeyJournalFile(appCtx)
+            if (!latestMeta.first.contentEquals(metaSnapshot.first)) {
+                VaultCrypto.zero(newKey)
+                return@synchronized VaultOperationResult.BUSY
+            }
+            // Ensure latest plaintext state is persisted into envelopes first
             try {
-                for ((_, target) in stagedPairs) {
-                    val backup = File(dir, "${target.name}.old")
-                    if (target.exists()) {
-                        VaultCrypto.writeAtomic(backup, target.readBytes())
-                        swapped.add(backup to target)
-                    }
+                syncRcloneConfToVault(appCtx)
+                if (!syncTasksToVault(appCtx)) {
+                    VaultCrypto.zero(newKey)
+                    return@synchronized VaultOperationResult.SYNC_FAILED
                 }
-                VaultCrypto.writeAtomic(journal, "SWAPPING".toByteArray(StandardCharsets.UTF_8))
-                for ((staged, target) in stagedPairs) {
-                    VaultCrypto.writeAtomic(target, staged.readBytes())
+                syncPrefsToVault(appCtx)
+            } catch (e: Exception) {
+                FLog.e(TAG, "changePassword: pre-rekey sync failed", e)
+                VaultCrypto.zero(newKey)
+                return@synchronized VaultOperationResult.SYNC_FAILED
+            }
+
+            val stagedPairs = mutableListOf<Pair<File, File>>()
+            try {
+                val dir = vaultDir(appCtx)
+                val secretsPlain = VaultCrypto.decrypt(readBoundedBytes(secretsFile(appCtx)), oldKey, AAD_SECRETS)
+                val stagedSecrets = File(dir, "$SECRETS_FILE.rekey")
+                try {
+                    VaultCrypto.writeAtomic(stagedSecrets, VaultCrypto.encrypt(secretsPlain, newKey, AAD_SECRETS))
+                } finally {
+                    VaultCrypto.zero(secretsPlain)
                 }
-                // Commit point: all targets (including meta.json) now hold the new key; clear journal first.
-                VaultCrypto.secureDelete(journal)
-                for ((staged, _) in stagedPairs) {
-                    VaultCrypto.secureDelete(staged)
+                stagedPairs.add(stagedSecrets to secretsFile(appCtx))
+
+                stageReencryptIfPresent(tasksFile(appCtx), oldKey, newKey, AAD_TASKS, stagedPairs)
+                stageReencryptIfPresent(prefsFile(appCtx), oldKey, newKey, AAD_PREFS, stagedPairs)
+                stageReencryptIfPresent(rcloneConfEncFile(appCtx), oldKey, newKey, AAD_RCLONE_CONF, stagedPairs)
+
+                val meta = JSONObject().apply {
+                    put("version", VaultCrypto.VAULT_FORMAT_VERSION)
+                    put("kdf", "argon2id")
+                    put("memoryKiB", params.memoryKiB)
+                    put("iterations", params.iterations)
+                    put("parallelism", params.parallelism)
+                    put("saltHex", VaultCrypto.bytesToHex(newSalt))
                 }
-                for ((backup, _) in swapped) {
-                    VaultCrypto.secureDelete(backup)
-                }
-            } catch (swapErr: Throwable) {
-                var allRestored = true
-                for ((backup, target) in swapped) {
-                    if (backup.exists()) {
-                        try {
-                            VaultCrypto.writeAtomic(target, backup.readBytes())
-                            VaultCrypto.secureDelete(backup)
-                        } catch (restoreErr: Throwable) {
-                            allRestored = false
-                            FLog.e(TAG, "changePassword: failed to restore backup %s", restoreErr, backup.name)
+                val stagedMeta = File(dir, "$META_FILE.rekey")
+                VaultCrypto.writeAtomic(stagedMeta, meta.toString().toByteArray(StandardCharsets.UTF_8))
+                stagedPairs.add(stagedMeta to metaFile(appCtx))
+
+                // All new envelopes are encrypted and fsynced on disk; back up old files and write
+                // a rollback journal before swapping so any crash mid-swap recovers cleanly on next launch.
+                val swapped = mutableListOf<Pair<File, File>>()
+                val journal = rekeyJournalFile(appCtx)
+                try {
+                    for ((_, target) in stagedPairs) {
+                        val backup = File(dir, "${target.name}.old")
+                        if (target.exists()) {
+                            VaultCrypto.writeAtomic(backup, target.readBytes())
+                            swapped.add(backup to target)
                         }
                     }
-                }
-                if (allRestored) {
+                    VaultCrypto.writeAtomic(journal, "SWAPPING".toByteArray(StandardCharsets.UTF_8))
+                    for ((staged, target) in stagedPairs) {
+                        VaultCrypto.writeAtomic(target, staged.readBytes())
+                    }
+                    // Commit point: all targets (including meta.json) now hold the new key; clear journal first.
                     VaultCrypto.secureDelete(journal)
+                    for ((staged, _) in stagedPairs) {
+                        VaultCrypto.secureDelete(staged)
+                    }
+                    for ((backup, _) in swapped) {
+                        VaultCrypto.secureDelete(backup)
+                    }
+                } catch (swapErr: Throwable) {
+                    var allRestored = true
+                    for ((backup, target) in swapped) {
+                        if (backup.exists()) {
+                            try {
+                                VaultCrypto.writeAtomic(target, backup.readBytes())
+                                VaultCrypto.secureDelete(backup)
+                            } catch (restoreErr: Throwable) {
+                                allRestored = false
+                                FLog.e(TAG, "changePassword: failed to restore backup %s", restoreErr, backup.name)
+                            }
+                        }
+                    }
+                    if (allRestored) {
+                        VaultCrypto.secureDelete(journal)
+                    }
+                    throw swapErr
                 }
-                throw swapErr
-            }
 
-            // Vault key & salt rotated — invalidate any previously enrolled biometric key blob.
-            BiometricVaultHelper.clearBiometricData(appCtx)
-            VaultCrypto.zero(masterKey)
-            masterKey = newKey
-            resetBackoff(appCtx)
-            true
-        } catch (_: Throwable) {
-            for ((staged, _) in stagedPairs) {
-                if (staged.exists()) {
-                    VaultCrypto.secureDelete(staged)
+                // Vault key & salt rotated — invalidate any previously enrolled biometric key blob.
+                BiometricVaultHelper.clearBiometricData(appCtx)
+                VaultCrypto.zero(masterKey)
+                masterKey = newKey
+                resetBackoff(appCtx)
+                VaultOperationResult.SUCCESS
+            } catch (_: OutOfMemoryError) {
+                for ((staged, _) in stagedPairs) {
+                    if (staged.exists()) VaultCrypto.secureDelete(staged)
                 }
+                VaultCrypto.zero(newKey)
+                VaultOperationResult.OUT_OF_MEMORY
+            } catch (e: Exception) {
+                FLog.e(TAG, "changePassword failed", e)
+                for ((staged, _) in stagedPairs) {
+                    if (staged.exists()) VaultCrypto.secureDelete(staged)
+                }
+                VaultCrypto.zero(newKey)
+                VaultOperationResult.ERROR
             }
-            VaultCrypto.zero(newKey)
-            false
         }
     }
 
@@ -1126,89 +1250,118 @@ object VaultManager {
      * Disables the password vault after verifying [currentPassword], restoring plaintext storage.
      */
     @JvmStatic
-    @Synchronized
-    fun disableVault(context: Context, currentPassword: CharArray): Boolean {
+    fun disableVault(context: Context, currentPassword: CharArray): Boolean =
+        disableVaultWithResult(context, currentPassword) == VaultOperationResult.SUCCESS
+
+    @JvmStatic
+    fun disableVaultWithResult(context: Context, currentPassword: CharArray): VaultOperationResult {
         val appCtx = context.applicationContext
-        val key = masterKey ?: return false
-        if (!verifyPassword(appCtx, currentPassword)) {
-            return false
+        val verifyRes = verifyPasswordWithResult(appCtx, currentPassword)
+        if (verifyRes != VaultOperationResult.SUCCESS) {
+            return verifyRes
         }
-        return try {
-            // Ensure current unlocked state is preserved before deleting vault files
-            val confEnc = rcloneConfEncFile(appCtx)
-            if (confEnc.exists() && !rcloneConfFile(appCtx).exists()) {
-                val confBytes = VaultCrypto.decrypt(confEnc.readBytes(), key, AAD_RCLONE_CONF)
-                try {
-                    VaultCrypto.writeAtomic(rcloneConfFile(appCtx), confBytes)
-                } finally {
-                    VaultCrypto.zero(confBytes)
+        return synchronized(this) {
+            val key = masterKey ?: return@synchronized VaultOperationResult.ERROR
+            try {
+                // Ensure current unlocked state is preserved before deleting vault files
+                val confEnc = rcloneConfEncFile(appCtx)
+                if (confEnc.exists() && !rcloneConfFile(appCtx).exists()) {
+                    val confBytes = VaultCrypto.decrypt(readBoundedBytes(confEnc), key, AAD_RCLONE_CONF)
+                    try {
+                        VaultCrypto.writeAtomic(rcloneConfFile(appCtx), confBytes)
+                    } finally {
+                        VaultCrypto.zero(confBytes)
+                    }
                 }
+                BiometricVaultHelper.clearBiometricData(appCtx)
+                // Delete vault_meta.json FIRST so a partial failure never leaves the vault marked enabled
+                // with missing encrypted envelopes.
+                val meta = metaFile(appCtx)
+                if (meta.exists()) {
+                    VaultCrypto.secureDelete(meta)
+                }
+                vaultDir(appCtx).listFiles()?.forEach { VaultCrypto.secureDelete(it) }
+                vaultDir(appCtx).delete()
+                val stillEnabled = metaFile(appCtx).exists() && secretsFile(appCtx).exists()
+                cachedVaultEnabled = stillEnabled
+                if (stillEnabled) {
+                    return@synchronized VaultOperationResult.ERROR
+                }
+                VaultCrypto.zero(masterKey)
+                masterKey = null
+                pendingLock = false
+                isLocking = false
+                setLastLockSyncFailed(appCtx, false)
+                sessionGeneration.incrementAndGet()
+                ca.pkay.rcloneexplorer.Rclone.invalidateConfigCache()
+                resetBackoff(appCtx)
+                VaultOperationResult.SUCCESS
+            } catch (_: OutOfMemoryError) {
+                VaultOperationResult.OUT_OF_MEMORY
+            } catch (e: Exception) {
+                FLog.e(TAG, "disableVault failed", e)
+                VaultOperationResult.ERROR
             }
-            BiometricVaultHelper.clearBiometricData(appCtx)
-            // Delete vault_meta.json FIRST so a partial failure never leaves the vault marked enabled
-            // with missing encrypted envelopes.
-            val meta = metaFile(appCtx)
-            if (meta.exists()) {
-                VaultCrypto.secureDelete(meta)
-            }
-            vaultDir(appCtx).listFiles()?.forEach { VaultCrypto.secureDelete(it) }
-            vaultDir(appCtx).delete()
-            val stillEnabled = metaFile(appCtx).exists() && secretsFile(appCtx).exists()
-            cachedVaultEnabled = stillEnabled
-            if (stillEnabled) {
-                return false
-            }
-            VaultCrypto.zero(masterKey)
-            masterKey = null
-            ca.pkay.rcloneexplorer.Rclone.invalidateConfigCache()
-            resetBackoff(appCtx)
-            true
-        } catch (_: Exception) {
-            false
         }
     }
 
     @JvmStatic
-    fun verifyPassword(context: Context, password: CharArray): Boolean {
+    fun verifyPassword(context: Context, password: CharArray): Boolean =
+        verifyPasswordWithResult(context, password) == VaultOperationResult.SUCCESS
+
+    @JvmStatic
+    fun verifyPasswordWithResult(context: Context, password: CharArray): VaultOperationResult {
         val appCtx = context.applicationContext
         val meta = synchronized(this) {
-            if (!isVaultEnabled(appCtx)) return false
+            if (!isVaultEnabled(appCtx)) return VaultOperationResult.ERROR
             ensureBackoffLoaded(appCtx)
             if (isBackoffActive(appCtx)) {
-                return false
+                return VaultOperationResult.BACKOFF
             }
-            readMeta(appCtx) ?: return false
+            readMeta(appCtx) ?: return VaultOperationResult.ERROR
         }
         if (!kdfInFlight.compareAndSet(false, true)) {
-            return false
+            return VaultOperationResult.BUSY
         }
         val candidate = try {
             VaultCrypto.deriveKey(password, meta.first, meta.second)
         } catch (_: OutOfMemoryError) {
-            return false
+            return VaultOperationResult.OUT_OF_MEMORY
+        } catch (e: Exception) {
+            FLog.e(TAG, "verifyPassword failed during key derivation", e)
+            return VaultOperationResult.ERROR
         } finally {
             kdfInFlight.set(false)
         }
         return synchronized(this) {
             try {
-                if (!isVaultEnabled(appCtx)) return@synchronized false
-                val latestMeta = readMeta(appCtx) ?: return@synchronized false
+                if (!isVaultEnabled(appCtx)) return@synchronized VaultOperationResult.ERROR
+                val latestMeta = readMeta(appCtx) ?: return@synchronized VaultOperationResult.ERROR
                 if (!latestMeta.first.contentEquals(meta.first)) {
-                    return@synchronized false
+                    return@synchronized VaultOperationResult.BUSY
                 }
-                val plain = VaultCrypto.decrypt(secretsFile(appCtx).readBytes(), candidate, AAD_SECRETS)
+                val plain = VaultCrypto.decrypt(readBoundedBytes(secretsFile(appCtx)), candidate, AAD_SECRETS)
                 val json = JSONObject(String(plain, StandardCharsets.UTF_8))
                 VaultCrypto.zero(plain)
                 val ok = json.optString("magic") == VERIFY_MAGIC
                 if (ok) {
                     resetBackoff(appCtx)
+                    VaultOperationResult.SUCCESS
                 } else {
                     recordFailedAttempt(appCtx)
+                    VaultOperationResult.WRONG_PASSWORD
                 }
-                ok
-            } catch (_: Exception) {
+            } catch (_: javax.crypto.AEADBadTagException) {
                 recordFailedAttempt(appCtx)
-                false
+                VaultOperationResult.WRONG_PASSWORD
+            } catch (_: SecurityException) {
+                recordFailedAttempt(appCtx)
+                VaultOperationResult.WRONG_PASSWORD
+            } catch (_: OutOfMemoryError) {
+                VaultOperationResult.OUT_OF_MEMORY
+            } catch (e: Exception) {
+                FLog.e(TAG, "verifyPassword failed", e)
+                VaultOperationResult.ERROR
             } finally {
                 VaultCrypto.zero(candidate)
             }
@@ -1273,8 +1426,31 @@ object VaultManager {
 
     private fun extractStringSetJson(prefs: android.content.SharedPreferences, key: String): org.json.JSONArray {
         val arr = org.json.JSONArray()
-        prefs.getStringSet(key, emptySet())?.forEach { arr.put(it) }
+        val raw = prefs.all[key]
+        if (raw is Set<*>) {
+            raw.forEach { if (it is String) arr.put(it) }
+        }
         return arr
+    }
+
+    private fun restoreAppShortcutsAsync(appCtx: Context) {
+        val gen = sessionGeneration.get()
+        Thread({
+            try {
+                if (isLocked(appCtx) || sessionGeneration.get() != gen) return@Thread
+                val prefs = PreferenceManager.getDefaultSharedPreferences(appCtx)
+                val savedIds = prefs.getStringSet(appCtx.getString(R.string.shared_preferences_app_shortcuts), emptySet()).orEmpty()
+                if (savedIds.isEmpty()) return@Thread
+                val remotes = ca.pkay.rcloneexplorer.Rclone(appCtx).getRemotes()
+                val matched = remotes.filter {
+                    savedIds.contains(ca.pkay.rcloneexplorer.AppShortcutsHelper.getUniqueIdFromString(it.name))
+                }.toMutableList()
+                if (!isLocked(appCtx) && sessionGeneration.get() == gen && matched.isNotEmpty()) {
+                    ca.pkay.rcloneexplorer.AppShortcutsHelper.populateAppShortcuts(appCtx, matched)
+                }
+            } catch (_: Exception) {
+            }
+        }, "vault-restore-shortcuts").apply { isDaemon = true }.start()
     }
 
     private fun restoreStringSet(
@@ -1295,12 +1471,17 @@ object VaultManager {
 
     private fun extractSensitivePrefs(context: Context): JSONObject {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-        val prefixKeyRoot = context.getString(R.string.pref_key_renamed_remote_prefix)
+        val prefixKeyRoot = context.getString(R.string.pref_key_renamed_remote_prefix, "")
         val renamedPrefixes = JSONObject()
         for ((k, v) in prefs.all) {
             if (k.startsWith(prefixKeyRoot) && v is String) {
                 renamedPrefixes.put(k, v)
             }
+        }
+        val accessibleLocations = when (val raw = prefs.all[context.getString(R.string.pref_key_accessible_storage_locations)]) {
+            is String -> raw
+            is Set<*> -> raw.filterIsInstance<String>().joinToString("|")
+            else -> ""
         }
         return JSONObject().apply {
             put("proxyUser", prefs.getString(context.getString(R.string.pref_key_proxy_username), "") ?: "")
@@ -1316,7 +1497,7 @@ object VaultManager {
             put("drawerPinnedRemotes", extractStringSetJson(prefs, context.getString(R.string.shared_preferences_drawer_pinned_remotes)))
             put("hiddenRemotes", extractStringSetJson(prefs, context.getString(R.string.shared_preferences_hidden_remotes)))
             put("localAliasRemotes", extractStringSetJson(prefs, context.getString(R.string.pref_key_local_alias_remotes)))
-            put("accessibleStorageLocations", extractStringSetJson(prefs, context.getString(R.string.pref_key_accessible_storage_locations)))
+            put("accessibleStorageLocations", accessibleLocations)
             put("appShortcuts", extractStringSetJson(prefs, context.getString(R.string.shared_preferences_app_shortcuts)))
         }
     }
@@ -1354,14 +1535,25 @@ object VaultManager {
         restoreStringSet(editor, json, "drawerPinnedRemotes", context.getString(R.string.shared_preferences_drawer_pinned_remotes))
         restoreStringSet(editor, json, "hiddenRemotes", context.getString(R.string.shared_preferences_hidden_remotes))
         restoreStringSet(editor, json, "localAliasRemotes", context.getString(R.string.pref_key_local_alias_remotes))
-        restoreStringSet(editor, json, "accessibleStorageLocations", context.getString(R.string.pref_key_accessible_storage_locations))
+        if (json.has("accessibleStorageLocations") && !json.isNull("accessibleStorageLocations")) {
+            val rawLoc = json.opt("accessibleStorageLocations")
+            val locStr = when (rawLoc) {
+                is String -> rawLoc
+                is org.json.JSONArray -> (0 until rawLoc.length())
+                    .map { rawLoc.optString(it, "") }
+                    .filter { it.isNotEmpty() }
+                    .joinToString("|")
+                else -> ""
+            }
+            editor.putString(context.getString(R.string.pref_key_accessible_storage_locations), locStr)
+        }
         restoreStringSet(editor, json, "appShortcuts", context.getString(R.string.shared_preferences_app_shortcuts))
         editor.commit()
     }
 
     private fun clearSensitivePrefs(context: Context) {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-        val prefixKeyRoot = context.getString(R.string.pref_key_renamed_remote_prefix)
+        val prefixKeyRoot = context.getString(R.string.pref_key_renamed_remote_prefix, "")
         val editor = prefs.edit()
             .remove(context.getString(R.string.pref_key_proxy_username))
             .remove(context.getString(R.string.pref_key_proxy_password))
@@ -1402,7 +1594,7 @@ object VaultManager {
             val piFlags = (if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
                 android.app.PendingIntent.FLAG_IMMUTABLE
             } else 0) or android.app.PendingIntent.FLAG_UPDATE_CURRENT
-            val pi = android.app.PendingIntent.getActivity(context, 49101, intent, piFlags)
+            val pi = android.app.PendingIntent.getActivity(context, LOCK_SYNC_NOTIFICATION_ID, intent, piFlags)
             val notification = androidx.core.app.NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_stat_syncubus)
                 .setContentTitle(context.getString(R.string.vault_unlock_title))
@@ -1412,7 +1604,7 @@ object VaultManager {
                 .setContentIntent(pi)
                 .setAutoCancel(true)
                 .build()
-            ca.pkay.rcloneexplorer.util.NotificationUtils.createNotification(context, 49101, notification)
+            ca.pkay.rcloneexplorer.util.NotificationUtils.createNotification(context, LOCK_SYNC_NOTIFICATION_ID, notification)
         } catch (_: Exception) {
         }
     }

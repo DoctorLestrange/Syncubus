@@ -176,9 +176,15 @@ class VaultUnlockActivity : AppCompatActivity() {
             }
         }
 
-        // Prevent bypassing the lock screen via the Back button
+        // Prevent bypassing the lock screen via the Back button; go Home cleanly without
+        // looping against secondary activities.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                val homeIntent = android.content.Intent(android.content.Intent.ACTION_MAIN).apply {
+                    addCategory(android.content.Intent.CATEGORY_HOME)
+                    flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                startActivity(homeIntent)
                 finishAffinity()
             }
         })
@@ -214,7 +220,7 @@ class VaultUnlockActivity : AppCompatActivity() {
         val appCtx = applicationContext
         executor.execute {
             val active = VaultManager.isBiometricUnlockActive(appCtx)
-            val canAutoPrompt = autoPromptIfActive && active && VaultManager.getRemainingBackoffSeconds() == 0
+            val canAutoPrompt = autoPromptIfActive && active && VaultManager.getRemainingBackoffSeconds(appCtx) == 0
             runOnUiThread {
                 if (isFinishing || isDestroyed || !::biometricButton.isInitialized) {
                     return@runOnUiThread
@@ -231,7 +237,7 @@ class VaultUnlockActivity : AppCompatActivity() {
         if (isFinishing || isDestroyed || isBusy || isBiometricPromptShowing || executor.isShutdown) {
             return
         }
-        val waitSec = VaultManager.getRemainingBackoffSeconds()
+        val waitSec = VaultManager.getRemainingBackoffSeconds(this)
         if (waitSec > 0) {
             showError(getString(R.string.vault_backoff_wait, waitSec))
             return
@@ -298,7 +304,7 @@ class VaultUnlockActivity : AppCompatActivity() {
                 when (unlockResult) {
                     VaultManager.BiometricUnlockResult.SUCCESS -> finish()
                     VaultManager.BiometricUnlockResult.BACKOFF -> {
-                        val backoff = VaultManager.getRemainingBackoffSeconds()
+                        val backoff = VaultManager.getRemainingBackoffSeconds(this)
                         showError(getString(R.string.vault_backoff_wait, maxOf(1, backoff)))
                         passwordInput.requestFocus()
                     }
@@ -320,7 +326,7 @@ class VaultUnlockActivity : AppCompatActivity() {
         if (isBusy || isBiometricPromptShowing || executor.isShutdown) {
             return
         }
-        val waitSec = VaultManager.getRemainingBackoffSeconds()
+        val waitSec = VaultManager.getRemainingBackoffSeconds(this)
         if (waitSec > 0) {
             showError(getString(R.string.vault_backoff_wait, waitSec))
             return
@@ -357,14 +363,18 @@ class VaultUnlockActivity : AppCompatActivity() {
                         showError(getString(R.string.vault_unlock_oom))
                         passwordInput.requestFocus()
                     }
+                    VaultManager.UnlockResult.BUSY -> {
+                        showError(getString(R.string.vault_operation_busy))
+                        passwordInput.requestFocus()
+                    }
                     VaultManager.UnlockResult.BACKOFF -> {
-                        val backoff = VaultManager.getRemainingBackoffSeconds()
+                        val backoff = VaultManager.getRemainingBackoffSeconds(this)
                         showError(getString(R.string.vault_backoff_wait, maxOf(1, backoff)))
                         passwordInput.requestFocus()
                     }
                     VaultManager.UnlockResult.WRONG_PASSWORD,
                     VaultManager.UnlockResult.ERROR -> {
-                        val backoff = VaultManager.getRemainingBackoffSeconds()
+                        val backoff = VaultManager.getRemainingBackoffSeconds(this)
                         val msg = if (backoff > 1) {
                             getString(R.string.vault_backoff_wait, backoff)
                         } else {

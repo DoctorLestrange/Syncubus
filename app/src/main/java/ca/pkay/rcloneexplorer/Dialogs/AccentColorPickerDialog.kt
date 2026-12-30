@@ -35,7 +35,7 @@ class AccentColorPickerDialog : DialogFragment() {
         )
         val isDark = ThemeEngine.isDarkTheme(hostContext)
 
-        val view = LayoutInflater.from(hostContext).inflate(R.layout.dialog_accent_picker, null)
+        val view = layoutInflater.inflate(R.layout.dialog_accent_picker, null)
         val grid = view.findViewById<RecyclerView>(R.id.accent_swatch_grid)
         grid.layoutManager = GridLayoutManager(hostContext, 3)
         grid.adapter = SwatchAdapter(

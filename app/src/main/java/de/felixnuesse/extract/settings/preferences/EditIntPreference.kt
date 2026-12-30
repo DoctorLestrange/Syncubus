@@ -7,6 +7,14 @@ import androidx.preference.EditTextPreference
 import java.lang.NumberFormatException
 
 class EditIntPreference(context: Context, attrs: AttributeSet): EditTextPreference(context, attrs) {
+    override fun setText(text: String?) {
+        val trimmed = text?.trim()
+        if (!trimmed.isNullOrEmpty() && trimmed.toIntOrNull() == null) {
+            return
+        }
+        super.setText(trimmed)
+    }
+
     override fun persistString(value: String?): Boolean {
         val parsed = value?.trim()?.toIntOrNull() ?: return false
         return persistInt(parsed)

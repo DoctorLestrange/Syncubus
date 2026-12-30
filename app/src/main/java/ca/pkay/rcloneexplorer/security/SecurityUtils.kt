@@ -19,13 +19,16 @@ object SecurityUtils {
     private val ALLOWED_PROXY_PROTOCOLS = setOf("http", "https", "socks5", "socks5h")
 
     private val REDACT_AUTH_HEADER = Regex(
-        "(?i)(Authorization|Proxy-Authorization|Cookie|Set-Cookie)\\s*[:=]\\s*[^\\r\\n]+"
+        "(?i)([\"']?(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie)[\"']?)\\s*[:=]\\s*[^\\r\\n]+"
     )
     private val REDACT_BEARER = Regex("(?i)(Bearer\\s+)[A-Za-z0-9._~+/=-]+")
     private val REDACT_KV = Regex(
-        "(?i)\\b(token|access_token|refresh_token|client_secret|password|pass|rc-pass|secret|sig|x-amz-signature|state|code)\\s*([=:])\\s*([^\\s&,;\"']+)"
+        "(?i)([\"']?\\b(?:token|access_token|refresh_token|client_secret|password|pass|rc-pass|secret|sig|x-amz-signature|state|code)[\"']?)\\s*([=:])\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s&,;\"']+)"
     )
-    private val REDACT_URL_USERINFO = Regex("(https?|socks5h?|ftp|webdav)://[^/\\s@]+@", RegexOption.IGNORE_CASE)
+    private val REDACT_URL_USERINFO = Regex(
+        "(https?|socks5h?|sftp|ftps?|webdavs?)://[^/\\s]+@",
+        RegexOption.IGNORE_CASE
+    )
 
     /**
      * Validates rclone remote names to prevent CLI flag injection (leading '-'),
@@ -94,11 +97,25 @@ object SecurityUtils {
     fun isValidProxyHost(host: String?): Boolean {
         if (host.isNullOrBlank()) return false
         if (host.length > 255) return false
-        return host.none { ch ->
-            ch.isWhitespace() ||
-                ch.code < 0x20 ||
-                ch == '@' || ch == '/' || ch == '?' || ch == '#' || ch == '\\'
+        if (host.any { ch ->
+                ch.isWhitespace() ||
+                    ch.code < 0x20 || ch.code == 0x7F ||
+                    ch == '@' || ch == '/' || ch == '?' || ch == '#' || ch == '\\'
+            }
+        ) {
+            return false
         }
+        val hasOpen = host.contains('[')
+        val hasClose = host.contains(']')
+        if (hasOpen || hasClose) {
+            if (!(host.startsWith('[') && host.endsWith(']') && host.indexOf('[', 1) == -1 && host.indexOf(']') == host.length - 1)) {
+                return false
+            }
+            return host.length > 2
+        }
+        // Reject unbracketed host:port (colons are only valid inside bracketed IPv6 literals).
+        if (host.contains(':')) return false
+        return true
     }
 
     @JvmStatic

@@ -40,7 +40,8 @@ object VaultCrypto {
     const val MAX_PARALLELISM = 8
 
     private val ENVELOPE_MAGIC = byteArrayOf('S'.code.toByte(), 'V'.code.toByte(), '0'.code.toByte(), '1'.code.toByte())
-    private val BACKUP_MAGIC = byteArrayOf('S'.code.toByte(), 'B'.code.toByte(), 'K'.code.toByte(), '1'.code.toByte())
+    private val BACKUP_MAGIC_V1 = byteArrayOf('S'.code.toByte(), 'B'.code.toByte(), 'K'.code.toByte(), '1'.code.toByte())
+    private val BACKUP_MAGIC_V2 = byteArrayOf('S'.code.toByte(), 'B'.code.toByte(), 'K'.code.toByte(), '2'.code.toByte())
     private const val BACKUP_HEADER_LENGTH = 4 + 4 + 4 + 4 + SALT_LENGTH_BYTES // magic + mem + iter + par + salt
 
     private val secureRandom = SecureRandom()
@@ -116,28 +117,42 @@ object VaultCrypto {
      * Throws [javax.crypto.AEADBadTagException] if the key, IV, ciphertext, or AAD is wrong/tampered.
      */
     fun decrypt(envelope: ByteArray, key: ByteArray, aad: String): ByteArray {
+        return decryptSlice(envelope, 0, envelope.size, key, aad)
+    }
+
+    private fun decryptSlice(
+        buffer: ByteArray,
+        offset: Int,
+        length: Int,
+        key: ByteArray,
+        aad: String
+    ): ByteArray {
         require(key.size == KEY_LENGTH_BYTES) { "Key must be 32 bytes (256 bits)" }
         val headerSize = ENVELOPE_MAGIC.size + GCM_IV_LENGTH_BYTES
         val minSize = headerSize + (GCM_TAG_LENGTH_BITS / 8)
-        require(envelope.size >= minSize) { "Encrypted payload is truncated or invalid" }
+        require(length >= minSize && offset >= 0 && offset + length <= buffer.size) {
+            "Encrypted payload is truncated or invalid"
+        }
         for (i in ENVELOPE_MAGIC.indices) {
-            if (envelope[i] != ENVELOPE_MAGIC[i]) {
+            if (buffer[offset + i] != ENVELOPE_MAGIC[i]) {
                 throw SecurityException("Invalid vault envelope magic header")
             }
         }
-        val iv = Arrays.copyOfRange(envelope, ENVELOPE_MAGIC.size, headerSize)
-        val ciphertext = Arrays.copyOfRange(envelope, headerSize, envelope.size)
-
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            SecretKeySpec(key, "AES"),
+            GCMParameterSpec(GCM_TAG_LENGTH_BITS, buffer, offset + ENVELOPE_MAGIC.size, GCM_IV_LENGTH_BYTES)
+        )
         cipher.updateAAD(aad.toByteArray(StandardCharsets.UTF_8))
-        return cipher.doFinal(ciphertext)
+        return cipher.doFinal(buffer, offset + headerSize, length - headerSize)
     }
 
     /**
      * Self-contained encrypted backup format (for exporting/importing encrypted backups):
-     * "SBK1" (4) || memoryKiB (4) || iterations (4) || parallelism (4) || salt (64) || AES-GCM envelope
-     * The entire header is authenticated inside the AES-GCM AAD so KDF parameters cannot be tampered.
+     * - "SBK2" (new): "SBK2" (4) || memoryKiB (4) || iterations (4) || parallelism (4) || salt (64) || AES-GCM envelope
+     *   The entire header is authenticated inside the AES-GCM AAD so KDF parameters cannot be tampered.
+     * - "SBK1" (legacy v0.4.3): accepted on decrypt with plain [aad] for backward compatibility.
      */
     fun encryptWithPassword(
         plaintext: ByteArray,
@@ -149,7 +164,7 @@ object VaultCrypto {
         val key = deriveKey(password, salt, params)
         return try {
             val header = ByteBuffer.allocate(BACKUP_HEADER_LENGTH)
-            header.put(BACKUP_MAGIC)
+            header.put(BACKUP_MAGIC_V2)
             header.putInt(params.memoryKiB)
             header.putInt(params.iterations)
             header.putInt(params.parallelism)
@@ -160,19 +175,23 @@ object VaultCrypto {
             val out = ByteArray(headerBytes.size + envelope.size)
             System.arraycopy(headerBytes, 0, out, 0, headerBytes.size)
             System.arraycopy(envelope, 0, out, headerBytes.size, envelope.size)
+            zero(envelope)
             out
         } finally {
             zero(key)
         }
     }
 
-    fun isEncryptedBackup(data: ByteArray): Boolean {
-        if (data.size < BACKUP_MAGIC.size) return false
-        for (i in BACKUP_MAGIC.indices) {
-            if (data[i] != BACKUP_MAGIC[i]) return false
+    private fun hasMagic(data: ByteArray, magic: ByteArray): Boolean {
+        if (data.size < magic.size) return false
+        for (i in magic.indices) {
+            if (data[i] != magic[i]) return false
         }
         return true
     }
+
+    fun isEncryptedBackup(data: ByteArray): Boolean =
+        hasMagic(data, BACKUP_MAGIC_V2) || hasMagic(data, BACKUP_MAGIC_V1)
 
     fun decryptWithPassword(
         backup: ByteArray,
@@ -180,7 +199,9 @@ object VaultCrypto {
         aad: String = "syncubus.backup.v1"
     ): ByteArray {
         require(backup.size > BACKUP_HEADER_LENGTH) { "Encrypted backup is truncated or invalid" }
-        require(isEncryptedBackup(backup)) { "Not a Syncubus encrypted backup" }
+        val isV2 = hasMagic(backup, BACKUP_MAGIC_V2)
+        val isV1 = !isV2 && hasMagic(backup, BACKUP_MAGIC_V1)
+        require(isV2 || isV1) { "Not a Syncubus encrypted backup" }
         val headerBytes = Arrays.copyOfRange(backup, 0, BACKUP_HEADER_LENGTH)
         val buffer = ByteBuffer.wrap(headerBytes)
         val magic = ByteArray(4)
@@ -192,12 +213,11 @@ object VaultCrypto {
         )
         val salt = ByteArray(SALT_LENGTH_BYTES)
         buffer.get(salt)
-        val envelope = Arrays.copyOfRange(backup, BACKUP_HEADER_LENGTH, backup.size)
 
         val key = deriveKey(password, salt, params)
         return try {
-            val boundAad = "$aad:${bytesToHex(headerBytes)}"
-            decrypt(envelope, key, boundAad)
+            val effectiveAad = if (isV2) "$aad:${bytesToHex(headerBytes)}" else aad
+            decryptSlice(backup, BACKUP_HEADER_LENGTH, backup.size - BACKUP_HEADER_LENGTH, key, effectiveAad)
         } finally {
             zero(key)
         }

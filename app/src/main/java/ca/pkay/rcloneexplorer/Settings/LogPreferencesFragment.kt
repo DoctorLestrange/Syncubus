@@ -39,8 +39,9 @@ class LogPreferencesFragment : PreferenceFragmentCompat() {
         val ctx = context ?: return
         Toast.makeText(ctx, "Syncubus: Stopping everything", Toast.LENGTH_LONG).show()
         Thread({
+            var process: java.lang.Process? = null
             try {
-                val process = Runtime.getRuntime().exec("ps")
+                process = Runtime.getRuntime().exec("ps")
                 val errDrainer = Thread {
                     try {
                         process.errorStream.use { s ->
@@ -77,6 +78,8 @@ class LogPreferencesFragment : PreferenceFragmentCompat() {
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
                 FLog.e(tag(), "Error executing shell commands", e)
+            } finally {
+                process?.destroy()
             }
         }, "syncubus-sigquit").start()
     }
