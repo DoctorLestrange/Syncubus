@@ -293,7 +293,7 @@
     <string name="pref_saf_vcp_local_pretend_enable">Declare as local provider</string>
     <string name="pref_saf_vcp_local_pretend_summary">Allows some apps such as Google Docs to access files</string>
     <string name="pref_saf_vcp_grant_all_enable">Allow all apps to access your remotes</string>
-    <string name="pref_saf_vcp_grant_all_summary">WARNING: Allowing any app to access your remotes could result in unauthorized access to your data.</string>
+    <string name="pref_saf_vcp_grant_all_summary">WARNING: Grants read-only access to all apps requesting your remotes, which could expose your data.</string>
     <string name="saf_uri_permission_added">Storage Added</string>
     <string name="saf_uri_permission_cancelled">Permission Cancelled</string>
     <string name="saf_uri_permission_error">Cannot access storage due to invalid permission</string>
@@ -629,7 +629,7 @@
     <string name="pref_proxy_user">Username</string>
     <string name="pref_proxy_password">Password</string>
     <string name="intro_update_checks_title">Update Notifications</string>
-    <string name="intro_update_checks_description">If you want to recieve updates, you can enable the switch below! We will notify if an update is available, and you can then choose to apply it.</string>
+    <string name="intro_update_checks_description">If you want to receive updates, you can enable the switch below! We will notify if an update is available, and you can then choose to apply it.</string>
 
     <!-- Search -->
     <string name="search_recursive">Recursive</string>
@@ -872,4 +872,10 @@
     <string name="serve_dlna_no_auth_warning">DLNA does not support authentication. Anyone on the local network can view served files.</string>
     <string name="serve_remote_access_warning">Remote access serves unencrypted traffic on your local network. Use a strong username and password.</string>
     <string name="notification_private_content">Background operation in progress</string>
+    <string name="vault_operation_busy">Another security check is already in progress. Please try again.</string>
+    <string name="serve_auth_both_required">Enter both a username and password, or leave both empty.</string>
+    <string name="serve_remote_auth_required">A username and password are required when remote access is enabled.</string>
+    <string name="shortcut_external_blocked">Blocked: enable \"Allow external task triggers\" in Security &amp; Vault settings, or recreate this shortcut.</string>
+    <string name="config_exported_success">Backup exported successfully</string>
+    <string name="error_invalid_name">Invalid name</string>
 </resources>

@@ -169,7 +169,7 @@ tasks.register('checkoutRclone', Exec) {
         def versionOut = providers.exec {
             commandLine 'go', 'version'
         }.standardOutput.asText.get()
-        if (versionOut.contains(GO_REQ_VERSION)) {
+        if (versionOut =~ /go${java.util.regex.Pattern.quote(GO_REQ_VERSION)}(\s|$)/) {
             println "You are running the required go version."
         } else {
             throw new GradleException("Required Go version is ${GO_REQ_VERSION}, but found: ${versionOut.trim()}")

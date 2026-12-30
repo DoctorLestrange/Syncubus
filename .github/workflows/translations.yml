@@ -43,7 +43,9 @@ jobs:
           DELIM="EOF_$(od -An -tx1 -N12 /dev/urandom | tr -d ' \n')"
           {
             echo "files<<${DELIM}"
-            printf '%s\n' "${CHANGEDFILES[@]}"
+            if [ "${#CHANGEDFILES[@]}" -gt 0 ]; then
+              printf '%s\n' "${CHANGEDFILES[@]}"
+            fi
             echo "${DELIM}"
           } >> "$GITHUB_OUTPUT"
         shell: bash
@@ -83,16 +85,18 @@ jobs:
         shell: bash
       - uses: fabasoad/translation-action@v1
         id: google-translate
+        if: steps.prep.outputs.TRANSLATIONS != ''
         with:
           provider: google
           lang: auto-en
           source: ${{ steps.prep.outputs.TRANSLATIONS }}
       - name: Print the result
+        if: steps.prep.outputs.TRANSLATIONS != ''
         env:
           TRANSLATED_TEXT: ${{ steps.google-translate.outputs.text }}
         run: |
           printf '%s\n' "$TRANSLATED_TEXT" | sed 's/ ; /\n/g' > translated_texts.txt
-          ./scripts/checkProfanity.py translated_texts.txt
+          python3 ./scripts/checkProfanity.py translated_texts.txt
         shell: bash
       - name: Upload Raw Translations
         uses: actions/upload-artifact@v4

@@ -100,7 +100,7 @@ class AppUpdateNotification(private var mContext: Context) {
             .setAutoCancel(true)
 
         if (PermissionManager(mContext).grantedNotifications()) {
-            NotificationManagerCompat.from(mContext).notify(NOTIFICATION_ID_FAILED, builder.build())
+            NotificationManagerCompat.from(mContext).notify(NOTIFICATION_ID_READY, builder.build())
         }
     }
 

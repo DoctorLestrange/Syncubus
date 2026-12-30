@@ -330,14 +330,18 @@ class UpdateDownloadWorker(
             @Suppress("DEPRECATION")
             PackageManager.GET_SIGNATURES
         }
-        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
-            ?: throw SecurityException("Downloaded file is not a valid Android APK")
+        val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+        } ?: throw SecurityException("Downloaded file is not a valid Android APK")
         if (archiveInfo.packageName != BuildConfig.APPLICATION_ID) {
             throw SecurityException("APK package mismatch: ${archiveInfo.packageName}")
         }
         val archiveVersionName = archiveInfo.versionName?.removePrefix("v")?.removePrefix("V")
-        if (!archiveVersionName.isNullOrBlank() && archiveVersionName != expectedVersion) {
-            throw SecurityException("APK versionName mismatch ($archiveVersionName != $expectedVersion)")
+        if (archiveVersionName.isNullOrBlank() || archiveVersionName != expectedVersion) {
+            throw SecurityException("APK versionName missing or mismatch ($archiveVersionName != $expectedVersion)")
         }
         val installedInfo = pm.getPackageInfo(BuildConfig.APPLICATION_ID, flags)
         val archiveVersionCode = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(archiveInfo)

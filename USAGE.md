@@ -222,10 +222,10 @@ Under **Settings → General**:
 
 You can back up and restore your configuration from **Settings**:
 
-- **Export:** Saves your remotes, tasks, and triggers into a backup archive.
-- **Import:** Restores from a previously exported `.zip` backup or a standalone `rclone.conf`.
+- **Export:** Saves your remotes, tasks, and triggers as a password-encrypted **`.sbk`** backup (recommended, Argon2id + AES-256-GCM) or an unencrypted `.zip` archive (not recommended).
+- **Import:** Restores from a previously exported `.sbk` encrypted backup, plaintext `.zip` backup, or standalone `rclone.conf`.
 
-> **Note:** Automatic password-prompted encryption for exported `.zip` backups is planned for a future update. Until then, if you export a backup while using the Password Vault, store the exported file inside an encrypted container or password manager.
+> **Security note:** Unencrypted `.zip` backups store cloud credentials and tokens in plaintext. External plaintext `.zip` imports disable imported triggers and require explicit review of sensitive preferences; authenticated `.sbk` backups restore your full configuration.
 
 ---
 
@@ -238,13 +238,15 @@ You can back up and restore your configuration from **Settings**:
   - Toggle diagnostic logging when troubleshooting bugs.
   - **Send SIGQUIT** button to dump rclone goroutine diagnostics if a process ever appears hung.
 
-> **Privacy note:** Syncubus redacts sensitive environment variables when writing debug logs, but always review logs before sharing them publicly on GitHub issues.
+> **Privacy note:** Redacted logs are stored inside internal app storage (`files/logs`) and securely wiped whenever the Password Vault locks. Syncubus also redacts credentials, tokens, and URL userinfo in logs, and hides non-system overlays on sensitive screens on Android 12+, but always review logs before sharing them publicly.
 
 ---
 
 ## Automation via Intents
 
 Trigger any saved Syncubus task from **Tasker**, **MacroDroid**, **Automate**, or **ADB**:
+
+> **Prerequisite:** External triggers are **disabled by default**. Enable **Settings → Security & Vault → Allow external task triggers** first. (Pinned home-screen shortcuts created inside Syncubus work while unlocked even with this toggle off.)
 
 1. Create your task in Syncubus.
 2. Open the task's **three-dot menu** and copy its **Task ID**.

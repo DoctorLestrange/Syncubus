@@ -57,10 +57,16 @@ android {
             ]
             if (project.findProperty('allowUnsigned') == 'true') {
                 // Explicitly requested unsigned build (e.g., CI unprivileged build job before separate signing).
-            } else if (signingConfigs.release.storeFile?.exists()) {
+            } else if (signingConfigs.release.storeFile?.exists() &&
+                signingConfigs.release.storePassword &&
+                signingConfigs.release.keyPassword
+            ) {
                 signingConfig signingConfigs.release
-            } else if (gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }) {
-                throw new GradleException('Release keystore not found. Set SYNCUBUS_KEYSTORE/SYNCUBUS_KEY_ALIAS/SYNCUBUS_STORE_PASSWORD/SYNCUBUS_KEY_PASSWORD or pass -PallowUnsigned=true.')
+            } else if (gradle.startParameter.taskNames.any {
+                def t = it.toLowerCase()
+                t.contains('release') && (t.contains('assemble') || t.contains('bundle') || t.contains('package'))
+            }) {
+                throw new GradleException('Release keystore or passwords missing. Set SYNCUBUS_KEYSTORE/SYNCUBUS_KEY_ALIAS/SYNCUBUS_STORE_PASSWORD/SYNCUBUS_KEY_PASSWORD or pass -PallowUnsigned=true.')
             }
         }
     }

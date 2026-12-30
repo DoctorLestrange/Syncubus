@@ -109,12 +109,16 @@ class UpdateWorker(private var mContext: Context, workerParams: WorkerParameters
                 }
             }
 
+            val resolvedApkUrl = abiApkUrl ?: universalApkUrl
+            if (checksumsUrl == null || resolvedApkUrl == null) {
+                return null
+            }
             return ReleaseInfo(
                 version = cleanVersion,
                 tagName = rawTag,
                 releaseNotes = notes,
                 apkName = abiApkName ?: universalApkName,
-                apkUrl = abiApkUrl ?: universalApkUrl,
+                apkUrl = resolvedApkUrl,
                 checksumsUrl = checksumsUrl
             )
         }
@@ -277,7 +281,7 @@ class UpdateWorker(private var mContext: Context, workerParams: WorkerParameters
             Result.failure()
         } catch (e: IOException) {
             Log.e(tag(), "Network error checking for updates: ${e.message}")
-            Result.retry()
+            if (runAttemptCount < 3) Result.retry() else Result.failure()
         } catch (e: Exception) {
             Log.e(tag(), "Unexpected error during update check", e)
             Result.failure()

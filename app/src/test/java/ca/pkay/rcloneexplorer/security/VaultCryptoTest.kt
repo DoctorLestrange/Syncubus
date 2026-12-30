@@ -72,9 +72,30 @@ class VaultCryptoTest {
         val payload = "backup-zip-bytes".toByteArray()
         val pass = "BackupVaultPass#99".toCharArray()
         val backup = VaultCrypto.encryptWithPassword(payload, pass, params = testParams)
+        assertEquals('2'.code.toByte(), backup[3])
         // Flip a byte inside the KDF salt header region (bytes 16..79); GCM AAD binding must reject it.
         backup[20] = (backup[20].toInt() xor 0x01).toByte()
         VaultCrypto.decryptWithPassword(backup, pass)
+    }
+
+    @Test
+    fun legacySbk1BackupStillDecrypts() {
+        val payload = "v043-backup-zip".toByteArray()
+        val pass = "LegacyPass#43".toCharArray()
+        val salt = VaultCrypto.generateSalt(64)
+        val key = VaultCrypto.deriveKey(pass, salt, testParams)
+        val envelope = VaultCrypto.encrypt(payload, key, "syncubus.backup.v1")
+        VaultCrypto.zero(key)
+        val header = java.nio.ByteBuffer.allocate(4 + 4 + 4 + 4 + 64)
+            .put("SBK1".toByteArray(Charsets.US_ASCII))
+            .putInt(testParams.memoryKiB)
+            .putInt(testParams.iterations)
+            .putInt(testParams.parallelism)
+            .put(salt)
+            .array()
+        val legacyBackup = header + envelope
+        assertTrue(VaultCrypto.isEncryptedBackup(legacyBackup))
+        assertArrayEquals(payload, VaultCrypto.decryptWithPassword(legacyBackup, pass))
     }
 
     @Test

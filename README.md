@@ -120,7 +120,7 @@ You can trigger any configured Syncubus task from automation apps like Tasker, M
 | **Extra (`Int` or `Long`)** | `task` = `<taskId>` |
 | **Extra (`Boolean`, optional)** | `notification` = `true` / `false` *(ignored; not currently read by `SyncService`)* |
 
-> **Vault note:** If the Password Vault is locked when a scheduled trigger or `START_TASK` intent fires, Syncubus skips the run (scheduled triggers display a *"Vault locked"* notification) until you unlock the app.
+> **Security note:** External task triggers are **disabled by default**. Enable **Settings → Security & Vault → Allow external task triggers** to allow Tasker/ADB intents. If the Password Vault is locked when a scheduled trigger or `START_TASK` intent fires, Syncubus skips the run (scheduled triggers display a *"Vault locked"* notification) until you unlock the app. App windows also hide non-system overlays (`HIDE_OVERLAY_WINDOWS`) on Android 12+ on sensitive screens.
 
 ---
 
