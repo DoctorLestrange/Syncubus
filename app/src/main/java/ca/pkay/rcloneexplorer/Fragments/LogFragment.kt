@@ -10,8 +10,10 @@ import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.LogRecyclerViewAdapter
+import ca.pkay.rcloneexplorer.ui.TopRowActions
 import ca.pkay.rcloneexplorer.util.SyncLog
 import com.google.android.material.chip.ChipGroup
 import org.json.JSONObject
@@ -38,6 +40,7 @@ class LogFragment : Fragment() {
     ): View? {
         val view = inflater.inflate(R.layout.fragment_logs, container, false)
         fragmentView = view
+        TopRowActions.bind(view, activity as? MainActivity)
         emptyState = view.findViewById(R.id.logs_empty_state)
         val recyclerView = view.findViewById<RecyclerView>(R.id.log_list)
         recyclerView.setHasFixedSize(true)

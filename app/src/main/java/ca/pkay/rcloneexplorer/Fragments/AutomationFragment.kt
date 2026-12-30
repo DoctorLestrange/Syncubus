@@ -7,7 +7,9 @@ import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import androidx.viewpager2.adapter.FragmentStateAdapter
 import androidx.viewpager2.widget.ViewPager2
+import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.ui.TopRowActions
 import com.google.android.material.tabs.TabLayout
 import com.google.android.material.tabs.TabLayoutMediator
 
@@ -28,6 +30,8 @@ class AutomationFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         activity?.setTitle(R.string.automation)
+
+        TopRowActions.bind(view, activity as? MainActivity)
 
         val tabs = view.findViewById<TabLayout>(R.id.automation_tabs)
         val pager = view.findViewById<ViewPager2>(R.id.automation_pager)

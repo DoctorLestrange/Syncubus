@@ -727,10 +727,6 @@
     <string name="pref_accent_color_title">Accent color</string>
     <string name="pref_accent_picker_title">Choose accent color</string>
     <string name="pref_accent_reset">Reset to default</string>
-    <string name="theme_preview_label">Live preview</string>
-    <string name="theme_preview_mode_material_you">Material You · %1$s</string>
-    <string name="theme_preview_mode_accent">%1$s · %2$s</string>
-    <string name="theme_preview_auto_suffix">Auto (%1$s)</string>
     <string name="accent_slate_teal">Slate Teal</string>
     <string name="accent_ocean_blue">Ocean Blue</string>
     <string name="accent_emerald">Emerald</string>
@@ -831,4 +827,5 @@
     <string name="about_credit_old_maintainer_label" translatable="false">Felix Nüsse</string>
     <string name="about_credit_rcx_maintainer_label" translatable="false">x0b</string>
     <string name="about_credit_author_label" translatable="false">Patryk Kaczmarkiewicz</string>
+    <string name="more_options">More options</string>
 </resources>

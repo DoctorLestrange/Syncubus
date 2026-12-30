@@ -33,6 +33,7 @@ import ca.pkay.rcloneexplorer.RecyclerViewAdapters.RemotesRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfig
 import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.ui.ActionBottomSheet
+import ca.pkay.rcloneexplorer.ui.TopRowActions
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FavoritesRepository
 import ca.pkay.rcloneexplorer.util.PermissionManager
@@ -57,8 +58,6 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val ctx = context ?: return
-        @Suppress("DEPRECATION")
-        setHasOptionsMenu(true)
         rclone = Rclone(ctx)
         remotes = filterRemotes(ctx)
     }
@@ -77,6 +76,20 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
 
         val view = inflater.inflate(R.layout.fragment_remotes_list, container, false)
         val ctx = view.context
+
+        TopRowActions.bind(
+            root = view,
+            activity = activity as? MainActivity,
+            extraMenuRes = R.menu.remote_fragment_menu,
+            onExtraSelected = { item ->
+                if (item.itemId == R.id.action_hidden_remotes) {
+                    showHiddenRemotesDialog()
+                    true
+                } else {
+                    false
+                }
+            }
+        )
 
         view.findViewById<View>(R.id.remotes_search_bar)?.setOnClickListener {
             startActivity(Intent(ctx, GlobalSearchActivity::class.java))
@@ -166,6 +179,19 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
 
     private fun getSpecialView(inflater: LayoutInflater, wrongAbi: Boolean): View {
         val view = inflater.inflate(R.layout.empty_state_config_file, null, false)
+        TopRowActions.bind(
+            root = view,
+            activity = activity as? MainActivity,
+            extraMenuRes = if (wrongAbi) null else R.menu.remote_fragment_menu,
+            onExtraSelected = { item ->
+                if (item.itemId == R.id.action_hidden_remotes) {
+                    showHiddenRemotesDialog()
+                    true
+                } else {
+                    false
+                }
+            }
+        )
         if (wrongAbi) {
             view.findViewById<View>(R.id.fab_empty_config).visibility = View.GONE
             view.findViewById<Button>(R.id.empty_state_btn).visibility = View.GONE

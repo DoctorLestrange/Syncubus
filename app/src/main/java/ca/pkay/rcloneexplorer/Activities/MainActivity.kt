@@ -92,6 +92,8 @@ class MainActivity : AppCompatActivity(),
     private var searchButtonView: View? = null
     private var searchBarView: View? = null
     private var breadcrumbViewRef: View? = null
+    private var toolbarView: View? = null
+    private var searchToolbarView: View? = null
     private var navDivider: View? = null
     private var isPhoneBottomNav = false
     private var isProgrammaticNavSelection = false
@@ -138,6 +140,8 @@ class MainActivity : AppCompatActivity(),
         searchButtonView = findViewById(R.id.searchButton)
         searchBarView = findViewById(R.id.search_bar)
         breadcrumbViewRef = findViewById(R.id.breadcrumb_view)
+        toolbarView = toolbar
+        searchToolbarView = findViewById(R.id.search_toolbar)
         navBar?.setOnItemSelectedListener { item ->
             if (isProgrammaticNavSelection) return@setOnItemSelectedListener true
             when (item.itemId) {
@@ -227,11 +231,13 @@ class MainActivity : AppCompatActivity(),
         }
         lastChromeState = newState
         val showSubpageBack = inExplorer || inPermission
+        toolbarView?.visibility = if (showSubpageBack) View.VISIBLE else View.GONE
         supportActionBar?.setDisplayHomeAsUpEnabled(showSubpageBack)
         if (!inExplorer) {
             searchButtonView?.visibility = View.GONE
             searchBarView?.visibility = View.GONE
             breadcrumbViewRef?.visibility = View.GONE
+            searchToolbarView?.visibility = View.GONE
         }
         setBottomNavVisible(!showSubpageBack, animate = false)
         invalidateOptionsMenu()
@@ -516,11 +522,28 @@ class MainActivity : AppCompatActivity(),
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        if (fragment is FileExplorerFragment || fragment is PermissionFragment) {
-            return false
+        // Top-level tabs place Settings and overflow actions inline beside their topmost row control.
+        return false
+    }
+
+    fun handleCommonMenuAction(itemId: Int): Boolean = when (itemId) {
+        R.id.action_settings -> {
+            openSettings()
+            true
         }
-        menuInflater.inflate(R.menu.main_top_menu, menu)
-        return true
+        R.id.action_import_config -> {
+            startConfigImportFlow()
+            true
+        }
+        R.id.action_export_config -> {
+            startConfigExportFlow()
+            true
+        }
+        R.id.action_about -> {
+            openAbout()
+            true
+        }
+        else -> false
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
@@ -533,23 +556,7 @@ class MainActivity : AppCompatActivity(),
                     super.onOptionsItemSelected(item)
                 }
             }
-            R.id.action_settings -> {
-                openSettings()
-                true
-            }
-            R.id.action_import_config -> {
-                startConfigImportFlow()
-                true
-            }
-            R.id.action_export_config -> {
-                startConfigExportFlow()
-                true
-            }
-            R.id.action_about -> {
-                openAbout()
-                true
-            }
-            else -> super.onOptionsItemSelected(item)
+            else -> if (handleCommonMenuAction(item.itemId)) true else super.onOptionsItemSelected(item)
         }
     }
 

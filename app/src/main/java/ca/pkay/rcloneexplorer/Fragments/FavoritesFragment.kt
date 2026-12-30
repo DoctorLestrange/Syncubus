@@ -39,6 +39,7 @@ import ca.pkay.rcloneexplorer.security.VaultManager
 import ca.pkay.rcloneexplorer.util.FavoritesRepository
 import ca.pkay.rcloneexplorer.util.RemoteFileActions
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
+import ca.pkay.rcloneexplorer.ui.TopRowActions
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
@@ -107,8 +108,6 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        @Suppress("DEPRECATION")
-        setHasOptionsMenu(true)
         if (!isHidden) {
             activity?.setTitle(R.string.favorites)
         }
@@ -149,6 +148,37 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
         savedInstanceState: Bundle?
     ): View {
         val view = inflater.inflate(R.layout.fragment_favorites, container, false)
+        TopRowActions.bind(
+            root = view,
+            activity = activity as? MainActivity,
+            extraMenuRes = R.menu.favorites_menu,
+            onPrepareExtra = { menu ->
+                menu.findItem(R.id.action_favorites_cleanup)?.isVisible =
+                    remotesLoadSucceeded && unavailableCount > 0
+                menu.findItem(R.id.action_favorites_clear)?.isVisible = allEntries.isNotEmpty()
+            },
+            onExtraSelected = { item ->
+                when (item.itemId) {
+                    R.id.action_favorites_sort -> {
+                        showSortDialog()
+                        true
+                    }
+                    R.id.action_favorites_refresh -> {
+                        loadFavorites()
+                        true
+                    }
+                    R.id.action_favorites_cleanup -> {
+                        confirmRemoveUnavailable()
+                        true
+                    }
+                    R.id.action_favorites_clear -> {
+                        confirmClearAll()
+                        true
+                    }
+                    else -> false
+                }
+            }
+        )
         searchInput = view.findViewById(R.id.favorites_search_input)
         clearButton = view.findViewById(R.id.favorites_search_clear)
         typeChipGroup = view.findViewById(R.id.favorites_type_chips)

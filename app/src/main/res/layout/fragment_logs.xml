@@ -7,40 +7,59 @@
     android:orientation="vertical"
     tools:context=".Fragments.LogFragment">
 
-    <com.google.android.material.chip.ChipGroup
-        android:id="@+id/logs_filter_chips"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingStart="16dp"
-        android:paddingTop="4dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="4dp"
-        app:selectionRequired="true"
-        app:singleLine="true"
-        app:singleSelection="true">
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="6dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="4dp">
 
-        <com.google.android.material.chip.Chip
-            android:id="@+id/logs_chip_all"
-            style="@style/Widget.Material3.Chip.Filter"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:checked="true"
-            android:text="@string/logs_filter_all" />
+        <include layout="@layout/include_top_row_actions" />
 
-        <com.google.android.material.chip.Chip
-            android:id="@+id/logs_chip_errors"
-            style="@style/Widget.Material3.Chip.Filter"
-            android:layout_width="wrap_content"
+        <HorizontalScrollView
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:text="@string/logs_filter_errors" />
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:scrollbars="none">
 
-        <com.google.android.material.chip.Chip
-            android:id="@+id/logs_chip_info"
-            style="@style/Widget.Material3.Chip.Filter"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/logs_filter_info" />
-    </com.google.android.material.chip.ChipGroup>
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/logs_filter_chips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingStart="2dp"
+                android:paddingEnd="4dp"
+                app:selectionRequired="true"
+                app:singleLine="true"
+                app:singleSelection="true">
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/logs_chip_all"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="@string/logs_filter_all" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/logs_chip_errors"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/logs_filter_errors" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/logs_chip_info"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/logs_filter_info" />
+            </com.google.android.material.chip.ChipGroup>
+        </HorizontalScrollView>
+    </LinearLayout>
 
     <FrameLayout
         android:layout_width="match_parent"
