@@ -130,7 +130,9 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
             srcStream.use { stream ->
             val rawName = dstUri.lastPathSegment ?: throw FileAccessError()
             val dstName = Uri.decode(rawName).trimEnd('/').substringAfterLast('/').substringAfterLast(':')
-            if (dstName.isEmpty()) throw FileAccessError()
+            if (dstName.isEmpty() || dstName == "." || dstName == ".." || dstName.contains('\u0000') || dstName.contains('\\')) {
+                throw FileAccessError()
+            }
             val mimeType = srcFile.type ?: "application/octet-stream"
             createFile(dstUri, dstName, mimeType, stream, srcFile.length())
         }
@@ -161,20 +163,28 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
         val srcFile = treeWalk(item, false) ?: throw ItemNotFoundException()
         val rawName = target.lastPathSegment ?: throw FileAccessError()
         val newName = Uri.decode(rawName).trimEnd('/').substringAfterLast('/').substringAfterLast(':')
-        if (newName.isEmpty() || !srcFile.renameTo(newName)) {
+        if (newName.isEmpty() || newName == "." || newName == ".." || newName.contains('\u0000') ||
+            newName.contains('\\') || !srcFile.renameTo(newName)
+        ) {
             throw FileAccessError()
         }
     }
 
     private fun normalizeDocId(uri: Uri): String? {
         val decodedPath = Uri.decode(uri.path ?: return null)
+        if (decodedPath.contains('\u0000') || decodedPath.contains('\\')) return null
         val docMarker = decodedPath.indexOf("/document/")
         if (docMarker >= 0) {
-            return decodedPath.substring(docMarker + "/document/".length)
+            // Reject duplicate /document/ or nested /tree/ markers to avoid cross-root confusion.
+            val rest = decodedPath.substring(docMarker + "/document/".length)
+            if (rest.contains("/document/") || rest.contains("/tree/")) return null
+            return rest
         }
         val treeMarker = decodedPath.indexOf("/tree/")
         if (treeMarker >= 0) {
-            return decodedPath.substring(treeMarker + "/tree/".length)
+            val rest = decodedPath.substring(treeMarker + "/tree/".length)
+            if (rest.contains("/tree/")) return null
+            return rest
         }
         return decodedPath.trimStart('/')
     }
@@ -226,7 +236,11 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
                 targetDocId.removePrefix("$matchedRootDocId/")
             else -> targetDocId.substringAfter(':', "")
         }
-        return relative.split('/').filter { it.isNotEmpty() }
+        val segs = relative.split('/').filter { it.isNotEmpty() }
+        if (segs.any { it == "." || it == ".." || it.contains('\u0000') || it.contains('\\') }) {
+            return null
+        }
+        return segs
     }
 
     internal fun treeWalk(uri: Uri, parentDirIfNotExist: Boolean): DocumentFile? {

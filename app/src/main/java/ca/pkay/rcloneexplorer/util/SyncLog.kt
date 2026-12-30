@@ -56,6 +56,7 @@ object SyncLog {
     }
 
     private fun appendLog(c: Context, entry: String) = synchronized(fileLock) {
+        if (ca.pkay.rcloneexplorer.security.VaultManager.isLocked(c)) return@synchronized
         val log = File(c.filesDir.path, "sync.log")
         try {
             if (log.exists() && log.length() > MAX_LOG_BYTES) {
@@ -106,12 +107,18 @@ object SyncLog {
 
     @JvmStatic
     fun log(c: Context, title: String, content: String, type: Int): Long {
+        val safeTitle = ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(
+            if (title.length > 512) title.substring(0, 512) else title
+        )
+        val safeContent = ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(
+            if (content.length > MAX_ENTRY_CHARS) content.substring(0, MAX_ENTRY_CHARS) else content
+        )
         val json = JSONObject()
         val now = System.currentTimeMillis()
         try {
             json.put(TIMESTAMP, now)
-            json.put(CONTENT, if (content.length > MAX_ENTRY_CHARS) content.substring(0, MAX_ENTRY_CHARS) else content)
-            json.put(TITLE, if (title.length > 512) title.substring(0, 512) else title)
+            json.put(CONTENT, safeContent)
+            json.put(TITLE, safeTitle)
             json.put(TYPE, type)
         } catch (_: JSONException) {
         }

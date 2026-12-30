@@ -25,18 +25,35 @@ class SafDAVServer : NanoHTTPD {
     private val respSerializer: XmlResponseSerialization
     private val paths: ProviderPaths
     private var requiredAuthHeader: String? = null
+    private var isLockedCheck: () -> Boolean = { false }
+    private val boundPort: Int
+
+    private val isDebuggable: Boolean
 
     @Deprecated("Use constructor with username and password")
     constructor(port: Int, context: Context) : super(HOSTNAME, port) {
         itemAccess = DocumentsContractAccess(context)
         paths = ProviderPaths(context)
         respSerializer = XmlResponseSerialization()
+        boundPort = port
+        isDebuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
     }
 
-    constructor(port: Int, username: String, password: String, context: Context) : super(HOSTNAME, port) {
+    @JvmOverloads
+    constructor(
+        port: Int,
+        username: String,
+        password: String,
+        context: Context,
+        isLockedCheck: () -> Boolean = { false }
+    ) : super(HOSTNAME, port) {
+        require(password.isNotEmpty()) { "SAF WebDAV password must not be empty" }
         itemAccess = DocumentsContractAccess(context)
         paths = ProviderPaths(context)
         respSerializer = XmlResponseSerialization()
+        boundPort = port
+        isDebuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        this.isLockedCheck = isLockedCheck
         requiredAuthHeader = "Basic " + Base64.encodeToString(
             "$username:$password".toByteArray(StandardCharsets.UTF_8),
             Base64.NO_WRAP
@@ -44,6 +61,12 @@ class SafDAVServer : NanoHTTPD {
     }
 
     override fun serve(session: IHTTPSession): Response? {
+        if (isLockedCheck()) {
+            return forbidden("serve")
+        }
+        if (!isValidHostAndOrigin(session)) {
+            return forbidden("serve")
+        }
         if (!checkAuthorization(session)) {
             Log.e(TAG, "serve: request not (correctly) authenticated")
             return newFixedLengthResponse(Response.Status.UNAUTHORIZED, null, null)
@@ -64,8 +87,29 @@ class SafDAVServer : NanoHTTPD {
         }
     }
 
+    private fun isValidHostAndOrigin(session: IHTTPSession): Boolean {
+        val host = session.headers["host"]?.lowercase()
+        val effectivePort = if (listeningPort > 0) listeningPort else boundPort
+        if (host != null &&
+            host != "127.0.0.1:$effectivePort" &&
+            host != "localhost:$effectivePort" &&
+            host != "127.0.0.1" &&
+            host != "localhost"
+        ) {
+            return false
+        }
+        val origin = session.headers["origin"]?.lowercase()
+        if (origin != null) {
+            val okOrigin = origin == "http://127.0.0.1:$effectivePort" ||
+                origin == "http://localhost:$effectivePort"
+            if (!okOrigin) return false
+        }
+        return true
+    }
+
     private fun checkAuthorization(session: IHTTPSession): Boolean {
-        val required = requiredAuthHeader ?: return true
+        // Fail closed if unauthenticated constructor was used.
+        val required = requiredAuthHeader ?: return false
         val suppliedAuthHeader = session.headers["authorization"] ?: return false
         return java.security.MessageDigest.isEqual(
             required.toByteArray(Charsets.UTF_8),
@@ -73,64 +117,68 @@ class SafDAVServer : NanoHTTPD {
         )
     }
 
+    private fun debugLog(msg: String) {
+        if (isDebuggable) Log.d(TAG, msg)
+    }
+
     private fun badRequest(signature: String): Response {
-        Log.d(TAG, "$signature: 400 Bad Request")
+        debugLog("$signature: 400 Bad Request")
         return newFixedLengthResponse(
             Response.Status.BAD_REQUEST,
             "text/html",
-            "<!doctype html><html><body><h1>BAD REQEST</h1></body></html>"
+            "<!doctype html><html><body><h1>BAD REQUEST</h1></body></html>"
         )
     }
 
     private fun notFound(signature: String): Response {
-        Log.d(TAG, "$signature: 404 Not Found")
+        debugLog("$signature: 404 Not Found")
         return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not Found")
     }
 
     private fun forbidden(signature: String): Response {
-        Log.d(TAG, "$signature: 403 Forbidden")
+        debugLog("$signature: 403 Forbidden")
         return newFixedLengthResponse(Response.Status.FORBIDDEN, "text/plain", "Forbidden")
     }
 
     private fun notAllowed(signature: String): Response {
-        Log.d(TAG, "$signature: 405 Not Allowed")
+        debugLog("$signature: 405 Not Allowed")
         return newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, null, null)
     }
 
     private fun preconditionFailed(signature: String): Response {
-        Log.d(TAG, "$signature: 412 Precondition Failed")
+        debugLog("$signature: 412 Precondition Failed")
         return newFixedLengthResponse(Response.Status.PRECONDITION_FAILED, null, null)
     }
 
     private fun okXml(message: String, signature: String): Response {
-        Log.d(TAG, "$signature: 200 Ok")
+        debugLog("$signature: 200 Ok")
         return newFixedLengthResponse(Response.Status.OK, "text/xml", message)
     }
 
     private fun created(signature: String): Response {
-        Log.d(TAG, "$signature: 201 Created")
+        debugLog("$signature: 201 Created")
         return newFixedLengthResponse(Response.Status.CREATED, null, null)
     }
 
     private fun noContent(signature: String): Response {
-        Log.d(TAG, "$signature: 204 No Content")
+        debugLog("$signature: 204 No Content")
         return newFixedLengthResponse(Response.Status.NO_CONTENT, null, null)
     }
 
     private fun internalError(signature: String): Response {
-        Log.d(TAG, "$signature: 500 Internal Server Error")
+        debugLog("$signature: 500 Internal Server Error")
         return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "Internal Error")
     }
 
     private fun notImplementedResponse(session: IHTTPSession, signature: String): Response {
+        val sensitiveHeaders = setOf("authorization", "proxy-authorization", "cookie", "destination")
         val redactedHeaders = session.headers.mapValues { (k, v) ->
-            if (k.equals("authorization", ignoreCase = true)) "<redacted>" else v
+            if (k.lowercase() in sensitiveHeaders) "<redacted>" else v
         }
         Log.e(
             TAG,
-            "$signature: Request { method ${session.method}, uri: ${session.uri}, headers: $redactedHeaders"
+            "$signature: Request { method ${session.method}, headers: $redactedHeaders }"
         )
-        Log.e(TAG, "$signature: not implemented", Exception("Stack Trace"))
         return newFixedLengthResponse(Response.Status.NOT_IMPLEMENTED, "text/plain", "Not Implemented")
     }
 
@@ -193,7 +241,7 @@ class SafDAVServer : NanoHTTPD {
         val unusedDepth = depth
 
         val path = session.uri
-        Log.d(TAG, "onPropFind: PROPFIND $path")
+        debugLog("onPropFind: PROPFIND $path")
 
         val directory: SafItem = if (path == "/") {
             paths.getSafRootDirectory()
@@ -210,8 +258,10 @@ class SafDAVServer : NanoHTTPD {
             }
         }
         val encodedPath = percentEncodePath(session.uri)
-        val requestUri = if (!encodedPath.contains(SafConstants.SAF_REMOTE_URL)) {
-            SafConstants.SAF_REMOTE_URL + encodedPath.removePrefix("/")
+        val effectivePort = if (listeningPort > 0) listeningPort else boundPort
+        val baseUrl = "http://127.0.0.1:$effectivePort/"
+        val requestUri = if (!encodedPath.startsWith("http://127.0.0.1:") && !encodedPath.contains(SafConstants.SAF_REMOTE_URL)) {
+            baseUrl + encodedPath.removePrefix("/")
         } else {
             encodedPath
         }
@@ -235,7 +285,7 @@ class SafDAVServer : NanoHTTPD {
 
     protected fun onMkCol(session: IHTTPSession): Response {
         val path = session.uri
-        Log.d(TAG, "onMkCol: MKCOL $path")
+        debugLog("onMkCol: MKCOL $path")
         val uri = try {
             paths.getUriByMappedPath(path)
         } catch (e: ItemNotFoundException) {
@@ -261,7 +311,7 @@ class SafDAVServer : NanoHTTPD {
 
     protected fun onDelete(session: IHTTPSession): Response {
         val path = session.uri
-        Log.d(TAG, "onDelete: DELETE $path")
+        debugLog("onDelete: DELETE $path")
         val uri = try {
             paths.getUriByMappedPath(path)
         } catch (e: ItemNotFoundException) {
@@ -285,15 +335,19 @@ class SafDAVServer : NanoHTTPD {
         val mime = rawMime?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() }
             ?: "application/octet-stream"
         val lengthValue = session.headers["content-length"]
+        val hasTransferEncoding = session.headers.containsKey("transfer-encoding")
         val isChunked = session.headers["transfer-encoding"]?.equals("chunked", ignoreCase = true) == true
-        Log.d(TAG, "onPut: PUT $path; $mime; $lengthValue byte (chunked=$isChunked)")
-        val rawInputStream = session.inputStream
-        val inputStream = if (isChunked) ChunkedTransferInputStream(rawInputStream) else rawInputStream
+        // Reject ambiguous CL+TE framing or unsupported Transfer-Encoding values.
+        if (hasTransferEncoding && (!isChunked || lengthValue != null)) {
+            return badRequest("onPut")
+        }
         val length = when {
-            lengthValue != null -> lengthValue.toLongOrNull()?.takeIf { it >= 0L } ?: return badRequest("onPut")
+            lengthValue != null -> lengthValue.toLongOrNull()?.takeIf { it in 0L..MAX_PUT_BYTES } ?: return badRequest("onPut")
             isChunked -> -1L
             else -> return badRequest("onPut")
         }
+        val rawInputStream = session.inputStream
+        val inputStream = if (isChunked) ChunkedTransferInputStream(rawInputStream) else rawInputStream
 
         val uri = try {
             paths.getUriByMappedPath(path)
@@ -344,9 +398,22 @@ class SafDAVServer : NanoHTTPD {
         } catch (e: IllegalArgumentException) {
             return badRequest("onMove")
         }
-        val noOverwrite = session.headers["overwrite"] == "F"
+        val noOverwrite = session.headers["overwrite"]?.equals("F", ignoreCase = true) == true
         val destination = session.headers["destination"] ?: return badRequest("onMove")
-        val dstPath = Uri.parse(destination).path ?: return badRequest("onMove")
+        val dstUri = Uri.parse(destination)
+        val dstScheme = dstUri.scheme?.lowercase()
+        val dstHost = dstUri.host?.lowercase()
+        if (dstScheme != null && dstScheme != "http") {
+            return forbidden("onMove")
+        }
+        if (dstHost != null && dstHost != "127.0.0.1" && dstHost != "localhost") {
+            return forbidden("onMove")
+        }
+        val effectivePort = if (listeningPort > 0) listeningPort else boundPort
+        if (dstUri.port != -1 && dstUri.port != effectivePort) {
+            return forbidden("onMove")
+        }
+        val dstPath = dstUri.path ?: return badRequest("onMove")
         val dst = try {
             paths.getUriByMappedPath(dstPath)
         } catch (e: ItemNotFoundException) {
@@ -358,8 +425,9 @@ class SafDAVServer : NanoHTTPD {
         if (src == dst) {
             return noContent("onMove")
         }
-        val srcPrefix = path.trimEnd('/') + "/"
-        if (dstPath.trimEnd('/').startsWith(srcPrefix)) {
+        val normSrc = path.replace(Regex("/+"), "/").trimEnd('/') + "/"
+        val normDst = dstPath.replace(Regex("/+"), "/").trimEnd('/')
+        if (normDst.startsWith(normSrc)) {
             return forbidden("onMove")
         }
 
@@ -424,6 +492,7 @@ class SafDAVServer : NanoHTTPD {
         private val source: java.io.InputStream
     ) : java.io.InputStream() {
         private var remaining = 0L
+        private var totalBytesRead = 0L
         private var eof = false
 
         private fun readAsciiLine(): String {
@@ -443,13 +512,21 @@ class SafDAVServer : NanoHTTPD {
         private fun nextChunk(): Boolean {
             if (eof) return false
             val line = readAsciiLine().substringBefore(';').trim()
+            if (line.isEmpty() || line.startsWith("+") || !HEX_SIZE_REGEX.matches(line)) {
+                throw java.io.IOException("Invalid chunk size")
+            }
             val size = line.toLongOrNull(16)
-                ?: throw java.io.IOException("Invalid chunk size: $line")
-            if (size < 0L) throw java.io.IOException("Negative chunk size: $size")
+                ?: throw java.io.IOException("Invalid chunk size")
+            if (size < 0L) throw java.io.IOException("Negative chunk size")
             if (size == 0L) {
                 eof = true
-                // Consume optional trailer lines until empty line
+                // Consume optional trailer lines with strict count cap.
+                var trailers = 0
                 while (readAsciiLine().isNotEmpty()) {
+                    trailers++
+                    if (trailers > MAX_TRAILER_LINES) {
+                        throw java.io.IOException("Too many chunk trailer lines")
+                    }
                 }
                 return false
             }
@@ -470,9 +547,16 @@ class SafDAVServer : NanoHTTPD {
             val toRead = minOf(len.toLong(), remaining).toInt()
             val n = source.read(b, off, toRead)
             if (n == -1) throw java.io.EOFException("Unexpected EOF in chunk payload")
+            totalBytesRead += n
+            if (totalBytesRead > MAX_PUT_BYTES) {
+                throw java.io.IOException("Chunked upload exceeded maximum allowed size")
+            }
             remaining -= n
             if (remaining == 0L) {
-                readAsciiLine()
+                val trailer = readAsciiLine()
+                if (trailer.isNotEmpty()) {
+                    throw java.io.IOException("Malformed chunk terminator")
+                }
             }
             return n
         }
@@ -481,5 +565,8 @@ class SafDAVServer : NanoHTTPD {
     companion object {
         private const val TAG = "SafDAVServer"
         private const val HOSTNAME = "127.0.0.1"
+        private const val MAX_PUT_BYTES = 2L * 1024L * 1024L * 1024L // 2 GiB cap
+        private const val MAX_TRAILER_LINES = 64
+        private val HEX_SIZE_REGEX = Regex("^[0-9a-fA-F]+$")
     }
 }

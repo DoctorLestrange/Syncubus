@@ -58,7 +58,7 @@ class ProviderOption {
 
                 return item
             } catch (e: Exception) {
-                Log.e(tag(), data.toString(4))
+                ca.pkay.rcloneexplorer.util.FLog.e(tag(), "Failed to parse provider option JSON", e)
             }
 
             return null

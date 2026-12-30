@@ -30,6 +30,14 @@ class ProviderPaths(private val context: Context) {
         if (requestUri == "/") {
             throw IllegalArgumentException("Cannot resolve root path as a single permission URI")
         }
+        val lowerUri = requestUri.lowercase()
+        if (requestUri.contains('\u0000') || requestUri.contains('\\') || requestUri.contains("//") ||
+            requestUri.any { it.code < 0x20 || it.code == 0x7F } ||
+            lowerUri.contains("/document/") || lowerUri.contains("/tree/") ||
+            lowerUri.contains("%252e") || lowerUri.contains("%252f") || lowerUri.contains("%255c")
+        ) {
+            throw IllegalArgumentException("Disallowed path characters or segments")
+        }
         val segments = requestUri.split('/').filter { it.isNotEmpty() }
         if (segments.any { it == ".." || it == "." }) {
             throw IllegalArgumentException("Path traversal segments are not allowed: $requestUri")
@@ -70,7 +78,9 @@ class ProviderPaths(private val context: Context) {
                 .build()
         }
 
-        Log.v(TAG, "Rewriting URI: $requestUri")
+        if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            Log.v(TAG, "Rewriting URI: $requestUri")
+        }
         var rewritten = requestUri
         var trailingSlashPos = rewritten.lastIndexOf("/")
         val secondSlash = rewritten.indexOf("/", 1)
@@ -92,7 +102,9 @@ class ProviderPaths(private val context: Context) {
                 pathPrefix.startsWith("$permissionPath/") ||
                 (permissionPath.endsWith(":") && pathPrefix.startsWith(permissionPath))
             ) {
-                Log.v(TAG, "Rewrote URI to $pathPrefix")
+                if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                    Log.v(TAG, "Rewrote URI to $pathPrefix")
+                }
                 return Uri.Builder()
                     .scheme("content")
                     .authority(ANDROID_PROVIDER_AUTHORITY)

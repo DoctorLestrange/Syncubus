@@ -105,17 +105,17 @@ object RemoteConfigHelper {
 
     @JvmStatic
     fun enableSaf(context: Context) {
-        val user = SafAccessProvider.getUser(context) ?: "dav"
-        val pass = SafAccessProvider.getPassword(context) ?: ""
+        // Store only the marker URL and placeholder auth in rclone.conf; live ephemeral loopback
+        // port and CSPRNG password are injected per subprocess via RCLONE_CONFIG_LOCAL-SAF_* env vars.
         val options = arrayListOf(
             SafConstants.SAF_REMOTE_NAME,
             "webdav",
             "url",
             SafConstants.SAF_REMOTE_URL,
             "user",
-            user,
+            "dav",
             "pass",
-            pass
+            "ephemeral"
         )
         setupAndWait(context, options)
     }

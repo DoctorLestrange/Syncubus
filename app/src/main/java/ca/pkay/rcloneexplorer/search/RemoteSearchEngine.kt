@@ -62,6 +62,21 @@ class RemoteSearchEngine(private val context: Context) {
         const val DEFAULT_TIMEOUT_SECONDS = 45L
 
         private val jsonFactory = JsonFactory()
+        private val globalActiveProcesses: MutableSet<Process> =
+            java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
+
+        @JvmStatic
+        fun cancelAll() {
+            val snapshot = ArrayList(globalActiveProcesses)
+            for (proc in snapshot) {
+                try {
+                    proc.destroy()
+                } catch (_: Exception) {
+                }
+            }
+            globalActiveProcesses.clear()
+        }
+
         private val watchdogExecutor: ScheduledExecutorService =
             Executors.newSingleThreadScheduledExecutor { r ->
                 Thread(r, "search-watchdog").apply { isDaemon = true }
@@ -216,12 +231,13 @@ class RemoteSearchEngine(private val context: Context) {
         }
 
         synchronized(this) {
-            if (runCancelled.get()) {
+            if (runCancelled.get() || ca.pkay.rcloneexplorer.security.VaultManager.isLocked(context)) {
                 process.destroy()
                 return RemoteSearchOutcome(remote, 0, false, false)
             }
             activeProcesses.add(process)
         }
+        globalActiveProcesses.add(process)
 
         val timedOut = AtomicBoolean(false)
         val watchdogFuture = watchdogExecutor.schedule({
@@ -321,6 +337,9 @@ class RemoteSearchEngine(private val context: Context) {
                                         entryMime = it
                                     }
                                 }
+                                if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(entryPath)) {
+                                    continue
+                                }
                                 val fullPath = if (isRoot) entryPath else "$normalizedBase/$entryPath"
                                 val item = FileItem(
                                     remote,
@@ -375,6 +394,7 @@ class RemoteSearchEngine(private val context: Context) {
             synchronized(this) {
                 activeProcesses.remove(process)
             }
+            globalActiveProcesses.remove(process)
         }
 
         return RemoteSearchOutcome(

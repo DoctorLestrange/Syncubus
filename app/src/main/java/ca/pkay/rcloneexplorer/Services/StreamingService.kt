@@ -68,6 +68,7 @@ class StreamingService : Service() {
         val allowRemoteAccess = intent.getBooleanExtra(ALLOW_REMOTE_ACCESS, false)
         val authenticationUsername = intent.getStringExtra(AUTHENTICATION_USERNAME)
         val authenticationPassword = intent.getStringExtra(AUTHENTICATION_PASSWORD)
+        val baseUrl = intent.getStringExtra(EXTRA_BASE_URL)
 
         val piFlags = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0) or
             PendingIntent.FLAG_UPDATE_CURRENT
@@ -77,16 +78,26 @@ class StreamingService : Service() {
         val cancelIntent = Intent(this, ServeCancelAction::class.java)
         val cancelPendingIntent = PendingIntent.getBroadcast(this, 0, cancelIntent, piFlags)
 
+        val publicVersion = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_streaming)
+            .setContentTitle(getString(R.string.streaming_service_notification_title))
+            .setContentText(getString(R.string.notification_private_content))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_streaming)
             .setContentTitle(getString(R.string.streaming_service_notification_title))
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
             .setContentIntent(pendingIntent)
             .addAction(R.drawable.ic_cancel_download, getString(R.string.cancel), cancelPendingIntent)
 
         if (showNotificationText) {
             if (protocol == SERVE_HTTP) {
-                val uri = Uri.parse("http://127.0.0.1:$port")
+                val safeBase = baseUrl?.takeIf { it.startsWith("/") } ?: ""
+                val uri = Uri.parse("http://127.0.0.1:$port$safeBase")
                 val webPageIntent = Intent(Intent.ACTION_VIEW, uri).apply {
                     this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
                 }
@@ -123,7 +134,7 @@ class StreamingService : Service() {
                 password = authenticationPassword,
                 remote = remote,
                 servePath = servePath,
-                baseUrl = null,
+                baseUrl = baseUrl,
                 optimizeForStreaming = optimizeForStreaming
             )
             if (proc == null) {
@@ -174,8 +185,11 @@ class StreamingService : Service() {
                     val trimmed = errTail.toString().trim()
                     val reason = trimmed.lineSequence().lastOrNull { it.isNotBlank() }
                         ?: "rclone serve exited with code $exit"
-                    FLog.e(TAG, "rclone serve exited (%d): %s", exit, trimmed)
-                    SyncLog.error(applicationContext, "Streaming failed (exit $exit)", if (trimmed.isNotEmpty()) trimmed else reason)
+                    FLog.e(TAG, "rclone serve exited (%d): %s", exit, ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(trimmed))
+                    if (!VaultManager.isLocked(applicationContext)) {
+                        val safeErr = ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(if (trimmed.isNotEmpty()) trimmed else reason)
+                        SyncLog.error(applicationContext, "Streaming failed (exit $exit)", safeErr)
+                    }
                     if (clientSessionId != 0L) {
                         lastFailureRef.set(FailureInfo(clientSessionId, reason))
                     }
@@ -229,6 +243,7 @@ class StreamingService : Service() {
         const val SERVE_PORT = "ca.pkay.rcexplorer.streaming_service.arg4"
         const val EXTRA_OPTIMIZE_STREAMING = "ca.pkay.rcexplorer.streaming_service.optimize"
         const val EXTRA_SESSION_ID = "ca.pkay.rcexplorer.streaming_service.session_id"
+        const val EXTRA_BASE_URL = "ca.pkay.rcexplorer.streaming_service.base_url"
         const val SERVE_PROTOCOL = "ca.pkay.rcexplorer.serve_protocol"
         const val ALLOW_REMOTE_ACCESS = "ca.pkay.rcexplorer.allow_remote_access"
         const val AUTHENTICATION_USERNAME = "ca.pkay.rcexplorer.username"

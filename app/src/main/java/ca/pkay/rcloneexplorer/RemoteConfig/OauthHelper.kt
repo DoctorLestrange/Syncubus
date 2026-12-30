@@ -117,44 +117,72 @@ object OauthHelper {
         oauthProcessToken.acquire(runner)
     }
 
-    private val activeExternalFlows = java.util.concurrent.atomic.AtomicInteger(0)
+    private val activeExternalFlows = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+    private val localFlowSeq = java.util.concurrent.atomic.AtomicInteger(0)
 
-    private fun enterExternalFlow() {
-        activeExternalFlows.incrementAndGet()
-        VaultManager.isExternalFlowActive = true
+    private fun enterExternalFlow(): Int {
+        val id = localFlowSeq.incrementAndGet()
+        activeExternalFlows[id] = VaultManager.beginExternalFlow()
+        return id
     }
 
-    private fun leaveExternalFlow() {
-        if (activeExternalFlows.decrementAndGet() <= 0) {
-            activeExternalFlows.set(0)
-            VaultManager.isExternalFlowActive = false
-        }
+    private fun leaveExternalFlow(flowId: Int) {
+        activeExternalFlows.remove(flowId)?.let { VaultManager.endExternalFlow(it) }
     }
 
     @JvmStatic
     fun cancelPending() {
         oauthProcessToken.forceRelease()
-        activeExternalFlows.set(0)
-        VaultManager.isExternalFlowActive = false
+        val it = activeExternalFlows.entries.iterator()
+        while (it.hasNext()) {
+            val entry = it.next()
+            it.remove()
+            VaultManager.endExternalFlow(entry.value)
+        }
     }
 
     @JvmStatic
     fun extractAuthUrl(line: String): String? {
-        val m1 = authUrlPattern.matcher(line)
+        val trimmed = line.trim()
+        val m1 = authUrlPattern.matcher(trimmed)
         if (m1.find()) {
-            return m1.group(1)
+            val candidate = m1.group(1) ?: return null
+            if (isSafeAuthUrl(candidate)) {
+                return candidate
+            }
         }
-        val m2 = loopbackUrlPattern.matcher(line)
+        val m2 = loopbackUrlPattern.matcher(trimmed)
         if (m2.find()) {
-            return m2.group(1)
+            val candidate = m2.group(1) ?: return null
+            if (isSafeAuthUrl(candidate)) {
+                return candidate
+            }
         }
         return null
+    }
+
+    private fun isSafeAuthUrl(rawUrl: String): Boolean {
+        val uri = try {
+            Uri.parse(rawUrl.trim())
+        } catch (_: Exception) {
+            return false
+        }
+        val scheme = uri.scheme?.lowercase() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        return if (host == "127.0.0.1" || host == "localhost") {
+            (scheme == "http" || scheme == "https") &&
+                (uri.path?.startsWith("/auth") == true) &&
+                !uri.getQueryParameter("state").isNullOrBlank()
+        } else {
+            // Non-loopback auth links must strictly use HTTPS.
+            scheme == "https"
+        }
     }
 
     @JvmStatic
     fun createOptionsWithOauth(options: ArrayList<String>, rclone: Rclone, context: Context): Boolean {
         oauthProcessToken.forceRelease()
-        enterExternalFlow()
+        val flowId = enterExternalFlow()
 
         return try {
             val process = rclone.configCreate(options) ?: return false
@@ -170,12 +198,15 @@ object OauthHelper {
             }
             val ok = process.exitValue() == 0
             if (ok) {
-                Rclone.invalidateConfigCache()
-                VaultManager.syncRcloneConfToVault(context)
+                VaultManager.runIfUnlocked(context) {
+                    Rclone.invalidateConfigCache()
+                    VaultManager.syncRcloneConfToVault(context)
+                    true
+                }
             }
             ok
         } finally {
-            leaveExternalFlow()
+            leaveExternalFlow(flowId)
         }
     }
 
@@ -194,7 +225,7 @@ object OauthHelper {
     ) {
         val appCtx = context.applicationContext
         oauthProcessToken.forceRelease()
-        enterExternalFlow()
+        val flowId = enterExternalFlow()
 
         val process = try {
             rclone.reconnectRemoteOauth(remoteItem, useBrowser, manualToken)
@@ -203,7 +234,7 @@ object OauthHelper {
             null
         }
         if (process == null) {
-            leaveExternalFlow()
+            leaveExternalFlow(flowId)
             callback.onComplete(false, "Could not start rclone reconnect")
             return
         }
@@ -239,7 +270,10 @@ object OauthHelper {
 
         fun handlePrompt(promptBuffer: StringBuilder, lineText: String) {
             synchronized(promptLock) {
-                val lower = promptBuffer.toString().lowercase()
+                // Only inspect the tail of the prompt buffer (last 512 chars) to reduce risk of
+                // spoofed strings echoed earlier in stdout/stderr triggering automated answers.
+                val rawBuf = promptBuffer.toString()
+                val lower = (if (rawBuf.length > 512) rawBuf.substring(rawBuf.length - 512) else rawBuf).lowercase()
                 val lowerLine = lineText.lowercase().trim()
                 // On non-TTY pipes, rclone v1.76.1 suppresses "y/n>" and prints "n) No" or "n) No (default)".
                 val atConfirmPrompt = lowerLine == "n) no" ||
@@ -331,7 +365,12 @@ object OauthHelper {
                                 val line = lineBuf.toString().trim()
                                 lineBuf.setLength(0)
                                 if (line.isNotEmpty()) {
-                                    FLog.d(TAG, "rclone[%s]: %s", if (isStderr) "err" else "out", line)
+                                    FLog.d(
+                                        TAG,
+                                        "rclone[%s]: %s",
+                                        if (isStderr) "err" else "out",
+                                        ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(line)
+                                    )
                                     val isBenignBrowserMsg =
                                         line.contains("go to the following link", ignoreCase = true) ||
                                             line.contains("Failed to open browser automatically", ignoreCase = true) ||
@@ -387,8 +426,11 @@ object OauthHelper {
             stderrThread.join(1000)
             success = process.exitValue() == 0
             if (success) {
-                Rclone.invalidateConfigCache()
-                VaultManager.syncRcloneConfToVault(appCtx)
+                VaultManager.runIfUnlocked(appCtx) {
+                    Rclone.invalidateConfigCache()
+                    VaultManager.syncRcloneConfToVault(appCtx)
+                    true
+                }
             }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -404,7 +446,7 @@ object OauthHelper {
                 stdin.close()
             } catch (_: Exception) {
             }
-            leaveExternalFlow()
+            leaveExternalFlow(flowId)
         }
 
         val errMsg = synchronized(errorLock) {
@@ -493,12 +535,11 @@ object OauthHelper {
     @JvmStatic
     internal fun launchBrowser(context: Context, url: String) {
         val trimmed = url.trim()
-        val uri = Uri.parse(trimmed)
-        val scheme = uri.scheme?.lowercase()
-        if (scheme != "http" && scheme != "https") {
-            FLog.e(TAG, "launchBrowser: refusing unsupported URL scheme %s", scheme ?: "null")
+        if (!isSafeAuthUrl(trimmed)) {
+            FLog.e(TAG, "launchBrowser: refusing unsafe or unsupported OAuth URL")
             return
         }
+        val uri = Uri.parse(trimmed)
 
         mainHandler.post {
             val isActivity = context is Activity && !context.isFinishing && !context.isDestroyed
@@ -546,7 +587,9 @@ object OauthHelper {
         toastResId: Int = R.string.remote_auth_link_copied
     ) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText("rclone auth URL", url))
+        val clip = ClipData.newPlainText("rclone auth URL", url)
+        ca.pkay.rcloneexplorer.security.SecurityUtils.markClipSensitive(clip)
+        clipboard?.setPrimaryClip(clip)
         Toasty.info(context.applicationContext, context.getString(toastResId), Toast.LENGTH_LONG, true).show()
     }
 
@@ -556,7 +599,7 @@ object OauthHelper {
             if (url != null) {
                 launchBrowser(context, url)
             } else {
-                FLog.w(TAG, "onTrigger: could not extract auth URL from buffer: %s", cliBuffer)
+                FLog.w(TAG, "onTrigger: could not extract auth URL from buffer (length=%d)", cliBuffer.length)
             }
         }
 

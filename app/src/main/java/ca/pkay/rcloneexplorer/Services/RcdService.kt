@@ -95,11 +95,20 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
 
         val statusLine = getString(R.string.rcd_service_notification_stats_template, running, finished, failed)
 
+        val publicVersion = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_rclone_logo)
+            .setContentTitle(getString(R.string.rcd_service_notification_running_in_background))
+            .setContentText(getString(R.string.notification_private_content))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_rclone_logo)
             .setContentTitle(getString(R.string.rcd_service_notification_running_in_background))
             .setContentText(statusLine)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
             .setContentIntent(pendingIntent)
             .addAction(
                 R.drawable.ic_cancel_download,

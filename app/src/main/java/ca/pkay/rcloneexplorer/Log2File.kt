@@ -15,8 +15,11 @@ class Log2File(context: Context) {
     private val appContext: Context = context.applicationContext
 
     fun log(message: String) {
+        if (ca.pkay.rcloneexplorer.security.VaultManager.isLocked(appContext)) return
         val timestampMs = System.currentTimeMillis()
+        val redacted = ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(message)
         executor.execute {
+            if (ca.pkay.rcloneexplorer.security.VaultManager.isLocked(appContext)) return@execute
             try {
                 var path = resolveLogDir(appContext)
                 if (!path.exists() && !path.mkdirs()) {
@@ -25,7 +28,7 @@ class Log2File(context: Context) {
                 }
                 val logFile = File(path, "log.txt")
                 clearLogsIfTooBig(logFile)
-                val logMessage = "${dateFormat.format(Date(timestampMs))} - $message\n"
+                val logMessage = "${dateFormat.format(Date(timestampMs))} - $redacted\n"
                 FileOutputStream(logFile, true).use { stream ->
                     stream.write(logMessage.toByteArray(StandardCharsets.UTF_8))
                 }

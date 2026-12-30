@@ -303,7 +303,8 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
         val docMarker = path.indexOf("/document/", 6)
         if (docMarker > 0) {
             val treePart = path.substring(6, docMarker)
-            val docIdRaw = Uri.decode(path.substring(docMarker + "/document/".length))
+            // uri.path is already decoded once; do not decode again to avoid double-encoding bypasses.
+            val docIdRaw = path.substring(docMarker + "/document/".length)
             val docSep = docIdRaw.indexOf(':')
             if (docSep >= 0) {
                 val volumeRaw = docIdRaw.substring(0, docSep + 1)
@@ -315,7 +316,7 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
                 } else {
                     if (mediaRaw.isEmpty()) "" else encodeMediaPath(mediaRaw)
                 }
-                val encodedTree = URLEncoder.encode(Uri.decode(treePart), "UTF-8").replace("+", "%20")
+                val encodedTree = URLEncoder.encode(treePart, "UTF-8").replace("+", "%20")
                 val encodedVol = URLEncoder.encode(volumeRaw, "UTF-8").replace("+", "%20")
                 return Uri.parse("${uri.scheme}://${uri.authority}/tree/$encodedTree/document/$encodedVol$resolvedMedia")
             }

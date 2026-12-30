@@ -79,6 +79,10 @@ class RcloneRcd(
     @Volatile
     private var port: Int = 0
     @Volatile
+    private var rcUser: String = "admin"
+    @Volatile
+    private var rcPass: String = initPass()
+    @Volatile
     private var mainHandler: Handler? = null
     @Volatile
     private var okHttpClient: OkHttpClient? = null
@@ -86,19 +90,24 @@ class RcloneRcd(
     fun startRcd() {
         try {
             FLog.d(TAG, "startRcd: starting rclone process")
+            rcUser = "u_${initPass().take(12)}"
+            rcPass = initPass()
+            okHttpClient = null
             port = nextAvailablePort()
             val addr = "127.0.0.1:$port"
             val logsDir = File(context.filesDir, "logs").apply { mkdirs() }
             val logFile = "${logsDir.absolutePath}/rcd.log"
             val pref = PreferenceManager.getDefaultSharedPreferences(context)
+            // Enforce size rotation on rcd.log before spawning rcd.
+            val logFileObj = File(logFile)
+            if (logFileObj.exists() && logFileObj.length() > 5L * 1024L * 1024L) {
+                logFileObj.delete()
+            }
             val parameters = mutableListOf(
                 rclone,
                 "--ask-password=false",
                 "--config", configPath,
-                "--rc-addr", addr,
-                "--rc-user", rcUser,
-                "--rc-pass", rcPass,
-                "--rc-serve"
+                "--rc-addr", addr
             )
             val loggingEnabled = pref.getBoolean(context.getString(R.string.pref_key_logs), false)
             if (loggingEnabled) {
@@ -106,7 +115,11 @@ class RcloneRcd(
                 parameters.addAll(listOf("--log-file", logFile, "-v"))
             }
             parameters.add("rcd")
-            val proc = Runtime.getRuntime().exec(parameters.toTypedArray(), getEnv())
+            val env = getEnv().toMutableList().apply {
+                add("RCLONE_RC_USER=$rcUser")
+                add("RCLONE_RC_PASS=$rcPass")
+            }.toTypedArray()
+            val proc = Runtime.getRuntime().exec(parameters.toTypedArray(), env)
             rcd = proc
             drainStream(proc.inputStream)
             drainStream(proc.errorStream)
@@ -123,28 +136,30 @@ class RcloneRcd(
 
         val proxyEnabled = pref.getBoolean(context.getString(R.string.pref_key_use_proxy), false)
         if (proxyEnabled) {
-            val noProxy = pref.getString(context.getString(R.string.pref_key_no_proxy_hosts), "localhost") ?: "localhost"
+            val noProxy = pref.getString(context.getString(R.string.pref_key_no_proxy_hosts), "localhost,127.0.0.1,::1") ?: "localhost,127.0.0.1,::1"
             val protocol = pref.getString(context.getString(R.string.pref_key_proxy_protocol), "http") ?: "http"
             val host = pref.getString(context.getString(R.string.pref_key_proxy_host), "localhost") ?: "localhost"
             val user = pref.getString(context.getString(R.string.pref_key_proxy_username), "") ?: ""
             val pass = pref.getString(context.getString(R.string.pref_key_proxy_password), "") ?: ""
             val proxyPort = pref.getInt(context.getString(R.string.pref_key_proxy_port), 8080)
-            val auth = if ((user + pass).isNotEmpty()) {
-                try {
-                    val encUser = URLEncoder.encode(user, "UTF-8").replace("+", "%20")
-                    val encPass = URLEncoder.encode(pass, "UTF-8").replace("+", "%20")
-                    "$encUser:$encPass@"
-                } catch (e: UnsupportedEncodingException) {
-                    "$user:$pass@"
+            if (ca.pkay.rcloneexplorer.security.SecurityUtils.isValidProxyConfig(protocol, host, proxyPort)) {
+                val auth = if ((user + pass).isNotEmpty()) {
+                    try {
+                        val encUser = URLEncoder.encode(user, "UTF-8").replace("+", "%20")
+                        val encPass = URLEncoder.encode(pass, "UTF-8").replace("+", "%20")
+                        "$encUser:$encPass@"
+                    } catch (e: UnsupportedEncodingException) {
+                        "$user:$pass@"
+                    }
+                } else {
+                    ""
                 }
-            } else {
-                ""
+                val hostFormatted = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+                val url = "${protocol.lowercase()}://$auth$hostFormatted:$proxyPort"
+                environmentValues.add("http_proxy=$url")
+                environmentValues.add("https_proxy=$url")
+                environmentValues.add("no_proxy=$noProxy")
             }
-            val hostFormatted = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
-            val url = "$protocol://$auth$hostFormatted:$proxyPort"
-            environmentValues.add("http_proxy=$url")
-            environmentValues.add("https_proxy=$url")
-            environmentValues.add("no_proxy=$noProxy")
         }
 
         val tmpDir = context.cacheDir.absolutePath
@@ -154,13 +169,9 @@ class RcloneRcd(
         environmentValues.add("XDG_CONFIG_HOME=$filesDir")
         environmentValues.add("XDG_CACHE_HOME=$tmpDir")
         environmentValues.add("RCLONE_LOCAL_NO_SET_MODTIME=true")
+        Rclone.appendSafEnvOverrides(context, environmentValues)
         return environmentValues.toTypedArray()
     }
-
-    /**
-     * Warning: do not hand out to clients, this contains rc auth data!
-     */
-    fun getServeBase(): String = "http://$rcUser:$rcPass@127.0.0.1:$port"
 
     fun stopRcd() {
         stopped = true
@@ -256,16 +267,23 @@ class RcloneRcd(
 
     @Synchronized
     private fun prepareClient(): OkHttpClient {
+        val currentPort = port
         val credential = Credentials.basic(rcUser, rcPass)
+        fun isExpectedTarget(url: HttpUrl): Boolean =
+            url.scheme == "http" && url.host == "127.0.0.1" && url.port == currentPort
+
         return okHttpClient ?: SharedHttpClient.base.newBuilder()
             .dispatcher(localDispatcher)
+            .proxy(java.net.Proxy.NO_PROXY)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .callTimeout(90, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val req = chain.request()
-                val authed = if (req.header("Authorization") == null) {
+                val authed = if (isExpectedTarget(req.url) && req.header("Authorization") == null) {
                     req.newBuilder().header("Authorization", credential).build()
                 } else {
                     req
@@ -273,8 +291,8 @@ class RcloneRcd(
                 chain.proceed(authed)
             }
             .authenticator { _, response ->
-                // Avoid infinite retry loops if credentials are rejected repeatedly.
-                if (response.request.header("Authorization") != null) {
+                // Never send rc credentials to any host/port other than our local rcd instance.
+                if (!isExpectedTarget(response.request.url) || response.request.header("Authorization") != null) {
                     null
                 } else {
                     response.request.newBuilder().header("Authorization", credential).build()
@@ -895,9 +913,6 @@ class RcloneRcd(
         private const val RUNNING = 0
         private const val EXITED = -1
         private const val ERROR = 1
-
-        private val rcUser = "admin"
-        private val rcPass = initPass()
 
         private fun initPass(): String {
             val values = ByteArray(16)

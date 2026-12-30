@@ -59,10 +59,22 @@ object RemoteFileActions {
 
     private val streamHttpClient: OkHttpClient by lazy {
         SharedHttpClient.base.newBuilder()
+            .proxy(java.net.Proxy.NO_PROXY)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(5, TimeUnit.SECONDS)
             .build()
+    }
+
+    private fun generateCapabilityToken(): String {
+        val bytes = ByteArray(16)
+        java.security.SecureRandom().nextBytes(bytes)
+        return android.util.Base64.encodeToString(
+            bytes,
+            android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE
+        )
     }
 
     private val streamSessionCounter = AtomicLong(1L)
@@ -236,16 +248,19 @@ object RemoteFileActions {
                     else -> return@setItems
                 }
                 val allocatedPort = try {
-                    allocatePort(8080, true)
+                    allocatePort(0, false)
                 } catch (_: IllegalStateException) {
                     Toasty.error(context, context.getString(R.string.streaming_task_failed), Toast.LENGTH_LONG, true).show()
                     return@setItems
                 }
+                val baseUrlToken = "/${generateCapabilityToken()}"
                 val intent = Intent(context, StreamingService::class.java).apply {
                     putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
                     putExtra(StreamingService.REMOTE_ARG, remote)
                     putExtra(StreamingService.SERVE_PROTOCOL, protocol)
                     putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
+                    putExtra(StreamingService.EXTRA_OPTIMIZE_STREAMING, protocol == StreamingService.SERVE_HTTP)
+                    putExtra(StreamingService.EXTRA_BASE_URL, baseUrlToken)
                     putExtra(StreamingService.SERVE_PORT, allocatedPort)
                 }
                 // GH-87: Release old server
@@ -364,10 +379,9 @@ object RemoteFileActions {
                 mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
                 return@execute
             }
-            val saveLocation = requestDir.absolutePath
             val fileLocation = fileLocationFile.absolutePath
 
-            val p = rc.downloadFile(remote, fileItem, saveLocation)
+            val p = rc.downloadToFile(remote, fileItem, fileLocationFile)
             processRef.set(p)
             if (cancelled.get()) {
                 p?.destroy()
@@ -446,11 +460,21 @@ object RemoteFileActions {
                     requestDir.deleteRecursively()
                     return@post
                 }
+                val resolvedFile = File(fileLocation)
+                val baseCanonicalOk = try {
+                    resolvedFile.canonicalPath.startsWith(requestDir.canonicalPath + File.separator)
+                } catch (_: IOException) {
+                    false
+                }
+                if (!baseCanonicalOk) {
+                    requestDir.deleteRecursively()
+                    return@post
+                }
                 val sharedFileUri = try {
                     FileProvider.getUriForFile(
                         activeCtx,
                         "${BuildConfig.APPLICATION_ID}.fileprovider",
-                        File(fileLocation)
+                        resolvedFile
                     )
                 } catch (e: IllegalArgumentException) {
                     FLog.e(TAG, "FileProvider failed for %s", e, fileLocation)
@@ -514,7 +538,7 @@ object RemoteFileActions {
         executor.execute {
             val sessionId = streamSessionCounter.getAndIncrement()
             val port = try {
-                allocatePort(8080, true)
+                allocatePort(0, false)
             } catch (e: IllegalStateException) {
                 FLog.e(TAG, "StreamTask: no port available", e)
                 mainHandler.post {
@@ -532,12 +556,14 @@ object RemoteFileActions {
                 return@execute
             }
 
+            val streamToken = generateCapabilityToken()
             val serveIntent = Intent(appContext, StreamingService::class.java).apply {
                 putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
                 putExtra(StreamingService.REMOTE_ARG, remote)
                 putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, false)
                 putExtra(StreamingService.EXTRA_OPTIMIZE_STREAMING, true)
                 putExtra(StreamingService.EXTRA_SESSION_ID, sessionId)
+                putExtra(StreamingService.EXTRA_BASE_URL, "/$streamToken")
                 putExtra(StreamingService.SERVE_PORT, port)
             }
             // GH-87: Release old stream immediately
@@ -570,6 +596,7 @@ object RemoteFileActions {
 
             val uri = Uri.parse("http://127.0.0.1:$port")
                 .buildUpon()
+                .appendPath(streamToken)
                 .appendPath(fileItem.name)
                 .build()
 
@@ -710,7 +737,9 @@ object RemoteFileActions {
                 }
 
                 val clipboardManager = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@post
-                clipboardManager.setPrimaryClip(ClipData.newPlainText("Copied link", link))
+                val clip = ClipData.newPlainText("Copied link", link)
+                ca.pkay.rcloneexplorer.security.SecurityUtils.markClipSensitive(clip)
+                clipboardManager.setPrimaryClip(clip)
                 Toasty.info(ctx, ctx.getString(R.string.link_copied_to_clipboard), Toast.LENGTH_SHORT, true).show()
             }
         }

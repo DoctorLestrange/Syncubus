@@ -105,12 +105,13 @@ class FileExplorerRecyclerViewAdapter(
                         if (it.size >= 2) cachedServerParams = it
                     }
                     if (serverParams.size >= 2) {
-                        val hiddenPath = serverParams[0]
                         val serverPort = serverParams[1].toIntOrNull() ?: 29179
+                        val encodedRemote = android.net.Uri.encode(item.remote?.name.orEmpty())
+                        val tokenSegment = serverParams[0].substringBefore('/')
                         val encodedPath = item.path.split("/").joinToString("/") { seg ->
                             android.net.Uri.encode(seg)
                         }
-                        val url = "http://127.0.0.1:$serverPort/$hiddenPath/$encodedPath"
+                        val url = "http://127.0.0.1:$serverPort/$tokenSegment/$encodedRemote/$encodedPath"
                         Glide.with(glideAppCtx)
                             .load(PersistentGlideUrl(url))
                             .apply(glideOption)
@@ -227,9 +228,13 @@ class FileExplorerRecyclerViewAdapter(
             return try {
                 val path = super.toURL().path
                 val slashIdx = path.indexOf('/', 1)
-                if (slashIdx >= 0) path.substring(slashIdx) else super.getCacheKey()
+                if (slashIdx >= 0) {
+                    path.substring(slashIdx)
+                } else {
+                    "thumb_invalid_${path.length}"
+                }
             } catch (e: MalformedURLException) {
-                super.getCacheKey()
+                "thumb_invalid"
             }
         }
     }

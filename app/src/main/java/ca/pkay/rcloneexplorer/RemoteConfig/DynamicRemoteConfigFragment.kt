@@ -207,7 +207,14 @@ class DynamicRemoteConfigFragment() : Fragment() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putSerializable(STATE_OPTION_MAP, HashMap(mOptionMap))
+        val passwordKeys = mProvider?.options?.filter { it.isPassword }?.map { it.name }?.toSet().orEmpty()
+        val safeMap = HashMap<String, String>()
+        for ((k, v) in mOptionMap) {
+            if (k !in passwordKeys && k != "token" && k != "client_secret" && k != "pass" && k != "password" && k != "password2") {
+                safeMap[k] = v
+            }
+        }
+        outState.putSerializable(STATE_OPTION_MAP, safeMap)
         outState.putBoolean(STATE_SHOW_ADVANCED, mShowAdvanced)
         outState.putString(STATE_OPTION_FILTER, mOptionFilter)
     }
@@ -297,6 +304,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
                         val input = getAttachedEditText(it.name, layout)
                         input.inputType =
                             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        ca.pkay.rcloneexplorer.security.SecurityUtils.hardenPasswordEditText(input)
                         //input.setText(mOptionMap[it.name])
                         updateValue(input, it)
                         setTextInputListener(input, it.name)
@@ -585,12 +593,18 @@ class DynamicRemoteConfigFragment() : Fragment() {
 
     private fun setUpRemote() {
         val name: String = mRemoteName?.text?.toString()?.trim().orEmpty()
-        if (name.isEmpty()) {
-            mRemoteName?.error = getString(R.string.remote_name_hint)
+        if (name.isEmpty() || (!mIsEditTask && !ca.pkay.rcloneexplorer.security.SecurityUtils.isValidRemoteName(name))) {
+            mRemoteName?.error = getString(if (name.isEmpty()) R.string.remote_name_hint else R.string.remote_name_invalid)
+            mRemoteName?.requestFocus()
+            return
+        }
+        if (mIsEditTask && !ca.pkay.rcloneexplorer.security.SecurityUtils.isValidRemoteName(name)) {
+            mRemoteName?.error = getString(R.string.remote_name_invalid)
             mRemoteName?.requestFocus()
             return
         }
 
+        val allowedKeys = mProvider?.options?.map { it.name }?.toSet().orEmpty()
         val options = java.util.ArrayList<String>()
         options.add(name)
         if (!mIsEditTask) {
@@ -601,6 +615,14 @@ class DynamicRemoteConfigFragment() : Fragment() {
         }
         for ((key, value) in mOptionMap) {
             if (key == RCLONE_CONFIG_NAME_KEY || key == "type") {
+                continue
+            }
+            if (allowedKeys.isNotEmpty() && key !in allowedKeys) {
+                continue
+            }
+            if (key.contains('\r') || key.contains('\n') || key.contains('\u0000') ||
+                value.contains('\r') || value.contains('\n') || value.contains('\u0000')
+            ) {
                 continue
             }
             options.add("$key=$value")

@@ -41,9 +41,9 @@ class ThumbnailsLoadingService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        val hiddenPath = "/$rawHiddenPath/${remote.name}"
+        val encodedRemote = android.net.Uri.encode(remote.name)
+        val hiddenPath = "/$rawHiddenPath/$encodedRemote"
         val serverPort = intent.getIntExtra(SERVER_PORT, 29179)
-        FLog.d(TAG, "onStartCommand: hiddenPath=%s", hiddenPath)
 
         // Immediately stop any previous thumbnail server instead of stalling behind IntentService queue.
         stopActiveProcess()
@@ -60,7 +60,8 @@ class ThumbnailsLoadingService : Service() {
                 null,
                 remote,
                 "",
-                hiddenPath
+                hiddenPath,
+                optimizeForStreaming = true
             )
             if (started == null) {
                 if (sessionSeq.get() == mySession) stopSelf(startId)

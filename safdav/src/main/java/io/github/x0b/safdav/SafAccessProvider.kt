@@ -4,8 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Base64
 import androidx.preference.PreferenceManager
-import io.github.x0b.safdav.file.SafConstants
 import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.security.SecureRandom
 
 /**
@@ -23,6 +24,10 @@ object SafAccessProvider {
     private var user: String? = null
     @Volatile
     private var password: String? = null
+    @Volatile
+    private var activePort: Int = -1
+    @Volatile
+    var isLockedPredicate: (() -> Boolean)? = null
 
     @JvmStatic
     @Synchronized
@@ -31,32 +36,113 @@ object SafAccessProvider {
         val appCtx = context.applicationContext
         var server = davServer
         if (server == null || !server.isAlive) {
-            initAuth(appCtx)
-            server = SafDAVServer(SafConstants.SAF_REMOTE_PORT, user ?: "dav", password ?: "", appCtx)
+            rotateEphemeralAuth(appCtx)
+            val port = allocateLoopbackPort()
+            val u = user ?: "dav"
+            val p = password ?: throw IOException("Failed to initialize ephemeral SAF password")
+            server = SafDAVServer(port, u, p, appCtx) {
+                isLockedPredicate?.invoke() == true
+            }
+            server.setAsyncRunner(BoundedAsyncRunner())
             server.start(60_000, true)
             davServer = server
+            activePort = port
         }
         return server
     }
 
-    @SuppressLint("ApplySharedPref")
+    private class BoundedAsyncRunner : fi.iki.elonen.NanoHTTPD.AsyncRunner {
+        private val executor = java.util.concurrent.ThreadPoolExecutor(
+            0,
+            16,
+            30L,
+            java.util.concurrent.TimeUnit.SECONDS,
+            java.util.concurrent.LinkedBlockingQueue(32),
+            { runnable ->
+                Thread(runnable, "safdav-req").apply { isDaemon = true }
+            },
+            java.util.concurrent.ThreadPoolExecutor.DiscardPolicy()
+        )
+        private val running = java.util.Collections.synchronizedList(ArrayList<fi.iki.elonen.NanoHTTPD.ClientHandler>())
+
+        override fun closeAll() {
+            val snapshot = synchronized(running) { ArrayList(running) }
+            for (handler in snapshot) {
+                try { handler.close() } catch (_: Exception) {}
+            }
+            executor.shutdownNow()
+        }
+
+        override fun closed(clientHandler: fi.iki.elonen.NanoHTTPD.ClientHandler) {
+            running.remove(clientHandler)
+        }
+
+        override fun exec(code: fi.iki.elonen.NanoHTTPD.ClientHandler) {
+            running.add(code)
+            try {
+                executor.execute(code)
+            } catch (_: Exception) {
+                running.remove(code)
+                try { code.close() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    @JvmStatic
     @Synchronized
-    private fun initAuth(context: Context) {
+    fun stopServer() {
+        val server = davServer
+        davServer = null
+        activePort = -1
+        user = null
+        password = null
+        try {
+            server?.stop()
+        } catch (_: Exception) {
+        }
+    }
+
+    @JvmStatic
+    @Synchronized
+    fun isServerRunning(): Boolean = davServer?.isAlive == true && activePort > 0 && !password.isNullOrEmpty()
+
+    @JvmStatic
+    @Synchronized
+    fun getActiveUrl(): String? {
+        return if (isServerRunning()) "http://127.0.0.1:$activePort/" else null
+    }
+
+    @JvmStatic
+    @Synchronized
+    fun getActivePort(): Int = if (isServerRunning()) activePort else -1
+
+    @SuppressLint("ApplySharedPref")
+    @JvmStatic
+    fun clearLegacyPersistedAuth(context: Context) {
         val preferences = PreferenceManager.getDefaultSharedPreferences(context.applicationContext)
-        if (preferences.contains(PREF_KEY_SAF_PASS) && preferences.contains(PREF_KEY_SAF_USER)) {
-            password = preferences.getString(PREF_KEY_SAF_PASS, "")
-            user = preferences.getString(PREF_KEY_SAF_USER, "dav")
-        } else {
-            val random = SecureRandom()
-            val values = ByteArray(16)
-            random.nextBytes(values)
-            val generatedPassword = Base64.encodeToString(values, Base64.NO_WRAP)
-            password = generatedPassword
-            user = "dav"
+        if (preferences.contains(PREF_KEY_SAF_PASS) || preferences.contains(PREF_KEY_SAF_USER)) {
             preferences.edit()
-                .putString(PREF_KEY_SAF_PASS, generatedPassword)
-                .putString(PREF_KEY_SAF_USER, "dav")
+                .remove(PREF_KEY_SAF_PASS)
+                .remove(PREF_KEY_SAF_USER)
                 .commit()
+        }
+    }
+
+    @Synchronized
+    private fun rotateEphemeralAuth(context: Context) {
+        clearLegacyPersistedAuth(context)
+        val random = SecureRandom()
+        val values = ByteArray(24)
+        random.nextBytes(values)
+        password = Base64.encodeToString(values, Base64.NO_WRAP or Base64.URL_SAFE)
+        user = "dav"
+    }
+
+    private fun allocateLoopbackPort(): Int {
+        ServerSocket().use { socket ->
+            socket.reuseAddress = true
+            socket.bind(InetSocketAddress("127.0.0.1", 0), 1)
+            return socket.localPort
         }
     }
 
@@ -75,14 +161,18 @@ object SafAccessProvider {
     @JvmStatic
     @Synchronized
     fun getUser(context: Context): String? {
-        initAuth(context)
+        if (user == null) {
+            rotateEphemeralAuth(context.applicationContext)
+        }
         return user
     }
 
     @JvmStatic
     @Synchronized
     fun getPassword(context: Context): String? {
-        initAuth(context)
+        if (password == null) {
+            rotateEphemeralAuth(context.applicationContext)
+        }
         return password
     }
 }

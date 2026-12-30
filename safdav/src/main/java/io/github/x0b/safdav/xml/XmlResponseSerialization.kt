@@ -120,6 +120,11 @@ class XmlResponseSerialization {
         if (input == null) return ""
         val escaped = StringBuilder(input.length)
         for (ch in input) {
+            val code = ch.code
+            // Strip illegal XML 1.0 control characters so crafted filenames cannot break PROPFIND.
+            if (code in 0x00..0x08 || code == 0x0B || code == 0x0C || code in 0x0E..0x1F) {
+                continue
+            }
             when (ch) {
                 '"' -> escaped.append("&quot;")
                 '\'' -> escaped.append("&apos;")

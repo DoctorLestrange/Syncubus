@@ -61,7 +61,7 @@ class Rclone(private val context: Context) {
         command.add("--config")
         command.add(rcloneConf)
         if (loggingEnabled) {
-            command.add("-vvv")
+            command.add("-v")
         }
         command.addAll(args)
         return command.toTypedArray()
@@ -84,7 +84,7 @@ class Rclone(private val context: Context) {
         command.add("--config")
         command.add(rcloneConf)
         if (loggingEnabled) {
-            command.add("-vvv")
+            command.add("-v")
         }
         command.addAll(args)
         return command.toTypedArray()
@@ -96,28 +96,30 @@ class Rclone(private val context: Context) {
 
         val proxyEnabled = pref.getBoolean(context.getString(R.string.pref_key_use_proxy), false)
         if (proxyEnabled) {
-            val noProxy = pref.getString(context.getString(R.string.pref_key_no_proxy_hosts), "localhost") ?: "localhost"
+            val noProxy = pref.getString(context.getString(R.string.pref_key_no_proxy_hosts), "localhost,127.0.0.1,::1") ?: "localhost,127.0.0.1,::1"
             val protocol = pref.getString(context.getString(R.string.pref_key_proxy_protocol), "http") ?: "http"
             val host = pref.getString(context.getString(R.string.pref_key_proxy_host), "localhost") ?: "localhost"
             val user = pref.getString(context.getString(R.string.pref_key_proxy_username), "") ?: ""
             val pass = pref.getString(context.getString(R.string.pref_key_proxy_password), "") ?: ""
             val port = pref.getInt(context.getString(R.string.pref_key_proxy_port), 8080)
-            val auth = if ((user + pass).isNotEmpty()) {
-                try {
-                    val encUser = URLEncoder.encode(user, "UTF-8").replace("+", "%20")
-                    val encPass = URLEncoder.encode(pass, "UTF-8").replace("+", "%20")
-                    "$encUser:$encPass@"
-                } catch (e: UnsupportedEncodingException) {
-                    "$user:$pass@"
+            if (ca.pkay.rcloneexplorer.security.SecurityUtils.isValidProxyConfig(protocol, host, port)) {
+                val auth = if ((user + pass).isNotEmpty()) {
+                    try {
+                        val encUser = URLEncoder.encode(user, "UTF-8").replace("+", "%20")
+                        val encPass = URLEncoder.encode(pass, "UTF-8").replace("+", "%20")
+                        "$encUser:$encPass@"
+                    } catch (e: UnsupportedEncodingException) {
+                        "$user:$pass@"
+                    }
+                } else {
+                    ""
                 }
-            } else {
-                ""
+                val hostFormatted = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+                val url = "${protocol.lowercase(Locale.ROOT)}://$auth$hostFormatted:$port"
+                environmentValues.add("http_proxy=$url")
+                environmentValues.add("https_proxy=$url")
+                environmentValues.add("no_proxy=$noProxy")
             }
-            val hostFormatted = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
-            val url = "$protocol://$auth$hostFormatted:$port"
-            environmentValues.add("http_proxy=$url")
-            environmentValues.add("https_proxy=$url")
-            environmentValues.add("no_proxy=$noProxy")
         }
 
         val tmpDir = context.cacheDir.absolutePath
@@ -127,6 +129,7 @@ class Rclone(private val context: Context) {
         environmentValues.add("XDG_CONFIG_HOME=$filesDir")
         environmentValues.add("XDG_CACHE_HOME=$tmpDir")
         environmentValues.add("RCLONE_LOCAL_NO_SET_MODTIME=true")
+        appendSafEnvOverrides(context, environmentValues)
 
         for (overwrite in overwriteOptions) {
             if (overwrite == null) continue
@@ -177,7 +180,9 @@ class Rclone(private val context: Context) {
             if (truncated) {
                 sb.append("...[truncated]\n")
             }
-            log2File.log(sb.toString())
+            if (!ca.pkay.rcloneexplorer.security.VaultManager.isLocked(context)) {
+                log2File.log(ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(sb.toString()))
+            }
         }
     }
 
@@ -186,8 +191,23 @@ class Rclone(private val context: Context) {
         return remote.isRemoteType(RemoteItem.LOCAL) && (!remote.isCrypt && !remote.isAlias && !remote.isCache)
     }
 
+    private fun isPrivateAppPath(rawPath: String): Boolean {
+        val candidate = File(rawPath)
+        val privateDirs = listOfNotNull(
+            context.filesDir,
+            context.noBackupFilesDir,
+            File(context.applicationInfo.dataDir, "databases"),
+            File(context.applicationInfo.dataDir, "shared_prefs")
+        )
+        return privateDirs.any { dir ->
+            ca.pkay.rcloneexplorer.security.SecurityUtils.isPathInside(candidate, dir)
+        }
+    }
+
     fun getDirectoryContent(remote: RemoteItem?, path: String?, startAtRoot: Boolean): List<FileItem>? {
         if (remote == null || path == null) return null
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remote.name)) return null
+        if (path != "//${remote.name}" && !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(path)) return null
         var remoteAndPath = "${remote.name}:"
         if (startAtRoot) remoteAndPath += "/"
         if (isRawLocal(remote)) {
@@ -208,9 +228,9 @@ class Rclone(private val context: Context) {
 
         @Suppress("DEPRECATION")
         val command = if (remote.isRemoteType(RemoteItem.LOCAL) || remote.isPathAlias) {
-            createCommandWithOptions("--ignore-errors", "lsjson", remoteAndPath)
+            createCommandWithOptions("--ignore-errors", "lsjson", "--", remoteAndPath)
         } else {
-            createCommandWithOptions("lsjson", remoteAndPath)
+            createCommandWithOptions("lsjson", "--", remoteAndPath)
         }
         val env = getRcloneEnv()
         val errOutput = StringBuffer()
@@ -260,6 +280,7 @@ class Rclone(private val context: Context) {
                                 }
                             }
                             if (relPath.isEmpty() && fileName.isEmpty()) continue
+                            if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(relPath)) continue
                             val filePath = if (isRootListing) relPath else "$path/$relPath"
                             if (remote.isCrypt && !fileIsDir) {
                                 val dot = fileName.lastIndexOf('.')
@@ -429,7 +450,10 @@ class Rclone(private val context: Context) {
                 }
 
                 var newRemote: RemoteItem? = RemoteItem(key, type)
-                if (type == "crypt" || type == "alias" || type == "cache") {
+                if (type == "crypt" || type == "alias" || type == "cache" ||
+                    type == "union" || type == "chunker" || type == "combine" ||
+                    type == "compress" || type == "hasher"
+                ) {
                     newRemote = getRemoteType(remotesJSON, newRemote!!, key, 8)
                     if (newRemote == null) {
                         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -480,6 +504,12 @@ class Rclone(private val context: Context) {
 
     @Throws(IOException::class)
     fun startRecursiveListingProcess(remote: RemoteItem, path: String, startAtRoot: Boolean): Process? {
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remote.name)) return null
+        if (path.isNotEmpty() && path != "//${remote.name}" &&
+            !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(path)
+        ) {
+            return null
+        }
         var remoteAndPath = "${remote.name}:"
         if (startAtRoot) remoteAndPath += "/"
         if (isRawLocal(remote)) {
@@ -497,7 +527,7 @@ class Rclone(private val context: Context) {
                 return null
             }
         }
-        val command = createCommandWithOptions("--ignore-errors", "lsjson", "--recursive", remoteAndPath)
+        val command = createCommandWithOptions("--ignore-errors", "lsjson", "--recursive", "--", remoteAndPath)
         val env = getRcloneEnv()
         FLog.d(TAG, "startRecursiveListingProcess[ENV]: %s", Arrays.toString(redactEnv(env)))
         val process = getRuntimeProcess(command, env)
@@ -552,6 +582,37 @@ class Rclone(private val context: Context) {
                 "crypt" -> remoteItem.setIsCrypt(true)
                 "alias" -> remoteItem.setIsAlias(true)
                 "cache" -> remoteItem.setIsCache(true)
+                "chunker", "compress", "hasher" -> Unit
+                "union", "combine" -> {
+                    if (maxDepth <= 0) return null
+                    val upstreams = remoteJSON.optString("upstreams")
+                    if (upstreams.isNotBlank()) {
+                        val parts = upstreams.split(Regex("\\s+")).filter { it.isNotBlank() }
+                        for (raw in parts) {
+                            val entry = if (type == "combine" && raw.contains('=')) raw.substringAfter('=') else raw
+                            if (entry.startsWith("/") || entry.startsWith(":local:")) {
+                                remoteItem.setType("local")
+                                remoteItem.setIsPathAlias(true)
+                                return remoteItem
+                            }
+                            if (entry.contains(':')) {
+                                val upstreamName = entry.substringBefore(':')
+                                if (upstreamName.isNotEmpty()) {
+                                    val probe = RemoteItem(upstreamName, type)
+                                    val resolved = getRemoteType(remotesJSON, probe, upstreamName, maxDepth - 1)
+                                    @Suppress("DEPRECATION")
+                                    if (resolved == null || resolved.isRemoteType(RemoteItem.LOCAL) || resolved.isPathAlias) {
+                                        remoteItem.setType("local")
+                                        remoteItem.setIsPathAlias(true)
+                                        return remoteItem
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    remoteItem.setType(type)
+                    return remoteItem
+                }
                 else -> recurse = false
             }
 
@@ -591,10 +652,8 @@ class Rclone(private val context: Context) {
 
     fun configCreate(options: List<String>): Process? {
         val args = ArrayList(options)
-        if (!args.contains("--obscure")) {
-            args.add("--obscure")
-        }
-        return config("create", args)
+        args.removeAll { it == "--obscure" }
+        return config("create", args, listOf("--obscure"))
     }
 
     fun configUpdate(options: List<String>): Process? {
@@ -602,9 +661,22 @@ class Rclone(private val context: Context) {
         return config("update", ArrayList(options))
     }
 
-    fun config(task: String, options: List<String>): Process? {
+    fun config(task: String, options: List<String>, flags: List<String> = emptyList()): Process? {
+        if (options.isNotEmpty()) {
+            val remoteName = options[0]
+            if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remoteName)) {
+                FLog.w(TAG, "config: rejected unsafe remote name")
+                return null
+            }
+        }
+        if (options.any { it.contains('\r') || it.contains('\n') || it.contains('\u0000') } ||
+            flags.any { it.contains('\r') || it.contains('\n') || it.contains('\u0000') }
+        ) {
+            FLog.w(TAG, "config: rejected control characters in option")
+            return null
+        }
         val base = createCommand("config", task)
-        val commandWithOptions = base + options.toTypedArray()
+        val commandWithOptions = base + flags.toTypedArray() + arrayOf("--") + options.toTypedArray()
         return try {
             getRuntimeProcess(commandWithOptions)
         } catch (e: IOException) {
@@ -634,7 +706,12 @@ class Rclone(private val context: Context) {
                 Thread.currentThread().interrupt()
             }
             if (process.exitValue() != 0) {
-                FLog.e(TAG, "getConfig: exit %d: %s", process.exitValue(), errOutput.toString().trim())
+                FLog.e(
+                    TAG,
+                    "getConfig: exit %d: %s",
+                    process.exitValue(),
+                    ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(errOutput.toString().trim())
+                )
                 if (Looper.myLooper() == Looper.getMainLooper()) {
                     Toasty.error(context, context.getString(R.string.error_getting_config), Toast.LENGTH_SHORT, true).show()
                 }
@@ -670,7 +747,11 @@ class Rclone(private val context: Context) {
     fun configInteractive(): Process = getRuntimeProcess(createCommand("config"), getRcloneEnv())
 
     fun deleteRemote(remoteName: String) {
-        val command = createCommandWithOptions("config", "delete", remoteName)
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remoteName)) {
+            FLog.w(TAG, "deleteRemote: rejected unsafe remote name")
+            return
+        }
+        val command = createCommandWithOptions("config", "delete", "--", remoteName)
         val errOutput = StringBuffer()
         var process: Process? = null
         try {
@@ -699,12 +780,18 @@ class Rclone(private val context: Context) {
     }
 
     fun obscure(pass: String): String? {
-        val command = createCommand("obscure", "--", pass)
+        // Pass plaintext via stdin ("rclone obscure -") so it never appears in /proc/<pid>/cmdline.
+        val command = createCommand("obscure", "-")
         val errOutput = StringBuffer()
         var process: Process? = null
         return try {
             process = getRuntimeProcess(command, getRcloneEnv())
             val errDrainer = startStderrDrainer(process, errOutput)
+            OutputStreamWriter(process.outputStream, StandardCharsets.UTF_8).use { writer ->
+                writer.write(pass)
+                writer.write('\n'.code)
+                writer.flush()
+            }
             val result: String?
             BufferedReader(InputStreamReader(process.inputStream, StandardCharsets.UTF_8)).use { reader ->
                 result = reader.readLine()
@@ -754,8 +841,14 @@ class Rclone(private val context: Context) {
         optimizeForStreaming: Boolean = false
     ): Process? {
         ensureSafServerStarted(remote)
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remote.name)) return null
         val remoteName = remote.name
         val safeServePath = servePath.orEmpty()
+        if (safeServePath.isNotEmpty() && safeServePath != "//$remoteName" &&
+            !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(safeServePath)
+        ) {
+            return null
+        }
         val localRemotePath = if (isRawLocal(remote)) "${getLocalRemotePathPrefix(remote, context)}/" else ""
         val path = if (safeServePath.isEmpty() || safeServePath == "//$remoteName") {
             "$remoteName:$localRemotePath"
@@ -773,50 +866,56 @@ class Rclone(private val context: Context) {
 
         @Suppress("DEPRECATION")
         val isLocal = remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.SAFW) || remote.isPathAlias
-        if (optimizeForStreaming && protocol == SERVE_PROTOCOL_HTTP && !isLocal) {
-            // Stream directly through memory (cache-mode off) to avoid slow flash writes and
-            // sparse-file overhead on Android while keeping chunked range requests fast.
-            params.addAll(
-                listOf(
-                    "--read-only",
-                    "--vfs-cache-mode", "off",
-                    "--vfs-read-chunk-size", "4M",
-                    "--vfs-read-chunk-size-limit", "64M",
-                    "--buffer-size", "16M",
-                    "--contimeout", "15s",
-                    "--timeout", "1m",
-                    "--retries", "5",
-                    "--low-level-retries", "10"
+        if (optimizeForStreaming && protocol == SERVE_PROTOCOL_HTTP) {
+            params.add("--read-only")
+            if (!isLocal) {
+                // Stream directly through memory (cache-mode off) to avoid slow flash writes and
+                // sparse-file overhead on Android while keeping chunked range requests fast.
+                params.addAll(
+                    listOf(
+                        "--vfs-cache-mode", "off",
+                        "--vfs-read-chunk-size", "4M",
+                        "--vfs-read-chunk-size-limit", "64M",
+                        "--buffer-size", "16M",
+                        "--contimeout", "15s",
+                        "--timeout", "1m",
+                        "--retries", "5",
+                        "--low-level-retries", "10"
+                    )
                 )
-            )
+            }
         }
-        params.add(path)
-
         val supportsAuth = protocol != SERVE_PROTOCOL_DLNA
         val supportsBaseUrl = protocol == SERVE_PROTOCOL_HTTP || protocol == SERVE_PROTOCOL_WEBDAV
-        if (supportsAuth && !user.isNullOrEmpty()) {
-            params.add("--user")
-            params.add(user)
-        }
-        if (supportsAuth && !password.isNullOrEmpty()) {
-            params.add("--pass")
-            params.add(password)
-        }
         if (supportsBaseUrl && !baseUrl.isNullOrEmpty()) {
             params.add("--baseurl")
             params.add(baseUrl)
+        }
+        val extraEnv = ArrayList<String>()
+        if (supportsAuth && !user.isNullOrEmpty()) {
+            extraEnv.add("RCLONE_USER=$user")
+        }
+        if (supportsAuth && !password.isNullOrEmpty()) {
+            extraEnv.add("RCLONE_PASS=$password")
         }
 
         val isLoggingEnabled = PreferenceManager.getDefaultSharedPreferences(context)
             .getBoolean(context.getString(R.string.pref_key_logs), false)
         if (isLoggingEnabled) {
             val logsDir = File(context.filesDir, "logs").apply { mkdirs() }
+            val serveLog = File(logsDir, "serve.log")
+            if (serveLog.exists() && serveLog.length() > 5L * 1024L * 1024L) {
+                serveLog.delete()
+            }
             params.add("--log-file")
-            params.add(File(logsDir, "serve.log").absolutePath)
+            params.add(serveLog.absolutePath)
         }
+        params.add("--")
+        params.add(path)
 
         return try {
-            getRuntimeProcess(params.toTypedArray(), getRcloneEnv())
+            val env = getRcloneEnv(*extraEnv.toTypedArray())
+            getRuntimeProcess(params.toTypedArray(), env)
         } catch (e: IOException) {
             FLog.e(TAG, "serve: error starting rclone", e)
             null
@@ -835,6 +934,18 @@ class Rclone(private val context: Context) {
         useMD5Sum: Boolean
     ): Process? {
         ensureSafServerStarted(remoteItem)
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remoteItem.name)) {
+            FLog.w(TAG, "sync: rejected unsafe remote name")
+            return null
+        }
+        if (remotePath != "//${remoteItem.name}" && !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(remotePath)) {
+            FLog.w(TAG, "sync: rejected unsafe remote path")
+            return null
+        }
+        if (isPrivateAppPath(localPath)) {
+            FLog.w(TAG, "sync: blocked access to app-private directory")
+            return null
+        }
         val remoteName = remoteItem.name
         val localRemotePath = if (isRawLocal(remoteItem)) "${getLocalRemotePathPrefix(remoteItem, context)}/" else ""
         val remoteSection = if (remotePath == "//$remoteName") {
@@ -847,13 +958,12 @@ class Rclone(private val context: Context) {
         if (useMD5Sum) defaultParameter.add("--checksum")
 
         val directionParameter = when (syncDirection) {
-            SyncDirectionObject.SYNC_LOCAL_TO_REMOTE -> mutableListOf("sync", localPath, remoteSection)
-            SyncDirectionObject.SYNC_REMOTE_TO_LOCAL -> mutableListOf("sync", remoteSection, localPath)
-            SyncDirectionObject.COPY_LOCAL_TO_REMOTE -> mutableListOf("copy", localPath, remoteSection)
-            SyncDirectionObject.COPY_REMOTE_TO_LOCAL -> mutableListOf("copy", remoteSection, localPath)
+            SyncDirectionObject.SYNC_LOCAL_TO_REMOTE -> mutableListOf<String>("sync").apply { addAll(defaultParameter); add("--"); add(localPath); add(remoteSection) }
+            SyncDirectionObject.SYNC_REMOTE_TO_LOCAL -> mutableListOf<String>("sync").apply { addAll(defaultParameter); add("--"); add(remoteSection); add(localPath) }
+            SyncDirectionObject.COPY_LOCAL_TO_REMOTE -> mutableListOf<String>("copy").apply { addAll(defaultParameter); add("--"); add(localPath); add(remoteSection) }
+            SyncDirectionObject.COPY_REMOTE_TO_LOCAL -> mutableListOf<String>("copy").apply { addAll(defaultParameter); add("--"); add(remoteSection); add(localPath) }
             else -> return null
         }
-        directionParameter.addAll(defaultParameter)
 
         return try {
             getRuntimeProcess(createCommandWithOptions(directionParameter), getRcloneEnv())
@@ -865,6 +975,27 @@ class Rclone(private val context: Context) {
 
     fun downloadFile(remote: RemoteItem, downloadItem: FileItem, downloadPath: String): Process? {
         ensureSafServerStarted(remote)
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remote.name)) return null
+        if (isPrivateAppPath(downloadPath)) {
+            FLog.w(TAG, "downloadFile: blocked download into app-private directory")
+            return null
+        }
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(downloadItem.path)) {
+            FLog.w(TAG, "downloadFile: blocked unsafe remote path")
+            return null
+        }
+        if (downloadItem.isDir) {
+            if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeSingleName(downloadItem.name)) {
+                FLog.w(TAG, "downloadFile: blocked unsafe directory name")
+                return null
+            }
+            val baseDir = File(downloadPath)
+            val targetDir = File(baseDir, downloadItem.name)
+            if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isPathInside(targetDir, baseDir)) {
+                FLog.w(TAG, "downloadFile: blocked directory path traversal")
+                return null
+            }
+        }
         var remoteFilePath = "${remote.name}:"
         if (isRawLocal(remote)) {
             remoteFilePath += "${getLocalRemotePathPrefix(remote, context)}/"
@@ -875,8 +1006,8 @@ class Rclone(private val context: Context) {
             if (downloadItem.isDir) "$downloadPath/${downloadItem.name}" else downloadPath
         )
         val command = createCommandWithOptions(
-            "copy", remoteFilePath, localFilePath,
-            "--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log"
+            "copy", "--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log",
+            "--", remoteFilePath, localFilePath
         )
         return try {
             getRuntimeProcess(command, getRcloneEnv())
@@ -886,8 +1017,42 @@ class Rclone(private val context: Context) {
         }
     }
 
+    /**
+     * Downloads a single remote file directly to the caller-specified sanitized [destinationFile]
+     * using `rclone copyto` so an untrusted remote filename can never escape the target directory.
+     */
+    fun downloadToFile(remote: RemoteItem, downloadItem: FileItem, destinationFile: File): Process? {
+        ensureSafServerStarted(remote)
+        if (downloadItem.isDir || !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(downloadItem.path)) {
+            return null
+        }
+        var remoteFilePath = "${remote.name}:"
+        if (isRawLocal(remote)) {
+            remoteFilePath += "${getLocalRemotePathPrefix(remote, context)}/"
+        }
+        remoteFilePath += downloadItem.path
+        val command = createCommandWithOptions(
+            "copyto", "--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log",
+            "--", remoteFilePath, encodePath(destinationFile.absolutePath)
+        )
+        return try {
+            getRuntimeProcess(command, getRcloneEnv())
+        } catch (e: IOException) {
+            FLog.e(TAG, "downloadToFile: error starting rclone", e)
+            null
+        }
+    }
+
     fun uploadFile(remote: RemoteItem, uploadPath: String, uploadFile: String): Process? {
         ensureSafServerStarted(remote)
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remote.name)) return null
+        if (isPrivateAppPath(uploadFile)) {
+            FLog.w(TAG, "uploadFile: blocked upload from app-private directory")
+            return null
+        }
+        if (uploadPath != "//${remote.name}" && !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(uploadPath)) {
+            return null
+        }
         val remoteName = remote.name
         val localRemotePath = if (isRawLocal(remote)) "${getLocalRemotePathPrefix(remote, context)}/" else ""
         val trimmedUploadFile = uploadFile.trimEnd('/')
@@ -908,8 +1073,8 @@ class Rclone(private val context: Context) {
         }
 
         val command = createCommandWithOptions(
-            "copy", trimmedUploadFile, path,
-            "--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log"
+            "copy", "--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log",
+            "--", trimmedUploadFile, path
         )
         return try {
             getRuntimeProcess(command, getRcloneEnv())
@@ -924,12 +1089,17 @@ class Rclone(private val context: Context) {
 
     fun deleteItems(remote: RemoteItem, deleteItem: FileItem): Process? {
         ensureSafServerStarted(remote)
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remote.name) ||
+            !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(deleteItem.path)
+        ) {
+            return null
+        }
         val localRemotePath = if (isRawLocal(remote)) "${getLocalRemotePathPrefix(remote, context)}/" else ""
         val filePath = "${remote.name}:$localRemotePath${deleteItem.path}"
         val command = if (deleteItem.isDir) {
-            createCommandWithOptions("purge", filePath, "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log")
+            createCommandWithOptions("purge", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log", "--", filePath)
         } else {
-            createCommandWithOptions("deletefile", filePath, "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log")
+            createCommandWithOptions("deletefile", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log", "--", filePath)
         }
         return try {
             getRuntimeProcess(command, getRcloneEnv())
@@ -941,8 +1111,13 @@ class Rclone(private val context: Context) {
 
     fun makeDirectory(remote: RemoteItem, path: String): Boolean {
         ensureSafServerStarted(remote)
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remote.name) ||
+            !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(path)
+        ) {
+            return false
+        }
         val localRemotePath = if (isRawLocal(remote)) "${getLocalRemotePathPrefix(remote, context)}/" else ""
-        val command = createCommandWithOptions("mkdir", "${remote.name}:$localRemotePath$path")
+        val command = createCommandWithOptions("mkdir", "--", "${remote.name}:$localRemotePath$path")
         val errOutput = StringBuffer()
         var process: Process? = null
         return try {
@@ -959,7 +1134,7 @@ class Rclone(private val context: Context) {
                 Thread.currentThread().interrupt()
             }
             if (process.exitValue() != 0) {
-                val errText = errOutput.toString().trim()
+                val errText = ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(errOutput.toString().trim())
                 FLog.e(TAG, "makeDirectory: exit %d: %s", process.exitValue(), errText)
                 val prefs = PreferenceManager.getDefaultSharedPreferences(context)
                 if (errText.isNotEmpty() && prefs.getBoolean(context.getString(R.string.pref_key_logs), false)) {
@@ -983,17 +1158,27 @@ class Rclone(private val context: Context) {
 
     fun moveTo(remote: RemoteItem, moveItem: FileItem, newLocation: String): Process? {
         ensureSafServerStarted(remote)
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remote.name) ||
+            !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeSingleName(moveItem.name) ||
+            !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(moveItem.path)
+        ) {
+            FLog.w(TAG, "moveTo: blocked unsafe move path/name")
+            return null
+        }
         val remoteName = remote.name
         val localRemotePath = if (isRawLocal(remote)) "${getLocalRemotePathPrefix(remote, context)}/" else ""
         val oldFilePath = "$remoteName:$localRemotePath${moveItem.path}"
         val newFilePath = if (newLocation == "//$remoteName") {
             "$remoteName:$localRemotePath${moveItem.name}"
         } else {
+            if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(newLocation)) {
+                return null
+            }
             "$remoteName:$localRemotePath$newLocation/${moveItem.name}"
         }
         return try {
             getRuntimeProcess(
-                createCommandWithOptions("moveto", oldFilePath, newFilePath, "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log"),
+                createCommandWithOptions("moveto", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log", "--", oldFilePath, newFilePath),
                 getRcloneEnv()
             )
         } catch (e: IOException) {
@@ -1004,6 +1189,12 @@ class Rclone(private val context: Context) {
 
     fun moveTo(remote: RemoteItem, oldFile: String, newFile: String): Boolean {
         ensureSafServerStarted(remote)
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remote.name) ||
+            !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(oldFile) ||
+            !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(newFile)
+        ) {
+            return false
+        }
         val remoteName = remote.name
         val localRemotePath = if (isRawLocal(remote)) "${getLocalRemotePathPrefix(remote, context)}/" else ""
         val oldFilePath = "$remoteName:$localRemotePath$oldFile"
@@ -1011,7 +1202,7 @@ class Rclone(private val context: Context) {
         val errOutput = StringBuffer()
         var process: Process? = null
         return try {
-            process = getRuntimeProcess(createCommandWithOptions("moveto", oldFilePath, newFilePath), getRcloneEnv())
+            process = getRuntimeProcess(createCommandWithOptions("moveto", "--", oldFilePath, newFilePath), getRcloneEnv())
             val errDrainer = startStderrDrainer(process, errOutput)
             BufferedReader(InputStreamReader(process.inputStream, StandardCharsets.UTF_8)).use { reader ->
                 while (reader.readLine() != null) {
@@ -1024,7 +1215,7 @@ class Rclone(private val context: Context) {
                 Thread.currentThread().interrupt()
             }
             if (process.exitValue() != 0) {
-                val errText = errOutput.toString().trim()
+                val errText = ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(errOutput.toString().trim())
                 FLog.e(TAG, "moveTo: exit %d: %s", process.exitValue(), errText)
                 val prefs = PreferenceManager.getDefaultSharedPreferences(context)
                 if (errText.isNotEmpty() && prefs.getBoolean(context.getString(R.string.pref_key_logs), false)) {
@@ -1135,7 +1326,7 @@ class Rclone(private val context: Context) {
 
     @Throws(IOException::class)
     fun downloadToPipeHandle(rclonePath: String): DownloadPipeHandle {
-        val process = getRuntimeProcess(createCommandWithOptions("cat", rclonePath), getRcloneEnv())
+        val process = getRuntimeProcess(createCommandWithOptions("cat", "--", rclonePath), getRcloneEnv())
         try {
             process.outputStream.close()
         } catch (_: IOException) {
@@ -1148,7 +1339,7 @@ class Rclone(private val context: Context) {
     @Throws(IOException::class)
     fun uploadFromPipeHandle(rclonePath: String): UploadPipeHandle {
         val process = getRuntimeProcess(
-            createCommandWithOptions("rcat", rclonePath, "--streaming-upload-cutoff", "500K"),
+            createCommandWithOptions("rcat", "--streaming-upload-cutoff", "500K", "--", rclonePath),
             getRcloneEnv()
         )
         val stdoutDrainer = Thread({
@@ -1176,7 +1367,8 @@ class Rclone(private val context: Context) {
     fun uploadFromPipe(rclonePath: String): OutputStream = uploadFromPipeHandle(rclonePath).outputStream
 
     fun emptyTrashCan(remote: String): Boolean {
-        val command = createCommandWithOptions("cleanup", "$remote:")
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remote)) return false
+        val command = createCommandWithOptions("cleanup", "--", "$remote:")
         val errOutput = StringBuffer()
         var process: Process? = null
         return try {
@@ -1206,11 +1398,13 @@ class Rclone(private val context: Context) {
     }
 
     fun link(remote: RemoteItem, filePath: String): String? {
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remote.name)) return null
+        if (filePath != "//${remote.name}" && !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(filePath)) return null
         var linkPath = "${remote.name}:"
         if (isRawLocal(remote)) linkPath += "${getLocalRemotePathPrefix(remote, context)}/"
         if (filePath != "//${remote.name}") linkPath += filePath
 
-        val command = createCommandWithOptions("link", linkPath)
+        val command = createCommandWithOptions("link", "--", linkPath)
         val errOutput = StringBuffer()
         var process: Process? = null
         return try {
@@ -1229,7 +1423,12 @@ class Rclone(private val context: Context) {
                 Thread.currentThread().interrupt()
             }
             if (process.exitValue() != 0) {
-                FLog.e(TAG, "link: exit %d: %s", process.exitValue(), errOutput.toString().trim())
+                FLog.e(
+                    TAG,
+                    "link: exit %d: %s",
+                    process.exitValue(),
+                    ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(errOutput.toString().trim())
+                )
                 null
             } else {
                 firstLine
@@ -1248,9 +1447,14 @@ class Rclone(private val context: Context) {
 
     private fun calculateHash(remote: RemoteItem, fileItem: FileItem, hashCommand: String): String {
         ensureSafServerStarted(remote)
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remote.name) ||
+            !ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRelativePath(fileItem.path)
+        ) {
+            return context.getString(R.string.hash_error)
+        }
         val localRemotePath = if (isRawLocal(remote)) "${getLocalRemotePathPrefix(remote, context)}/" else ""
         val remoteAndPath = "${remote.name}:$localRemotePath${fileItem.path}"
-        val command = createCommandWithOptions(hashCommand, remoteAndPath)
+        val command = createCommandWithOptions(hashCommand, "--", remoteAndPath)
         val errOutput = StringBuffer()
         var process: Process? = null
         return try {
@@ -1269,7 +1473,13 @@ class Rclone(private val context: Context) {
                 Thread.currentThread().interrupt()
             }
             if (process.exitValue() != 0) {
-                FLog.e(TAG, "%s: exit %d: %s", hashCommand, process.exitValue(), errOutput.toString().trim())
+                FLog.e(
+                    TAG,
+                    "%s: exit %d: %s",
+                    hashCommand,
+                    process.exitValue(),
+                    ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(errOutput.toString().trim())
+                )
                 return context.getString(R.string.hash_error)
             }
             if (line.isNullOrBlank()) {
@@ -1339,7 +1549,8 @@ class Rclone(private val context: Context) {
     }
 
     fun reconnectRemote(remoteItem: RemoteItem): Process? {
-        val command = createCommand("config", "reconnect", "${remoteItem.name}:")
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remoteItem.name)) return null
+        val command = createCommand("config", "reconnect", "--", "${remoteItem.name}:")
         return try {
             getRuntimeProcess(command, getRcloneEnv())
         } catch (e: IOException) {
@@ -1356,16 +1567,18 @@ class Rclone(private val context: Context) {
         useBrowser: Boolean,
         manualToken: String? = null
     ): Process? {
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remoteItem.name)) return null
+        val cleanToken = manualToken?.replace("\r", "")?.replace("\n", "")?.replace("\u0000", "")?.trim()
         val command = if (useBrowser) {
             createCommand(
-                "config", "update", remoteItem.name,
+                "config", "update", "--", remoteItem.name,
                 "config_refresh_token=true",
                 "config_is_local=true"
             )
-        } else if (!manualToken.isNullOrBlank()) {
-            createCommand("config", "update", remoteItem.name, "token=${manualToken.trim()}")
+        } else if (!cleanToken.isNullOrBlank()) {
+            createCommand("config", "update", "--", remoteItem.name, "token=$cleanToken")
         } else {
-            createCommand("config", "reconnect", "${remoteItem.name}:")
+            createCommand("config", "reconnect", "--", "${remoteItem.name}:")
         }
         return try {
             getRuntimeProcess(command, getRcloneEnv())
@@ -1376,7 +1589,8 @@ class Rclone(private val context: Context) {
     }
 
     fun aboutRemote(remoteItem: RemoteItem): AboutResult {
-        val command = createCommand("about", "--json", "${remoteItem.name}:")
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeRemoteNameForExec(remoteItem.name)) return AboutResult()
+        val command = createCommand("about", "--json", "--", "${remoteItem.name}:")
         val output = StringBuilder()
         val errOutput = StringBuffer()
         var process: Process? = null
@@ -1396,7 +1610,7 @@ class Rclone(private val context: Context) {
                 Thread.currentThread().interrupt()
             }
             if (process.exitValue() != 0) {
-                val errText = errOutput.toString().trim()
+                val errText = ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(errOutput.toString().trim())
                 FLog.e(TAG, "aboutRemote: rclone error, exit(%d): %s", process.exitValue(), errText)
                 val prefs = PreferenceManager.getDefaultSharedPreferences(context)
                 if (errText.isNotEmpty() && prefs.getBoolean(context.getString(R.string.pref_key_logs), false)) {
@@ -1522,66 +1736,49 @@ class Rclone(private val context: Context) {
     }
 
     fun decryptConfig(password: String): Boolean {
+        val appsFileDir = context.filesDir
+        val file = File(appsFileDir, "rclone.conf")
+        val tempFile = File.createTempFile("rclone.conf-", ".tmp", appsFileDir)
         val command = createCommand("--ask-password=false", "config", "show")
         val env = getRcloneEnv("RCLONE_CONFIG_PASS=$password")
         val errOutput = StringBuffer()
         val process = try {
             getRuntimeProcess(command, env)
         } catch (e: IOException) {
+            VaultCrypto.secureDelete(tempFile)
             FLog.e(TAG, "decryptConfig: error running rclone", e)
             return false
         }
 
         val errDrainer = startStderrDrainer(process, errOutput)
-        val result = ArrayList<String>()
         try {
-            BufferedReader(InputStreamReader(process.inputStream, StandardCharsets.UTF_8)).use { reader ->
-                var line: String?
-                while (reader.readLine().also { line = it } != null) {
-                    result.add(line!!)
-                }
+            // Stream decrypted stdout directly to temp file rather than buffering the whole config in heap Strings.
+            FileOutputStream(tempFile).use { fos ->
+                process.inputStream.copyTo(fos, 16 * 1024)
+                fos.flush()
+                fos.fd.sync()
             }
-        } catch (e: IOException) {
-            process.destroy()
-            FLog.e(TAG, "decryptConfig: error copying rclone stdout", e)
-            return false
-        }
-
-        try {
             process.waitFor()
             errDrainer.join(500)
+            if (process.exitValue() != 0) {
+                FLog.w(TAG, "decryptConfig: exit %d", process.exitValue())
+                return false
+            }
+            val replaced = VaultManager.runIfUnlocked(context) {
+                replaceFileAtomically(tempFile, file)
+                invalidateConfigCache()
+                VaultManager.syncRcloneConfToVault(context)
+                true
+            }
+            return replaced
+        } catch (e: IOException) {
+            process.destroy()
+            FLog.e(TAG, "decryptConfig: error decrypting/replacing config", e)
+            return false
         } catch (e: InterruptedException) {
             process.destroy()
             Thread.currentThread().interrupt()
             FLog.e(TAG, "decryptConfig: error waiting for rclone", e)
-            return false
-        }
-
-        if (process.exitValue() != 0) {
-            FLog.w(TAG, "decryptConfig: exit %d: %s", process.exitValue(), errOutput.toString().trim())
-            return false
-        }
-
-        val appsFileDir = context.filesDir
-        val file = File(appsFileDir, "rclone.conf")
-        val tempFile = File.createTempFile("rclone.conf-", ".tmp", appsFileDir)
-        try {
-            FileOutputStream(tempFile).use { fos ->
-                OutputStreamWriter(fos, StandardCharsets.UTF_8).use { writer ->
-                    for (line2 in result) {
-                        writer.write(line2)
-                        writer.write('\n'.code)
-                    }
-                    writer.flush()
-                    fos.fd.sync()
-                }
-            }
-            replaceFileAtomically(tempFile, file)
-            invalidateConfigCache()
-            VaultManager.syncRcloneConfToVault(context)
-            return true
-        } catch (e: IOException) {
-            FLog.e(TAG, "decryptConfig: error writing/replacing decrypted config", e)
             return false
         } finally {
             if (tempFile.exists()) {
@@ -1613,15 +1810,26 @@ class Rclone(private val context: Context) {
 
         ZipInputStream(BufferedInputStream(inputStream)).use { zipInputStream ->
             var zipEntry: ZipEntry?
+            var entryCount = 0
+            var foundTarget = false
+            val maxBytes = if (target == "rclone.conf") 8L * 1024L * 1024L else 4L * 1024L * 1024L
             val buffer = ByteArray(4096)
             while (zipInputStream.nextEntry.also { zipEntry = it } != null) {
+                entryCount++
+                if (entryCount > 64) {
+                    throw IOException("ZIP archive contains too many entries")
+                }
                 if (zipEntry!!.name == target) {
+                    if (foundTarget) {
+                        throw IOException("ZIP archive contains duplicate entry: $target")
+                    }
+                    foundTarget = true
                     FileOutputStream(targetfile).use { out ->
                         var totalRead = 0L
                         var count: Int
                         while (zipInputStream.read(buffer).also { count = it } != -1) {
                             totalRead += count
-                            if (totalRead > MAX_ZIP_ENTRY_BYTES) {
+                            if (totalRead > maxBytes) {
                                 throw IOException("ZIP entry exceeds maximum allowed size: $target")
                             }
                             out.write(buffer, 0, count)
@@ -1629,11 +1837,10 @@ class Rclone(private val context: Context) {
                         out.flush()
                         out.fd.sync()
                     }
-                    zipInputStream.closeEntry()
-                    return targetfile
                 }
                 zipInputStream.closeEntry()
             }
+            if (foundTarget) return targetfile
         }
         return null
     }
@@ -1733,7 +1940,7 @@ class Rclone(private val context: Context) {
                     FileOutputStream(tempFile).use { out ->
                         val buffer = ByteArray(4096)
                         var total = 0L
-                        val maxBytes = 64L * 1024L * 1024L
+                        val maxBytes = 8L * 1024L * 1024L
                         var read: Int
                         while (input.read(buffer).also { read = it } != -1) {
                             total += read
@@ -1766,7 +1973,13 @@ class Rclone(private val context: Context) {
     }
 
     fun isValidConfig(path: String): Boolean {
-        val command = arrayOf(rclone, "-vvv", "--ask-password=false", "--config", path, "listremotes")
+        val loggingEnabled = PreferenceManager.getDefaultSharedPreferences(context)
+            .getBoolean(context.getString(R.string.pref_key_logs), false)
+        val command = if (loggingEnabled) {
+            arrayOf(rclone, "-v", "--ask-password=false", "--config", path, "listremotes")
+        } else {
+            arrayOf(rclone, "--ask-password=false", "--config", path, "listremotes")
+        }
         val errOutput = StringBuffer()
         val stdOutput = StringBuilder()
         var process: Process? = null
@@ -1812,7 +2025,12 @@ class Rclone(private val context: Context) {
                 ) {
                     return true
                 }
-                FLog.w(TAG, "isValidConfig: rejected config (exit %d): %s", process.exitValue(), errOutput.toString().trim())
+                FLog.w(
+                    TAG,
+                    "isValidConfig: rejected config (exit %d): %s",
+                    process.exitValue(),
+                    ca.pkay.rcloneexplorer.security.SecurityUtils.redactSensitiveText(errOutput.toString().trim())
+                )
                 return false
             }
             true
@@ -1823,6 +2041,44 @@ class Rclone(private val context: Context) {
             process?.destroy()
             Thread.currentThread().interrupt()
             false
+        }
+    }
+
+    @Throws(IOException::class)
+    fun exportEncryptedConfigFile(uri: Uri, password: CharArray) {
+        val configFile = File(rcloneConf)
+        val inputStream = context.contentResolver.openInputStream(Uri.fromFile(configFile))
+            ?: throw IOException("Could not open source stream for backup export")
+        val baos = java.io.ByteArrayOutputStream()
+        try {
+            inputStream.use { ins ->
+                ZipOutputStream(baos).use { zos ->
+                    zos.putNextEntry(ZipEntry("rcx.json"))
+                    zos.write(Exporter.create(context).toByteArray(StandardCharsets.UTF_8))
+                    zos.closeEntry()
+                    zos.putNextEntry(ZipEntry("rcx.prefs"))
+                    zos.write(SharedPreferencesBackup.export(context).toByteArray(StandardCharsets.UTF_8))
+                    zos.closeEntry()
+                    zos.putNextEntry(ZipEntry("rclone.conf"))
+                    ins.copyTo(zos, 32 * 1024)
+                    zos.closeEntry()
+                    zos.finish()
+                }
+            }
+            val plainZip = baos.toByteArray()
+            val encrypted = try {
+                VaultCrypto.encryptWithPassword(plainZip, password)
+            } finally {
+                VaultCrypto.zero(plainZip)
+            }
+            val outputStream = context.contentResolver.openOutputStream(uri)
+                ?: throw IOException("Could not open destination stream for backup export")
+            outputStream.use { os ->
+                os.write(encrypted)
+                os.flush()
+            }
+        } catch (e: JSONException) {
+            throw IOException("Failed to serialize configuration backup", e)
         }
     }
 
@@ -1981,9 +2237,63 @@ class Rclone(private val context: Context) {
         const val SERVE_PROTOCOL_DLNA = 4
         const val RCLONE_CONFIG_NAME_KEY = "rclone_remote_name"
 
-        private const val MAX_ZIP_ENTRY_BYTES = 64L * 1024L * 1024L
-        private const val MAX_ZIP_TEXT_CHARS = 16 * 1024 * 1024
+        private const val MAX_ZIP_ENTRY_BYTES = 8L * 1024L * 1024L
+        private const val MAX_ZIP_TEXT_CHARS = 4 * 1024 * 1024
         private const val MAX_ERROR_LOG_CHARS = 256 * 1024
+
+        @Volatile
+        private var cachedSafPlainPass: String? = null
+        @Volatile
+        private var cachedSafObscuredPass: String? = null
+
+        @JvmStatic
+        fun appendSafEnvOverrides(context: Context, envOut: MutableList<String>) {
+            if (!SafAccessProvider.isServerRunning()) return
+            val activeUrl = SafAccessProvider.getActiveUrl() ?: return
+            val user = SafAccessProvider.getUser(context) ?: return
+            val plainPass = SafAccessProvider.getPassword(context) ?: return
+            val obscured = synchronized(configCacheLock) {
+                if (cachedSafPlainPass == plainPass && !cachedSafObscuredPass.isNullOrEmpty()) {
+                    cachedSafObscuredPass
+                } else {
+                    val obs = try {
+                        obscureDirect(context, plainPass)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (!obs.isNullOrEmpty()) {
+                        cachedSafPlainPass = plainPass
+                        cachedSafObscuredPass = obs
+                    }
+                    obs
+                }
+            } ?: return
+            // rclone v1.76.1 fs.ConfigToEnv keeps hyphens in the remote section name ("LOCAL-SAF").
+            envOut.add("RCLONE_CONFIG_LOCAL-SAF_URL=$activeUrl")
+            envOut.add("RCLONE_CONFIG_LOCAL-SAF_USER=$user")
+            envOut.add("RCLONE_CONFIG_LOCAL-SAF_PASS=$obscured")
+        }
+
+        private fun obscureDirect(context: Context, pass: String): String? {
+            val rcloneBin = "${context.applicationInfo.nativeLibraryDir}/librclone.so"
+            val tmpDir = context.cacheDir.absolutePath
+            val filesDir = context.filesDir.absolutePath
+            val baseEnv = arrayOf("TMPDIR=$tmpDir", "HOME=$filesDir", "XDG_CONFIG_HOME=$filesDir", "XDG_CACHE_HOME=$tmpDir")
+            val proc = Runtime.getRuntime().exec(arrayOf(rcloneBin, "--ask-password=false", "obscure", "-"), baseEnv)
+            return try {
+                OutputStreamWriter(proc.outputStream, StandardCharsets.UTF_8).use { writer ->
+                    writer.write(pass)
+                    writer.write('\n'.code)
+                    writer.flush()
+                }
+                val line = BufferedReader(InputStreamReader(proc.inputStream, StandardCharsets.UTF_8)).use { it.readLine() }
+                proc.waitFor()
+                if (proc.exitValue() == 0) line else null
+            } catch (_: Exception) {
+                proc.destroy()
+                null
+            }
+        }
 
         private val lsjsonFactory = JsonFactory()
         private data class ConfigStamp(val path: String, val lastModified: Long, val length: Long)
@@ -2024,7 +2334,13 @@ class Rclone(private val context: Context) {
             if (env == null) return emptyArray()
             return Array(env.size) { i ->
                 val entry = env[i]
-                if (entry.startsWith("RCLONE_CONFIG_PASS=") || entry.contains("_proxy=")) {
+                val upper = entry.uppercase(Locale.ROOT)
+                if (upper.startsWith("RCLONE_CONFIG_PASS=") ||
+                    upper.startsWith("RCLONE_RC_PASS=") ||
+                    upper.startsWith("RCLONE_PASS=") ||
+                    (upper.startsWith("RCLONE_CONFIG_") && (upper.contains("_PASS=") || upper.contains("_SECRET=") || upper.contains("_TOKEN="))) ||
+                    upper.contains("_PROXY=")
+                ) {
                     "${entry.substring(0, entry.indexOf('=') + 1)}***REDACTED***"
                 } else {
                     entry

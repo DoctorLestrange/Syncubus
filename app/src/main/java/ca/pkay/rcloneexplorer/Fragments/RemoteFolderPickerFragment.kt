@@ -277,9 +277,7 @@ class RemoteFolderPickerFragment :
         registerReceivers()
         if (showThumbnails && !isThumbnailsServiceRunning) {
             try {
-                if (thumbnailServerAuth.isEmpty() || thumbnailServerPort <= 0) {
-                    initializeThumbnailParams()
-                }
+                initializeThumbnailParams()
                 startThumbnailService()
             } catch (e: IllegalStateException) {
                 FLog.e(TAG, "onStart: disabling thumbnails, no port available", e)
@@ -422,7 +420,7 @@ class RemoteFolderPickerFragment :
         val values = ByteArray(16)
         SecureRandom().nextBytes(values)
         thumbnailServerAuth = Base64.encodeToString(values, Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE)
-        thumbnailServerPort = allocatePort(29179, true)
+        thumbnailServerPort = ca.pkay.rcloneexplorer.util.RemoteFileActions.allocatePort(0, false)
     }
 
     private fun searchClicked() {
@@ -815,17 +813,7 @@ class RemoteFolderPickerFragment :
             }
 
         private fun allocatePort(port: Int, allocateFallback: Boolean): Int {
-            try {
-                ServerSocket(port).use { serverSocket ->
-                    serverSocket.reuseAddress = true
-                    return serverSocket.localPort
-                }
-            } catch (e: IOException) {
-                if (allocateFallback) {
-                    return allocatePort(0, false)
-                }
-            }
-            throw IllegalStateException("No port available")
+            return ca.pkay.rcloneexplorer.util.RemoteFileActions.allocatePort(0, false)
         }
     }
 }

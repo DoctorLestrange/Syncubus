@@ -500,9 +500,7 @@ class FileExplorerFragment : Fragment(),
 
         if (showThumbnails && !isThumbnailsServiceRunning) {
             try {
-                if (thumbnailServerAuth == null || thumbnailServerPort <= 0) {
-                    initializeThumbnailParams()
-                }
+                initializeThumbnailParams()
                 startThumbnailService()
             } catch (e: IllegalStateException) {
                 FLog.e(TAG, "onStart: disabling thumbnails, no port available", e)
@@ -673,10 +671,11 @@ class FileExplorerFragment : Fragment(),
 
         when (requestCode) {
             FILE_PICKER_UPLOAD_RESULT -> if (resultCode == FragmentActivity.RESULT_OK && data != null) {
-                @Suppress("UNCHECKED_CAST")
-                val result = data.getSerializableExtra(FilePicker.FILE_PICKER_RESULT) as? ArrayList<File> ?: return
-                for (file in result) {
-                    EphemeralTaskManager.queueUpload(ctx, currentRemote, file.path, dir.currentPath)
+                val resultPaths = data.getStringArrayListExtra(FilePicker.FILE_PICKER_RESULT) ?: return
+                for (path in resultPaths) {
+                    if (path.isNotBlank()) {
+                        EphemeralTaskManager.queueUpload(ctx, currentRemote, path, dir.currentPath)
+                    }
                 }
             }
             FILE_PICKER_DOWNLOAD_RESULT -> {
@@ -826,6 +825,12 @@ class FileExplorerFragment : Fragment(),
         // GH-87: Release old stream
         ctx.stopService(Intent(ctx, StreamingService::class.java))
 
+        val allocatedPort = try {
+            RemoteFileActions.allocatePort(0, false)
+        } catch (_: IllegalStateException) {
+            Toasty.error(ctx, ctx.getString(R.string.streaming_task_failed), Toast.LENGTH_LONG, true).show()
+            return
+        }
         val intent = Intent(context ?: ctx, StreamingService::class.java).apply {
             putExtra(StreamingService.SERVE_PATH_ARG, dir.currentPath)
             putExtra(StreamingService.REMOTE_ARG, currentRemote)
@@ -833,6 +838,7 @@ class FileExplorerFragment : Fragment(),
             putExtra(StreamingService.ALLOW_REMOTE_ACCESS, allowRemoteAccess)
             putExtra(StreamingService.AUTHENTICATION_USERNAME, user)
             putExtra(StreamingService.AUTHENTICATION_PASSWORD, password)
+            putExtra(StreamingService.SERVE_PORT, allocatedPort)
         }
 
         val serveProtocol = when (protocol) {
@@ -891,7 +897,7 @@ class FileExplorerFragment : Fragment(),
         val values = ByteArray(16)
         random.nextBytes(values)
         thumbnailServerAuth = Base64.encodeToString(values, Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE)
-        thumbnailServerPort = RemoteFileActions.allocatePort(29179, true)
+        thumbnailServerPort = RemoteFileActions.allocatePort(0, false)
     }
 
     private fun searchClicked() {
@@ -1877,8 +1883,9 @@ class FileExplorerFragment : Fragment(),
         val value = input
         when (tag) {
             "new dir" -> {
-                if (value.trim().isEmpty()) return
-                val newDir = if (dir.currentPath == "//$remoteName") value else "${dir.currentPath}/$value"
+                val trimmed = value.trim()
+                if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeSingleName(trimmed)) return
+                val newDir = if (dir.currentPath == "//$remoteName") trimmed else "${dir.currentPath}/$trimmed"
                 runMakeDirectoryTask(newDir)
             }
             "rename file" -> {
