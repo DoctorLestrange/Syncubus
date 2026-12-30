@@ -28,8 +28,8 @@ jobs:
             echo "::error::Could not find sdkmanager under $SDK_DIR/cmdline-tools"
             exit 1
           fi
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-34" "build-tools;35.0.0"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-34" "build-tools;35.0.0"
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
       - name: Run Linter
