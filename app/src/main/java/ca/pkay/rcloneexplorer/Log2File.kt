@@ -55,7 +55,7 @@ class Log2File(context: Context) {
         private var cachedDir: File? = null
 
         private fun resolveLogDir(appCtx: Context): File =
-            cachedDir ?: (appCtx.getExternalFilesDir("logs") ?: File(appCtx.filesDir, "logs"))
+            cachedDir ?: File(appCtx.filesDir, "logs")
                 .also { cachedDir = it }
     }
 }

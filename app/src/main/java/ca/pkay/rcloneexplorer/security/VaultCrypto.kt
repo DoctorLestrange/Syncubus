@@ -216,7 +216,7 @@ object VaultCrypto {
                 var backedUp = false
                 try {
                     if (target.exists()) {
-                        backupFile.delete()
+                        secureDelete(backupFile)
                         backedUp = target.renameTo(backupFile)
                     }
                     if (!tempFile.renameTo(target)) {
@@ -231,7 +231,10 @@ object VaultCrypto {
                         secureDelete(backupFile)
                     }
                 } catch (copyErr: Exception) {
-                    if (backedUp && backupFile.exists() && !target.exists()) {
+                    if (backedUp && backupFile.exists()) {
+                        if (target.exists()) {
+                            secureDelete(target)
+                        }
                         backupFile.renameTo(target)
                     }
                     throw copyErr

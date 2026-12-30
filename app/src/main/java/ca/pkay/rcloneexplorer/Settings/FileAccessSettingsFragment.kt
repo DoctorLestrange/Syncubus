@@ -153,6 +153,7 @@ class FileAccessSettingsFragment : Fragment() {
                 RemoteConfigHelper.enableSaf(appContext)
             } else {
                 rclone?.deleteRemote(SafConstants.SAF_REMOTE_NAME)
+                ca.pkay.rcloneexplorer.util.FavoritesRepository.handleRemoteDeleted(appContext, SafConstants.SAF_REMOTE_NAME)
                 VaultManager.syncRcloneConfToVault(appContext)
             }
         }

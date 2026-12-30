@@ -35,6 +35,7 @@ class DatabaseHandler(context: Context?) :
         }
         try {
             db.execSQL("PRAGMA secure_delete = ON")
+            db.execSQL("PRAGMA temp_store = MEMORY")
         } catch (_: Exception) {
         }
     }
@@ -821,7 +822,7 @@ class DatabaseHandler(context: Context?) :
         return when(cursor.getInt(cursorid)){
             0 -> false
             1 -> true
-            else -> true
+            else -> false
         }
     }
 }

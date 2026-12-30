@@ -43,7 +43,7 @@ data class Trigger(var id: Long) {
 
 
     fun getWeekdays(): Int {
-        return weekdays.toInt()
+        return weekdays.toInt() and 0xFF
     }
 
     fun setWeekdays(weekdays: Byte) {

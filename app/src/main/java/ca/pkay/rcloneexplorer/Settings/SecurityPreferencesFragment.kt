@@ -599,6 +599,10 @@ class SecurityPreferencesFragment : PreferenceFragmentCompat() {
             VaultManager.isExternalFlowActive = false
             isBiometricPromptShowing = false
         }
+        val ctx = context?.applicationContext
+        if (!changing && ctx != null && !BiometricVaultHelper.hasEnrollmentFile(ctx)) {
+            BiometricVaultHelper.cleanupPendingEnrollmentKey()
+        }
         executor.shutdown()
         super.onDestroy()
     }

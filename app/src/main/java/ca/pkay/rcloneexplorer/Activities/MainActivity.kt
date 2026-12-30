@@ -201,7 +201,7 @@ class MainActivity : AppCompatActivity(),
         syncChromeForCurrentFragment()
     }
 
-    private fun syncChromeForCurrentFragment() {
+    private fun syncChromeForCurrentFragment(animate: Boolean = true) {
         val current = fragment
         val inExplorer = current is FileExplorerFragment
         val inPermission = current is PermissionFragment
@@ -212,7 +212,7 @@ class MainActivity : AppCompatActivity(),
             findViewById<View>(R.id.search_bar)?.visibility = View.GONE
             findViewById<View>(R.id.breadcrumb_view)?.visibility = View.GONE
         }
-        setBottomNavVisible(!showSubpageBack, animate = true)
+        setBottomNavVisible(!showSubpageBack, animate = animate && (navBar?.isLaidOut == true))
         invalidateOptionsMenu()
     }
 
@@ -220,7 +220,8 @@ class MainActivity : AppCompatActivity(),
         if (!isPhoneBottomNav) return
         val bar = navBar ?: return
         val divider = navDivider
-        val targetTranslation = if (visible) 0f else (bar.height.takeIf { it > 0 }?.toFloat() ?: 240f)
+        val fallbackPx = 80f * resources.displayMetrics.density
+        val targetTranslation = if (visible) 0f else (bar.height.takeIf { it > 0 }?.toFloat() ?: fallbackPx)
         if (!animate) {
             bar.animate().cancel()
             bar.translationY = targetTranslation
@@ -341,7 +342,7 @@ class MainActivity : AppCompatActivity(),
                 startRemotesFragment()
             } else {
                 selectNavItem(currentTabKey)
-                syncChromeForCurrentFragment()
+                syncChromeForCurrentFragment(animate = false)
             }
         } else if (bundle != null && bundle.containsKey(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)) {
             val remoteName = bundle.getString(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)
@@ -552,16 +553,22 @@ class MainActivity : AppCompatActivity(),
 
         when (requestCode) {
             READ_REQUEST_CODE -> {
-                VaultManager.isExternalFlowActive = false
                 if (resultCode == Activity.RESULT_OK) {
-                    val uri = data?.data ?: return
+                    val uri = data?.data
+                    if (uri == null) {
+                        VaultManager.isExternalFlowActive = false
+                        return
+                    }
                     // If vault auto-locked while the file picker was open, wait until after unlock
                     // so unlock() cannot overwrite the freshly imported rclone.conf.
                     if (VaultManager.isLocked(this)) {
+                        VaultManager.isExternalFlowActive = false
                         pendingImportUri = uri
                     } else {
                         runCopyConfigFile(uri)
                     }
+                } else {
+                    VaultManager.isExternalFlowActive = false
                 }
             }
             SETTINGS_CODE -> if (resultCode == RESULT_OK) {
@@ -571,12 +578,23 @@ class MainActivity : AppCompatActivity(),
                 }
             }
             WRITE_REQUEST_CODE -> {
-                VaultManager.isExternalFlowActive = false
-                if (resultCode == RESULT_OK) {
-                    val uri = data?.data ?: return
+                if (resultCode == Activity.RESULT_OK) {
+                    val uri = data?.data
+                    if (uri == null) {
+                        VaultManager.isExternalFlowActive = false
+                        return
+                    }
                     val appCtx = applicationContext
                     Thread {
                         try {
+                            if (VaultManager.isLocked(appCtx)) {
+                                runOnUiThread {
+                                    if (!isFinishing) {
+                                        Toasty.error(appCtx, getString(R.string.error_exporting_config_file), Toast.LENGTH_SHORT, true).show()
+                                    }
+                                }
+                                return@Thread
+                            }
                             rclone.exportConfigFile(uri)
                         } catch (e: IOException) {
                             FLog.e(TAG, "Could not export config file to %s", e, uri)
@@ -585,8 +603,12 @@ class MainActivity : AppCompatActivity(),
                                     Toasty.error(appCtx, getString(R.string.error_exporting_config_file), Toast.LENGTH_SHORT, true).show()
                                 }
                             }
+                        } finally {
+                            VaultManager.isExternalFlowActive = false
                         }
                     }.start()
+                } else {
+                    VaultManager.isExternalFlowActive = false
                 }
             }
             FileExplorerFragment.STREAMING_INTENT_RESULT -> {
@@ -824,6 +846,7 @@ class MainActivity : AppCompatActivity(),
         }
 
         backgroundExecutor.execute {
+            try {
             var statusCode = failureUnspecified
             val resolver = context.contentResolver
             val mime = resolver.getType(uri)
@@ -878,28 +901,57 @@ class MainActivity : AppCompatActivity(),
                             statusCode = failureZipInvalidConf
                             false
                         } else {
+                            val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+                            val prevDbJson = try {
+                                ca.pkay.rcloneexplorer.Database.json.Exporter.create(context)
+                            } catch (_: Exception) {
+                                null
+                            }
+                            val prevPrefsJson = try {
+                                SharedPreferencesBackup.export(context)
+                            } catch (_: Exception) {
+                                null
+                            }
                             try {
-                                val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-                                prefs.edit()
-                                    .remove(getString(R.string.shared_preferences_pinned_remotes))
-                                    .remove(getString(R.string.shared_preferences_drawer_pinned_remotes))
-                                    .remove(getString(R.string.shared_preferences_hidden_remotes))
-                                    .remove(getString(R.string.pref_key_accessible_storage_locations))
-                                    .apply()
-                                Importer.importJson(dbJson, context)
-                                SharedPreferencesBackup.importJson(prefsJson, context)
-                                Rclone.invalidateConfigCache()
-                                VaultManager.syncRcloneConfToVault(context)
-                                VaultManager.syncTasksToVault(context)
-                                VaultManager.syncPrefsToVault(context)
-                                statusCode = successImport
-                                true
+                                if (VaultManager.isLocked(context)) {
+                                    statusCode = failureUnspecified
+                                    false
+                                } else {
+                                    prefs.edit()
+                                        .remove(getString(R.string.shared_preferences_pinned_remotes))
+                                        .remove(getString(R.string.shared_preferences_drawer_pinned_remotes))
+                                        .remove(getString(R.string.shared_preferences_hidden_remotes))
+                                        .remove(getString(R.string.pref_key_accessible_storage_locations))
+                                        .apply()
+                                    Importer.importJson(dbJson, context)
+                                    SharedPreferencesBackup.importJson(prefsJson, context)
+                                    Rclone.invalidateConfigCache()
+                                    VaultManager.syncRcloneConfToVault(context)
+                                    VaultManager.syncTasksToVault(context)
+                                    VaultManager.syncPrefsToVault(context)
+                                    statusCode = successImport
+                                    true
+                                }
                             } catch (e: Exception) {
                                 if (hadPriorConf && backupConf.exists()) {
                                     try {
                                         backupConf.copyTo(confFile, overwrite = true)
                                         Rclone.invalidateConfigCache()
                                         VaultManager.syncRcloneConfToVault(context)
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                                if (prevDbJson != null) {
+                                    try {
+                                        Importer.importJson(prevDbJson, context)
+                                        VaultManager.syncTasksToVault(context)
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                                if (prevPrefsJson != null) {
+                                    try {
+                                        SharedPreferencesBackup.importJson(prevPrefsJson, context)
+                                        VaultManager.syncPrefsToVault(context)
                                     } catch (_: Exception) {
                                     }
                                 }
@@ -985,6 +1037,9 @@ class MainActivity : AppCompatActivity(),
                         Toasty.success(context, getString(R.string.import_config_success_count, importedRemotes.size), Toast.LENGTH_SHORT, true).show()
                     }
                 }
+            }
+            } finally {
+                VaultManager.isExternalFlowActive = false
             }
         }
     }
@@ -1131,6 +1186,20 @@ class MainActivity : AppCompatActivity(),
             val options = arrayListOf(id, "alias", "remote", path)
             FLog.d(TAG, "Adding local remote [%s] remote = %s", id, path)
             val process = rclone.configCreate(options) ?: return
+            val stdoutDrainer = Thread {
+                try {
+                    process.inputStream.bufferedReader().use { it.readText() }
+                } catch (_: Exception) {
+                }
+            }
+            val stderrDrainer = Thread {
+                try {
+                    process.errorStream.bufferedReader().use { it.readText() }
+                } catch (_: Exception) {
+                }
+            }
+            stdoutDrainer.start()
+            stderrDrainer.start()
             try {
                 process.waitFor()
                 if (process.exitValue() != 0) {
@@ -1138,11 +1207,16 @@ class MainActivity : AppCompatActivity(),
                     return
                 }
             } catch (e: InterruptedException) {
+                process.destroy()
+                Thread.currentThread().interrupt()
                 FLog.e(TAG, "addLocalRemote: process error", e)
                 return
+            } finally {
+                try { stdoutDrainer.join(500) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+                try { stderrDrainer.join(500) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
             }
             val renamedRemotes = HashSet(pref.getStringSet(getString(R.string.pref_key_renamed_remotes), emptySet()) ?: emptySet())
-            val pinnedRemotes = HashSet(pref.getStringSet(getString(R.string.shared_preferences_drawer_pinned_remotes), emptySet()) ?: emptySet())
+            val pinnedRemotes = HashSet(pref.getStringSet(getString(R.string.shared_preferences_pinned_remotes), emptySet()) ?: emptySet())
             val generatedRemotes = HashSet(pref.getStringSet(getString(R.string.pref_key_local_alias_remotes), emptySet()) ?: emptySet())
             renamedRemotes.add(id)
             pinnedRemotes.add(id)
@@ -1150,7 +1224,7 @@ class MainActivity : AppCompatActivity(),
             pref.edit()
                 .putStringSet(getString(R.string.pref_key_renamed_remotes), renamedRemotes)
                 .putString(getString(R.string.pref_key_renamed_remote_prefix, id), name)
-                .putStringSet(getString(R.string.shared_preferences_drawer_pinned_remotes), pinnedRemotes)
+                .putStringSet(getString(R.string.shared_preferences_pinned_remotes), pinnedRemotes)
                 .putStringSet(getString(R.string.pref_key_local_alias_remotes), generatedRemotes)
                 .apply()
             Rclone.invalidateConfigCache()

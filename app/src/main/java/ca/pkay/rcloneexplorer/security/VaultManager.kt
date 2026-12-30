@@ -216,6 +216,7 @@ object VaultManager {
 
     private fun wipePlaintextCaches(appCtx: Context) {
         wipeCacheDirectoryFast(vfsCacheDir(appCtx))
+        wipeCacheDirectoryFast(File(appCtx.cacheDir, "viewer"))
         wipeCacheDirectoryFast(File(appCtx.cacheDir, "rclone"))
         wipeCacheDirectoryFast(File(appCtx.cacheDir, "cache-backend"))
         androidx.core.content.ContextCompat.getExternalCacheDirs(appCtx).forEach { dir ->
@@ -318,9 +319,17 @@ object VaultManager {
 
     private fun wipeLeftoverConfTempFiles(appCtx: Context) {
         val filesDir = appCtx.filesDir
-        VaultCrypto.secureDelete(File(filesDir, "$RCLONE_CONF_FILE-tmp"))
-        VaultCrypto.secureDelete(File(filesDir, "$RCLONE_CONF_FILE.tmp"))
-        VaultCrypto.secureDelete(File(filesDir, "$RCLONE_CONF_FILE.bak"))
+        filesDir.listFiles()?.forEach { file ->
+            val name = file.name
+            if (file.isFile && (
+                    (name.startsWith(RCLONE_CONF_FILE) && (name.endsWith(".tmp") || name.endsWith(".bak"))) ||
+                        name == "rcx.json-tmp" ||
+                        name == "rcx.prefs-tmp"
+                    )
+            ) {
+                VaultCrypto.secureDelete(file)
+            }
+        }
     }
 
     /**
@@ -776,6 +785,10 @@ object VaultManager {
                 } catch (_: Exception) {
                 }
                 clearSensitivePrefs(appCtx)
+                try {
+                    ca.pkay.rcloneexplorer.AppShortcutsHelper.removeAllAppShortcuts(appCtx)
+                } catch (_: Exception) {
+                }
             } else {
                 FLog.e(TAG, "lock: plaintext retained on disk because encrypted vault sync failed")
             }
@@ -1017,6 +1030,10 @@ object VaultManager {
     private fun readMeta(context: Context): Pair<ByteArray, VaultCrypto.KdfParams>? {
         return try {
             val json = JSONObject(String(metaFile(context).readBytes(), StandardCharsets.UTF_8))
+            if (json.optInt("version", -1) != VaultCrypto.VAULT_FORMAT_VERSION) {
+                FLog.w(TAG, "Unsupported vault metadata version: %d", json.optInt("version", -1))
+                return null
+            }
             val salt = VaultCrypto.hexToBytes(json.getString("saltHex"))
             val params = VaultCrypto.KdfParams(
                 memoryKiB = json.getInt("memoryKiB"),

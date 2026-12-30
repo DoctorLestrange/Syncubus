@@ -77,16 +77,18 @@ data class FavoriteItem(
             return if (parent == root) "/" else parent
         }
 
-        fun isRootPath(remoteName: String, rawPath: String): Boolean =
-            normalizePath(remoteName, rawPath) == "//$remoteName"
+        fun isRootPath(remoteName: String, rawPath: String): Boolean {
+            val normalized = normalizePath(remoteName, rawPath)
+            return normalized == "//$remoteName" || normalized == "/"
+        }
 
         fun buildMovedPath(remoteName: String, newLocation: String, itemName: String): String {
             val root = "//$remoteName"
             val normalizedLocation = normalizePath(remoteName, newLocation)
-            val rawMoved = if (normalizedLocation == root) {
-                itemName
-            } else {
-                "$normalizedLocation/$itemName"
+            val rawMoved = when (normalizedLocation) {
+                root -> itemName
+                "/" -> "/$itemName"
+                else -> "$normalizedLocation/$itemName"
             }
             return normalizePath(remoteName, rawMoved)
         }
