@@ -1,11 +1,14 @@
 package ca.pkay.rcloneexplorer.Activities
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import ca.pkay.rcloneexplorer.BuildConfig
@@ -14,8 +17,16 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity
 import ca.pkay.rcloneexplorer.util.ThemeEngine
+import es.dmoral.toasty.Toasty
+import java.util.concurrent.Executors
 
 class AboutActivity : AppCompatActivity() {
+
+    private val ioExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "about-rclone-version").apply { isDaemon = true }
+    }
+    @Volatile
+    private var resolvedRcloneVersion: String? = null
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
@@ -33,9 +44,45 @@ class AboutActivity : AppCompatActivity() {
             setDisplayShowHomeEnabled(true)
         }
 
-        val rclone = Rclone(this)
-        findViewById<TextView>(R.id.version_number).text = BuildConfig.VERSION_NAME
-        findViewById<TextView>(R.id.rclone_version).text = rclone.getRcloneVersion()
+        val versionLabel = "v${BuildConfig.VERSION_NAME}"
+        findViewById<TextView>(R.id.version_number).text = versionLabel
+        val rcloneVersionView = findViewById<TextView>(R.id.rclone_version)
+        rcloneVersionView.text = "rclone …"
+
+        val appCtx = applicationContext
+        ioExecutor.execute {
+            val raw = try {
+                Rclone(appCtx).getRcloneVersion().trim()
+            } catch (_: Exception) {
+                ""
+            }
+            val display = when {
+                raw.isEmpty() -> "rclone"
+                raw.startsWith("rclone", ignoreCase = true) -> raw
+                else -> "rclone $raw"
+            }
+            resolvedRcloneVersion = display
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    rcloneVersionView.text = display
+                }
+            }
+        }
+
+        findViewById<View>(R.id.about_version_chip).setOnClickListener {
+            val info = buildString {
+                append("Syncubus ")
+                append(versionLabel)
+                resolvedRcloneVersion?.let {
+                    append(" (")
+                    append(it)
+                    append(")")
+                }
+            }
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("Syncubus version", info))
+            Toasty.info(this, getString(R.string.about_version_copied), Toast.LENGTH_SHORT, true).show()
+        }
 
         findViewById<View>(R.id.changelog).setOnClickListener {
             startActivity(Intent(this, ChangelogActivity::class.java))
@@ -52,6 +99,11 @@ class AboutActivity : AppCompatActivity() {
         findViewById<View>(R.id.maintainer_github_link).setOnClickListener { openUrl(R.string.github_maintainer_url) }
         findViewById<View>(R.id.old_maintainer_github_link).setOnClickListener { openUrl(R.string.github_old_maintainer_url) }
         findViewById<View>(R.id.rcx_maintainer_github_link).setOnClickListener { openUrl(R.string.github_rcx_maintainer_url) }
+    }
+
+    override fun onDestroy() {
+        ioExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     override fun onSupportNavigateUp(): Boolean {

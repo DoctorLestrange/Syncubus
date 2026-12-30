@@ -813,4 +813,22 @@
     <string name="export_config_short">Export config</string>
     <string name="export_config_short_summary">Save remotes, tasks, and triggers</string>
     <string name="about_syncubus_summary">Version, changelog, licenses, and source</string>
+    <string name="about_tagline">Encrypted cloud file manager for Android</string>
+    <string name="about_section_explore">Explore</string>
+    <string name="about_section_credits">Credits</string>
+    <string name="about_github_button">GitHub</string>
+    <string name="about_report_bug_short">Report bug</string>
+    <string name="about_changelog_subtitle">What\'s new in each release</string>
+    <string name="about_license_subtitle">GPLv3 license &amp; acknowledgements</string>
+    <string name="about_libraries_subtitle">Open-source packages powering Syncubus</string>
+    <string name="about_version_copied">Version info copied</string>
+    <string name="about_footer">Released under GPLv3 · Powered by rclone</string>
+    <string name="about_role_maintainer_syncubus">Maintainer · Syncubus</string>
+    <string name="about_role_prev_roundsync">Previous Maintainer · Round Sync</string>
+    <string name="about_role_prev_rcx">Previous Maintainer · RCX</string>
+    <string name="about_role_original_author">Original Author</string>
+    <string name="about_credit_maintainer_label" translatable="false">DoctorLestrange</string>
+    <string name="about_credit_old_maintainer_label" translatable="false">Felix Nüsse</string>
+    <string name="about_credit_rcx_maintainer_label" translatable="false">x0b</string>
+    <string name="about_credit_author_label" translatable="false">Patryk Kaczmarkiewicz</string>
 </resources>
