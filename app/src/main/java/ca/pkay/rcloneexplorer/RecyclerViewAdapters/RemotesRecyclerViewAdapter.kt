@@ -16,76 +16,116 @@ class RemotesRecyclerViewAdapter(
     remotes: MutableList<RemoteItem>,
     private val clickListener: RemotesFragment.OnRemoteClickListener?,
     private val optionsListener: OnRemoteOptionsClick?
-) : RecyclerView.Adapter<RemotesRecyclerViewAdapter.ViewHolder>() {
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     interface OnRemoteOptionsClick {
         fun onRemoteOptionsClicked(view: View, remoteItem: RemoteItem)
     }
 
-    private var remotes: MutableList<RemoteItem> = remotes.also { it.sort() }
-
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-        val view = LayoutInflater.from(parent.context)
-            .inflate(R.layout.fragment_remotes_item, parent, false)
-        return ViewHolder(view)
+    sealed class Row {
+        data class Header(val titleRes: Int) : Row()
+        data class Remote(val item: RemoteItem) : Row()
     }
 
-    override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        val item = remotes[position]
-        holder.remoteName = item.name
-        holder.tvName.text = item.displayName
+    private var rows: List<Row> = buildRows(remotes)
 
-        val icon = item.remoteIcon
-        holder.ivIcon.setImageDrawable(AppCompatResources.getDrawable(holder.itemView.context, icon))
-        holder.pinIcon.visibility = if (item.isPinned) View.VISIBLE else View.INVISIBLE
+    override fun getItemViewType(position: Int): Int = when (rows[position]) {
+        is Row.Header -> VIEW_TYPE_HEADER
+        is Row.Remote -> VIEW_TYPE_REMOTE
+    }
 
-        holder.options.setOnClickListener {
-            val adapterPos = holder.bindingAdapterPosition
-            if (adapterPos != RecyclerView.NO_POSITION && adapterPos < remotes.size) {
-                optionsListener?.onRemoteOptionsClicked(holder.options, remotes[adapterPos])
-            }
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        val inflater = LayoutInflater.from(parent.context)
+        return if (viewType == VIEW_TYPE_HEADER) {
+            HeaderViewHolder(inflater.inflate(R.layout.item_remotes_header, parent, false))
+        } else {
+            RemoteViewHolder(inflater.inflate(R.layout.fragment_remotes_item, parent, false))
         }
+    }
 
-        holder.view.setOnClickListener {
-            val adapterPos = holder.bindingAdapterPosition
-            if (clickListener != null && adapterPos != RecyclerView.NO_POSITION && adapterPos < remotes.size) {
-                clickListener.onRemoteClick(remotes[adapterPos])
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        when (val row = rows[position]) {
+            is Row.Header -> {
+                (holder as HeaderViewHolder).title.setText(row.titleRes)
+            }
+            is Row.Remote -> {
+                val h = holder as RemoteViewHolder
+                val item = row.item
+                val ctx = h.itemView.context
+                h.remoteName = item.name
+                h.tvName.text = item.displayName
+                h.tvType.text = item.typeReadable
+                h.ivIcon.setImageDrawable(AppCompatResources.getDrawable(ctx, item.remoteIcon))
+                h.pinIcon.visibility = if (isEffectivelyPinned(item)) View.VISIBLE else View.GONE
+
+                h.options.setOnClickListener {
+                    val adapterPos = h.bindingAdapterPosition
+                    val current = rows.getOrNull(adapterPos) as? Row.Remote ?: return@setOnClickListener
+                    optionsListener?.onRemoteOptionsClicked(h.options, current.item)
+                }
+
+                h.itemView.setOnClickListener {
+                    val adapterPos = h.bindingAdapterPosition
+                    val current = rows.getOrNull(adapterPos) as? Row.Remote ?: return@setOnClickListener
+                    clickListener?.onRemoteClick(current.item)
+                }
             }
         }
     }
 
     fun newData(data: List<RemoteItem>) {
-        remotes = ArrayList(data)
+        rows = buildRows(data)
         notifyDataSetChanged()
     }
 
     fun removeItem(remoteItem: RemoteItem) {
-        val index = remotes.indexOf(remoteItem)
-        if (index >= 0) {
-            remotes.removeAt(index)
-            notifyItemRemoved(index)
-        }
+        val remaining = rows.mapNotNull { (it as? Row.Remote)?.item }.filter { it.name != remoteItem.name }
+        rows = buildRows(remaining)
+        notifyDataSetChanged()
     }
 
-    fun moveDataItem(data: List<RemoteItem>, from: Int, to: Int) {
-        remotes = ArrayList(data)
-        if (from !in remotes.indices || to !in remotes.indices) {
-            notifyDataSetChanged()
-            return
-        }
-        if (from != to) {
-            notifyItemMoved(from, to)
-        }
-        notifyItemChanged(to)
+    override fun getItemCount(): Int = rows.size
+
+    class HeaderViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+        val title: TextView = view.findViewById(R.id.remotes_section_title)
     }
 
-    override fun getItemCount(): Int = remotes.size
-
-    inner class ViewHolder(val view: View) : RecyclerView.ViewHolder(view) {
+    class RemoteViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val ivIcon: ImageView = view.findViewById(R.id.remoteIcon)
         val tvName: TextView = view.findViewById(R.id.remoteName)
+        val tvType: TextView = view.findViewById(R.id.remoteType)
         val options: ImageButton = view.findViewById(R.id.remote_options)
         val pinIcon: ImageView = view.findViewById(R.id.pin_icon)
         @JvmField var remoteName: String? = null
+    }
+
+    companion object {
+        private const val VIEW_TYPE_HEADER = 0
+        private const val VIEW_TYPE_REMOTE = 1
+
+        fun isEffectivelyPinned(item: RemoteItem): Boolean = item.isPinned || item.isDrawerPinned
+
+        fun sortPinnedFirst(items: Collection<RemoteItem>): List<RemoteItem> =
+            items.sortedWith(
+                compareByDescending<RemoteItem> { isEffectivelyPinned(it) }
+                    .thenBy { it.displayName.lowercase() }
+            )
+
+        fun buildRows(items: Collection<RemoteItem>): List<Row> {
+            val sorted = sortPinnedFirst(items)
+            val pinned = sorted.filter { isEffectivelyPinned(it) }
+            val unpinned = sorted.filterNot { isEffectivelyPinned(it) }
+            if (pinned.isEmpty()) {
+                return unpinned.map { Row.Remote(it) }
+            }
+            val result = ArrayList<Row>(sorted.size + 2)
+            result.add(Row.Header(R.string.pinned_section_header))
+            pinned.forEach { result.add(Row.Remote(it)) }
+            if (unpinned.isNotEmpty()) {
+                result.add(Row.Header(R.string.all_remotes_section_header))
+                unpinned.forEach { result.add(Row.Remote(it)) }
+            }
+            return result
+        }
     }
 }

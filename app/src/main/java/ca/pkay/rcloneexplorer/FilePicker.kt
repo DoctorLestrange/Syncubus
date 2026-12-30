@@ -21,7 +21,7 @@ import ca.pkay.rcloneexplorer.Dialogs.SortDialog
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FilePickerAdapter
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
-import com.leinardi.android.speeddial.SpeedDialView
+import com.google.android.material.floatingactionbutton.FloatingActionButton
 import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
 import java.io.File
@@ -43,7 +43,7 @@ class FilePicker :
     private lateinit var current: File
     private var fileList: ArrayList<File> = ArrayList()
     private var sortOrder: Int = SortDialog.ALPHA_ASCENDING
-    private lateinit var speedDialView: SpeedDialView
+    private lateinit var fab: FloatingActionButton
     private var destinationPickerType: Boolean = false
     private lateinit var breadcrumbView: BreadcrumbView
 
@@ -106,18 +106,11 @@ class FilePicker :
         filePickerAdapter = FilePickerAdapter(this, fileList, destinationPickerType, findViewById(R.id.empty_folder_view))
         recyclerView.adapter = filePickerAdapter
 
-        speedDialView = findViewById(R.id.fab_activity_file_picker)
+        fab = findViewById(R.id.fab_activity_file_picker)
         if (!destinationPickerType) {
-            speedDialView.visibility = View.INVISIBLE
+            fab.visibility = View.INVISIBLE
         }
-        speedDialView.setOnChangeListener(object : SpeedDialView.OnChangeListener {
-            override fun onMainActionSelected(): Boolean {
-                fabClicked()
-                return false
-            }
-
-            override fun onToggleChanged(isOpen: Boolean) {}
-        })
+        fab.setOnClickListener { fabClicked() }
 
         breadcrumbView = findViewById(R.id.breadcrumb_view)
         breadcrumbView.setOnClickListener(this)
@@ -233,7 +226,7 @@ class FilePicker :
             sortDirectory()
             filePickerAdapter.setNewData(fileList)
             if (destinationPickerType) {
-                speedDialView.show()
+                fab.show()
             }
             breadcrumbView.removeLastCrumb()
         }
@@ -247,7 +240,7 @@ class FilePicker :
         sortDirectory()
         filePickerAdapter.setNewData(fileList)
         if (destinationPickerType) {
-            speedDialView.show()
+            fab.show()
         }
         buildCrumbsFromCurrent()
     }
@@ -257,12 +250,12 @@ class FilePicker :
     }
 
     override fun onSelectionChanged(isSelected: Boolean) {
-        if (isSelected && speedDialView.visibility == View.INVISIBLE) {
-            speedDialView.visibility = View.VISIBLE
-            speedDialView.show()
-        } else if (!isSelected && speedDialView.visibility == View.VISIBLE) {
-            speedDialView.hide()
-            speedDialView.visibility = View.INVISIBLE
+        if (isSelected && fab.visibility == View.INVISIBLE) {
+            fab.visibility = View.VISIBLE
+            fab.show()
+        } else if (!isSelected && fab.visibility == View.VISIBLE) {
+            fab.hide()
+            fab.visibility = View.INVISIBLE
         }
     }
 

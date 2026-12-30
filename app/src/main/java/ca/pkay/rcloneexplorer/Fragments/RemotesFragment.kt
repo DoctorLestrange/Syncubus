@@ -19,6 +19,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.PopupMenu
 import androidx.fragment.app.Fragment
 import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.Activities.GlobalSearchActivity
@@ -31,10 +32,12 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.RemotesRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfig
 import ca.pkay.rcloneexplorer.security.VaultManager
+import ca.pkay.rcloneexplorer.ui.ActionBottomSheet
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FavoritesRepository
-import com.leinardi.android.speeddial.SpeedDialView
-import jp.wasabeef.recyclerview.animators.LandingAnimator
+import ca.pkay.rcloneexplorer.util.PermissionManager
+import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+import com.google.android.material.transition.MaterialFadeThrough
 import java.util.concurrent.Executors
 
 class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsClick {
@@ -43,22 +46,19 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
         fun onRemoteClick(remote: RemoteItem)
     }
 
-    interface AddRemoteToNavDrawer {
-        fun addRemoteToNavDrawer()
-        fun removeRemoteFromNavDrawer()
-    }
-
     private lateinit var rclone: Rclone
     private var recyclerViewAdapter: RemotesRecyclerViewAdapter? = null
     private var remotes: MutableList<RemoteItem> = ArrayList()
     private var hasAnyRemotes: Boolean = false
     private var remoteClickListener: OnRemoteClickListener? = null
-    private var pinToDrawerListener: AddRemoteToNavDrawer? = null
     private var hostContext: Context? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var permissionsBanner: View? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enterTransition = MaterialFadeThrough().setDuration(180)
+        exitTransition = MaterialFadeThrough().setDuration(140)
         val ctx = context ?: return
         @Suppress("DEPRECATION")
         setHasOptionsMenu(true)
@@ -80,30 +80,87 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
 
         val view = inflater.inflate(R.layout.fragment_remotes_list, container, false)
         val ctx = view.context
+
+        view.findViewById<View>(R.id.remotes_search_bar)?.setOnClickListener {
+            startActivity(Intent(ctx, GlobalSearchActivity::class.java))
+        }
+
+        permissionsBanner = view.findViewById(R.id.remotes_permissions_banner)
+        view.findViewById<View>(R.id.remotes_permissions_action)?.setOnClickListener {
+            (activity as? MainActivity)?.openPermissionScreen()
+        }
+        updatePermissionsBanner(ctx)
+
         val recyclerView = view.findViewById<RecyclerView>(R.id.remotes_list)
-        recyclerView.itemAnimator = LandingAnimator()
+        recyclerView.itemAnimator = DefaultItemAnimator()
         recyclerView.layoutManager = LinearLayoutManager(ctx)
         val adapter = RemotesRecyclerViewAdapter(remotes, remoteClickListener, this)
         recyclerViewAdapter = adapter
         recyclerView.adapter = adapter
 
-        val speedDialView = view.findViewById<SpeedDialView>(R.id.fab_fragment_remote_list)
-        speedDialView.setOnChangeListener(object : SpeedDialView.OnChangeListener {
-            override fun onMainActionSelected(): Boolean {
-                @Suppress("DEPRECATION")
-                startActivityForResult(Intent(ctx, RemoteConfig::class.java), CONFIG_REQ_CODE)
-                return false
-            }
+        val fab = view.findViewById<ExtendedFloatingActionButton>(R.id.fab_fragment_remote_list)
+        fab.setOnClickListener {
+            val host = activity ?: return@setOnClickListener
+            ActionBottomSheet.show(
+                context = host,
+                titleRes = R.string.action_add,
+                items = listOf(
+                    ActionBottomSheet.Item(
+                        iconRes = R.drawable.ic_add,
+                        titleRes = R.string.new_remote,
+                        subtitleRes = R.string.new_remote_subtitle
+                    ) {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(Intent(ctx, RemoteConfig::class.java), CONFIG_REQ_CODE)
+                    },
+                    ActionBottomSheet.Item(
+                        iconRes = R.drawable.ic_import,
+                        titleRes = R.string.import_config_short,
+                        subtitleRes = R.string.import_config_subtitle
+                    ) {
+                        (activity as? MainActivity)?.startConfigImportFlow()
+                    }
+                )
+            )
+        }
 
-            override fun onToggleChanged(isOpen: Boolean) {}
+        recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                if (dy > 8 && fab.isExtended) {
+                    fab.shrink()
+                } else if (dy < -8 && !fab.isExtended) {
+                    fab.extend()
+                }
+            }
         })
+
         return view
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activity?.setTitle(R.string.remotes)
+        context?.let { updatePermissionsBanner(it) }
+    }
+
+    override fun onDestroyView() {
+        permissionsBanner = null
+        recyclerViewAdapter = null
+        super.onDestroyView()
+    }
+
+    private fun updatePermissionsBanner(ctx: Context) {
+        permissionsBanner?.visibility = if (!PermissionManager(ctx).hasAllPermissions()) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
     }
 
     private fun getSpecialView(inflater: LayoutInflater, wrongAbi: Boolean): View {
         val view = inflater.inflate(R.layout.empty_state_config_file, null, false)
         if (wrongAbi) {
-            view.findViewById<SpeedDialView>(R.id.fab_empty_config).visibility = View.GONE
+            view.findViewById<View>(R.id.fab_empty_config).visibility = View.GONE
             view.findViewById<Button>(R.id.empty_state_btn).visibility = View.GONE
             val textView = view.findViewById<TextView>(R.id.empty_state_message)
             val abis = Build.SUPPORTED_ABIS
@@ -129,17 +186,11 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
             }
         }
 
-        val speedDialView = view.findViewById<SpeedDialView>(R.id.fab_empty_config)
-        speedDialView.setOnChangeListener(object : SpeedDialView.OnChangeListener {
-            override fun onMainActionSelected(): Boolean {
-                val ctx = hostContext ?: return false
-                @Suppress("DEPRECATION")
-                startActivityForResult(Intent(ctx, RemoteConfig::class.java), CONFIG_RECREATE_REQ_CODE)
-                return false
-            }
-
-            override fun onToggleChanged(isOpen: Boolean) {}
-        })
+        view.findViewById<View>(R.id.fab_empty_config).setOnClickListener {
+            val ctx = hostContext ?: return@setOnClickListener
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(ctx, RemoteConfig::class.java), CONFIG_RECREATE_REQ_CODE)
+        }
         return view
     }
 
@@ -152,10 +203,6 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
 
     @Deprecated("Deprecated in Java")
     override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
-        R.id.action_global_search -> {
-            context?.let { startActivity(Intent(it, GlobalSearchActivity::class.java)) }
-            true
-        }
         R.id.action_hidden_remotes -> {
             showHiddenRemotesDialog()
             true
@@ -221,15 +268,12 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
         hostContext = context
         remoteClickListener = context as? OnRemoteClickListener
             ?: throw RuntimeException("$context must implement OnRemoteClickListener")
-        pinToDrawerListener = context as? AddRemoteToNavDrawer
-            ?: throw RuntimeException("$context must implement AddRemoteToNavDrawer")
     }
 
     override fun onDetach() {
         super.onDetach()
         hostContext = null
         remoteClickListener = null
-        pinToDrawerListener = null
     }
 
     override fun onRemoteOptionsClicked(view: View, remoteItem: RemoteItem) {
@@ -240,6 +284,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
         val ctx = hostContext ?: return
         val popupMenu = PopupMenu(ctx, anchor)
         popupMenu.menuInflater.inflate(R.menu.remote_options, popupMenu.menu)
+        val pinned = RemotesRecyclerViewAdapter.isEffectivelyPinned(remoteItem)
         popupMenu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 R.id.action_remote_properties -> showRemotePropertiesDialog(remoteItem)
@@ -252,22 +297,18 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
                 }
                 R.id.action_delete -> deleteRemote(remoteItem)
                 R.id.action_remote_rename -> renameRemote(remoteItem)
-                R.id.action_pin -> if (remoteItem.isPinned) unPinRemote(remoteItem) else pinRemote(remoteItem)
-                R.id.action_favorite -> if (remoteItem.isDrawerPinned) unpinFromDrawer(remoteItem) else pinToDrawer(remoteItem)
+                R.id.action_pin -> if (pinned) unPinRemote(remoteItem) else pinRemote(remoteItem)
                 R.id.action_add_to_home_screen -> AppShortcutsHelper.addRemoteToHomeScreen(ctx, remoteItem)
                 else -> return@setOnMenuItemClickListener false
             }
             true
         }
         popupMenu.menu.findItem(R.id.action_pin).setTitle(
-            if (remoteItem.isPinned) R.string.unpin_from_the_top else R.string.pin_to_the_top
+            if (pinned) R.string.unpin_from_the_top else R.string.pin_to_the_top
         )
         if (!AppShortcutsHelper.isRequestPinShortcutSupported(ctx)) {
             popupMenu.menu.findItem(R.id.action_add_to_home_screen).isVisible = false
         }
-        popupMenu.menu.findItem(R.id.action_favorite).setTitle(
-            if (remoteItem.isDrawerPinned) R.string.unpin_from_drawer else R.string.pin_to_drawer
-        )
         popupMenu.show()
     }
 
@@ -289,8 +330,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
             list.removeAll { hiddenRemotes.contains(it.name) }
         }
         RemoteItem.prepareDisplay(ctx, list)
-        list.sort()
-        return list
+        return RemotesRecyclerViewAdapter.sortPinnedFirst(list).toMutableList()
     }
 
     private fun showRemotePropertiesDialog(remoteItem: RemoteItem) {
@@ -342,65 +382,34 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
     private fun pinRemote(remoteItem: RemoteItem) {
         val ctx = hostContext ?: return
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(ctx)
-        val pinnedRemotes = HashSet(
-            sharedPreferences.getStringSet(getString(R.string.shared_preferences_pinned_remotes), emptySet()).orEmpty()
-        )
+        val pinnedKey = getString(R.string.shared_preferences_pinned_remotes)
+        val pinnedRemotes = HashSet(sharedPreferences.getStringSet(pinnedKey, emptySet()).orEmpty())
         pinnedRemotes.add(remoteItem.name)
         remoteItem.pin(true)
-        sharedPreferences.edit()
-            .putStringSet(getString(R.string.shared_preferences_pinned_remotes), pinnedRemotes)
-            .apply()
+        sharedPreferences.edit().putStringSet(pinnedKey, pinnedRemotes).apply()
 
-        val from = remotes.indexOf(remoteItem)
-        remotes.sort()
-        val to = remotes.indexOf(remoteItem)
-        recyclerViewAdapter?.moveDataItem(remotes, from, to)
+        remotes = RemotesRecyclerViewAdapter.sortPinnedFirst(remotes).toMutableList()
+        recyclerViewAdapter?.newData(remotes)
     }
 
     private fun unPinRemote(remoteItem: RemoteItem) {
         val ctx = hostContext ?: return
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(ctx)
-        val pinnedRemotes = HashSet(
-            sharedPreferences.getStringSet(getString(R.string.shared_preferences_pinned_remotes), emptySet()).orEmpty()
-        )
+        val pinnedKey = getString(R.string.shared_preferences_pinned_remotes)
+        val legacyDrawerKey = getString(R.string.shared_preferences_drawer_pinned_remotes)
+        val pinnedRemotes = HashSet(sharedPreferences.getStringSet(pinnedKey, emptySet()).orEmpty())
+        val drawerPinned = HashSet(sharedPreferences.getStringSet(legacyDrawerKey, emptySet()).orEmpty())
         pinnedRemotes.remove(remoteItem.name)
+        drawerPinned.remove(remoteItem.name)
         remoteItem.pin(false)
-        sharedPreferences.edit()
-            .putStringSet(getString(R.string.shared_preferences_pinned_remotes), pinnedRemotes)
-            .apply()
-
-        val from = remotes.indexOf(remoteItem)
-        remotes.sort()
-        val to = remotes.indexOf(remoteItem)
-        recyclerViewAdapter?.moveDataItem(remotes, from, to)
-    }
-
-    private fun pinToDrawer(remoteItem: RemoteItem) {
-        val ctx = hostContext ?: return
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(ctx)
-        val pinnedRemotes = HashSet(
-            sharedPreferences.getStringSet(getString(R.string.shared_preferences_drawer_pinned_remotes), emptySet()).orEmpty()
-        )
-        pinnedRemotes.add(remoteItem.name)
-        remoteItem.setDrawerPinned(true)
-        sharedPreferences.edit()
-            .putStringSet(getString(R.string.shared_preferences_drawer_pinned_remotes), pinnedRemotes)
-            .apply()
-        pinToDrawerListener?.addRemoteToNavDrawer()
-    }
-
-    private fun unpinFromDrawer(remoteItem: RemoteItem) {
-        val ctx = hostContext ?: return
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(ctx)
-        val pinnedRemotes = HashSet(
-            sharedPreferences.getStringSet(getString(R.string.shared_preferences_drawer_pinned_remotes), emptySet()).orEmpty()
-        )
-        pinnedRemotes.remove(remoteItem.name)
         remoteItem.setDrawerPinned(false)
         sharedPreferences.edit()
-            .putStringSet(getString(R.string.shared_preferences_drawer_pinned_remotes), pinnedRemotes)
+            .putStringSet(pinnedKey, pinnedRemotes)
+            .putStringSet(legacyDrawerKey, drawerPinned)
             .apply()
-        pinToDrawerListener?.removeRemoteFromNavDrawer()
+
+        remotes = RemotesRecyclerViewAdapter.sortPinnedFirst(remotes).toMutableList()
+        recyclerViewAdapter?.newData(remotes)
     }
 
     private fun renameRemote(remoteItem: RemoteItem) {
@@ -423,10 +432,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
                     .putStringSet(getString(R.string.pref_key_renamed_remotes), renamedRemotes)
                     .apply()
                 remoteItem.displayName = displayName
-                if (remoteItem.isDrawerPinned) {
-                    pinToDrawerListener?.addRemoteToNavDrawer()
-                }
-                remotes.sort()
+                remotes = RemotesRecyclerViewAdapter.sortPinnedFirst(remotes).toMutableList()
                 recyclerViewAdapter?.newData(remotes)
             }
             .show()
@@ -466,7 +472,6 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
                         val drawerPinned = HashSet(sharedPreferences.getStringSet(drawerKey, emptySet()).orEmpty())
                         if (drawerPinned.remove(remoteItem.name)) {
                             editor.putStringSet(drawerKey, drawerPinned).apply()
-                            pinToDrawerListener?.removeRemoteFromNavDrawer()
                         }
 
                         remotes.remove(remoteItem)

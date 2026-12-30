@@ -6,10 +6,6 @@
         android:title="@string/pin_to_the_top" />
 
     <item
-        android:id="@+id/action_favorite"
-        android:title="@string/pin_to_drawer" />
-
-    <item
             android:id="@+id/action_remote_rename"
             android:title="@string/rename" />
 

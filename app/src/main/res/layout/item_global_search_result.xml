@@ -12,13 +12,20 @@
     android:paddingEnd="4dp"
     android:paddingBottom="10dp">
 
-    <ImageView
-        android:id="@+id/result_icon"
-        android:layout_width="@dimen/filepicker_icon_size"
-        android:layout_height="@dimen/filepicker_icon_size"
+    <FrameLayout
+        android:layout_width="40dp"
+        android:layout_height="40dp"
         android:layout_marginEnd="14dp"
-        android:contentDescription="@string/file_icon"
-        app:srcCompat="@drawable/ic_file" />
+        android:background="@drawable/bg_icon_badge">
+
+        <ImageView
+            android:id="@+id/result_icon"
+            android:layout_width="@dimen/filepicker_icon_size"
+            android:layout_height="@dimen/filepicker_icon_size"
+            android:layout_gravity="center"
+            android:contentDescription="@string/file_icon"
+            app:srcCompat="@drawable/ic_file" />
+    </FrameLayout>
 
     <LinearLayout
         android:layout_width="0dp"
@@ -39,9 +46,8 @@
                 android:layout_weight="1"
                 android:ellipsize="middle"
                 android:maxLines="1"
+                android:textAppearance="@style/TextAppearance.Material3.TitleMedium"
                 android:textColor="?attr/colorOnSurface"
-                android:textSize="15sp"
-                android:textStyle="bold"
                 tools:text="report-2026.pdf" />
 
             <ImageView

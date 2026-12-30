@@ -12,12 +12,11 @@
     tools:visibility="visible">
 
     <com.google.android.material.card.MaterialCardView
-        style="@style/FileListBottomBars"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:theme="@style/FileListBottomBars"
-        app:cardCornerRadius="@dimen/cardCornerRadius"
-        app:cardElevation="2dp"
+        android:layout_height="60dp"
+        app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
+        app:cardCornerRadius="28dp"
+        app:cardElevation="3dp"
         app:strokeWidth="0dp">
 
         <LinearLayout

@@ -43,6 +43,7 @@ import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.snackbar.Snackbar
+import com.google.android.material.transition.MaterialFadeThrough
 import es.dmoral.toasty.Toasty
 import java.util.concurrent.Executors
 
@@ -107,6 +108,8 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enterTransition = MaterialFadeThrough().setDuration(180)
+        exitTransition = MaterialFadeThrough().setDuration(140)
         @Suppress("DEPRECATION")
         setHasOptionsMenu(true)
         activity?.setTitle(R.string.favorites)

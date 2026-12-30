@@ -25,14 +25,13 @@
             android:id="@+id/search_options_bar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="?attr/colorSurfaceVariant"
+            android:background="?attr/colorSurfaceContainerLow"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp"
-            android:elevation="2dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
             android:visibility="gone"
             tools:visibility="visible">
 
@@ -85,23 +84,16 @@
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
     </LinearLayout>
 
-    <com.leinardi.android.speeddial.SpeedDialOverlayLayout
-        android:id="@+id/fab_overlay"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="@android:color/transparent"
-        app:clickable_overlay="true"/>
-
-    <com.leinardi.android.speeddial.SpeedDialView
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
         android:id="@+id/fab_fragment_file_explorer_list"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
-        android:layout_margin="2dp"
-        app:sdExpansionMode="top"
-        android:theme="@style/FloatingActionButtonMulti"
-        app:sdMainFabOpenedSrc="@drawable/ic_close"
-        app:sdMainFabClosedSrc="@drawable/ic_add" />
+        android:layout_margin="20dp"
+        android:contentDescription="@string/action_add"
+        app:backgroundTint="?attr/colorPrimaryContainer"
+        app:srcCompat="@drawable/ic_add"
+        app:tint="?attr/colorOnPrimaryContainer" />
 
     <include
         android:id="@+id/bottom_bar"

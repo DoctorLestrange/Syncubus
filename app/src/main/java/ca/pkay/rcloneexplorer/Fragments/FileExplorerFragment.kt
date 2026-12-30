@@ -40,6 +40,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -75,17 +76,15 @@ import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivityForResult
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartService
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.FavoritesRepository
+import ca.pkay.rcloneexplorer.ui.ActionBottomSheet
 import ca.pkay.rcloneexplorer.util.LargeParcel
 import ca.pkay.rcloneexplorer.util.RemoteFileActions
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import com.google.android.material.chip.Chip
-import com.leinardi.android.speeddial.SpeedDialActionItem
-import com.leinardi.android.speeddial.SpeedDialOverlayLayout
-import com.leinardi.android.speeddial.SpeedDialView
+import com.google.android.material.floatingactionbutton.FloatingActionButton
 import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
-import jp.wasabeef.recyclerview.animators.LandingAnimator
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -196,7 +195,7 @@ class FileExplorerFragment : Fragment(),
     private var isRunning = false
     private var sortOrder = 0
     private var isInMoveMode = false
-    private var fab: SpeedDialView? = null
+    private var fab: FloatingActionButton? = null
     private var menuSelectAll: MenuItem? = null
     private var menuGoTo: MenuItem? = null
     private var menuLink: MenuItem? = null
@@ -378,7 +377,7 @@ class FileExplorerFragment : Fragment(),
         val layoutManager = LinearLayoutManager(viewContext)
         recyclerViewLinearLayoutManager = layoutManager
         recyclerView.setHasFixedSize(true)
-        recyclerView.itemAnimator = LandingAnimator()
+        recyclerView.itemAnimator = DefaultItemAnimator()
         recyclerView.layoutManager = layoutManager
         val emptyFolderView = view.findViewById<View>(R.id.empty_folder_view)
         val noSearchResultsView = view.findViewById<View>(R.id.no_search_results_view)
@@ -399,34 +398,27 @@ class FileExplorerFragment : Fragment(),
             }
         }
 
-        val speedDial = view.findViewById<SpeedDialView>(R.id.fab_fragment_file_explorer_list)
-        fab = speedDial
-        speedDial.setOverlayLayout(view.findViewById<SpeedDialOverlayLayout>(R.id.fab_overlay))
-        speedDial.setOnActionSelectedListener { actionItem ->
-            when (actionItem.id) {
-                R.id.fab_add_folder -> onCreateNewDirectory()
-                R.id.fab_upload -> onUploadFiles()
-            }
-            false
+        val actionFab = view.findViewById<FloatingActionButton>(R.id.fab_fragment_file_explorer_list)
+        fab = actionFab
+        actionFab.setOnClickListener {
+            val host = activity ?: return@setOnClickListener
+            ActionBottomSheet.show(
+                context = host,
+                titleRes = R.string.action_add,
+                items = listOf(
+                    ActionBottomSheet.Item(
+                        iconRes = R.drawable.ic_file_upload,
+                        titleRes = R.string.fab_upload_files,
+                        subtitleRes = R.string.upload_files_subtitle
+                    ) { onUploadFiles() },
+                    ActionBottomSheet.Item(
+                        iconRes = R.drawable.ic_create_new_folder,
+                        titleRes = R.string.fab_new_folder,
+                        subtitleRes = R.string.new_folder_subtitle
+                    ) { onCreateNewDirectory() }
+                )
+            )
         }
-        val accentColorValue = TypedValue()
-        val fabIconTint = if (ctx.theme.resolveAttribute(R.attr.colorPrimary, accentColorValue, true)) {
-            accentColorValue.data
-        } else {
-            ContextCompat.getColor(ctx, R.color.colorAccent)
-        }
-        speedDial.addActionItem(
-            SpeedDialActionItem.Builder(R.id.fab_upload, R.drawable.ic_file_upload)
-                .setFabImageTintColor(fabIconTint)
-                .setLabel(getString(R.string.fab_upload_files))
-                .create()
-        )
-        speedDial.addActionItem(
-            SpeedDialActionItem.Builder(R.id.fab_add_folder, R.drawable.ic_create_new_folder)
-                .setFabImageTintColor(fabIconTint)
-                .setLabel(getString(R.string.fab_new_folder))
-                .create()
-        )
 
         val fragmentActivity = activity
         breadcrumbView = fragmentActivity?.findViewById(R.id.breadcrumb_view)
@@ -608,14 +600,14 @@ class FileExplorerFragment : Fragment(),
     }
 
     private fun setFabBehaviour(enableSnackBarBehaviour: Boolean) {
-        val speedDial = fab ?: return
-        val params = speedDial.layoutParams as CoordinatorLayout.LayoutParams
+        val actionFab = fab ?: return
+        val params = actionFab.layoutParams as CoordinatorLayout.LayoutParams
         params.behavior = if (enableSnackBarBehaviour) {
-            SpeedDialView.ScrollingViewSnackbarBehavior()
+            FloatingActionButton.Behavior()
         } else {
-            SpeedDialView.NoBehavior()
+            null
         }
-        speedDial.requestLayout()
+        actionFab.requestLayout()
     }
 
     private fun setTitle() {
@@ -805,7 +797,7 @@ class FileExplorerFragment : Fragment(),
                 } else if (recyclerViewAdapter?.isInSelectMode() == true) {
                     recyclerViewAdapter?.cancelSelection()
                 } else {
-                    (hostContext as? MainActivity)?.openNavigationDrawer()
+                    (hostContext as? MainActivity)?.onBackPressedDispatcher?.onBackPressed()
                 }
                 true
             }
@@ -1262,7 +1254,7 @@ class FileExplorerFragment : Fragment(),
     private fun showNavDrawerButtonInToolbar() {
         (hostContext as? AppCompatActivity)?.supportActionBar?.apply {
             setDisplayHomeAsUpEnabled(true)
-            setHomeAsUpIndicator(R.drawable.ic_menu)
+            setHomeAsUpIndicator(0)
         }
     }
 
@@ -1441,10 +1433,13 @@ class FileExplorerFragment : Fragment(),
         if (activeFragment == null || activeFragment === this || activeFragment !is FileExplorerFragment) {
             breadcrumbView?.clearCrumbs()
             breadcrumbView?.visibility = View.GONE
-            searchBar?.visibility = View.INVISIBLE
-            searchButton?.visibility = View.INVISIBLE
+            searchBar?.visibility = View.GONE
+            searchButton?.visibility = View.GONE
             currentActivity?.title = originalToolbarTitle
-            showNavDrawerButtonInToolbar()
+            (hostContext as? AppCompatActivity)?.supportActionBar?.apply {
+                setHomeAsUpIndicator(0)
+                setDisplayHomeAsUpEnabled(false)
+            }
         }
         val ctx = hostContext
         val listener = prefChangeListener
@@ -1472,9 +1467,6 @@ class FileExplorerFragment : Fragment(),
             return true
         } else if (isSearchMode) {
             searchClicked()
-            return true
-        } else if (speedDial?.isOpen == true) {
-            speedDial.close(true)
             return true
         } else if (pathStack.isEmpty()) {
             return false
@@ -1733,9 +1725,6 @@ class FileExplorerFragment : Fragment(),
         if (path == null) return
         val dir = directoryObject ?: return
         val adapter = recyclerViewAdapter ?: return
-        if (fab?.isOpen == true) {
-            fab?.close(true)
-        }
         if (isSearchMode) {
             searchClicked()
         }

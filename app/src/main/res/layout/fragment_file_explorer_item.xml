@@ -19,24 +19,25 @@
 
         <FrameLayout
             android:id="@+id/icons"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:layout_marginStart="16dp"
-            android:layout_marginEnd="16dp"
-            android:layout_centerVertical="true">
+            android:layout_marginEnd="14dp"
+            android:layout_centerVertical="true"
+            android:background="@drawable/bg_icon_badge">
             <ImageView
                 android:id="@+id/file_icon"
                 android:layout_width="@dimen/filepicker_icon_size"
                 android:layout_height="@dimen/filepicker_icon_size"
                 android:src="@drawable/ic_file"
-                android:layout_gravity="center_vertical"
+                android:layout_gravity="center"
                 android:contentDescription="@string/file_icon" />
             <ImageView
                 android:id="@+id/dir_icon"
                 android:layout_width="@dimen/filepicker_icon_size"
                 android:layout_height="@dimen/filepicker_icon_size"
                 android:src="@drawable/ic_folder"
-                android:layout_gravity="center_vertical"
+                android:layout_gravity="center"
                 android:contentDescription="@string/file_icon" />
         </FrameLayout>
 
@@ -60,9 +61,9 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:ellipsize="middle"
-                    android:fontFamily="sans-serif"
                     android:singleLine="true"
-                    android:textSize="16sp"
+                    android:textAppearance="@style/TextAppearance.Material3.TitleMedium"
+                    android:textColor="?attr/colorOnSurface"
                     tools:text="Test File" />
 
                 <ImageView
