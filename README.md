@@ -30,7 +30,7 @@ Syncubus brings full-featured **rclone** cloud management to Android in a **100%
 | **☁️ Multi-Cloud Access** | Manage Google Drive, OneDrive, Dropbox, S3, SFTP, WebDAV, Nextcloud, FTP, crypt remotes, and any other provider supported by **rclone v1.76.1** via UI setup or config import. |
 | **⭐ Favorites** | Star files and folders from any remote or Global Search result into a dedicated **Favorites** section with search, type/remote filters, sorting, direct open/stream, vault sync, and backup export/import. |
 | **📁 Full File Manager** | Browse, preview, download, upload, copy, move, rename, and delete files and folders — including local storage, SD cards, and USB drives via **Storage Access Framework (SAF)**. |
-| **🔄 Tasks & Triggers** | Run **Sync**, **Copy**, or **Bidirectional (bisync)** tasks on a schedule or interval, with Wi-Fi-only transfers, idle-trigger options, notifications, and third-party automation intents. |
+| **🔄 Tasks & Triggers** | Run **Sync** or **Copy** tasks on a schedule or interval, with Wi-Fi-only transfers, idle-trigger options, notifications, and third-party automation intents. |
 | **📡 Streaming & Serving** | Stream media directly or serve any remote locally over **HTTP**, **WebDAV**, **FTP**, or **DLNA**. |
 | **🎨 Theme Engine & AMOLED** | Light, Dark, pure-black **AMOLED**, and System themes with **10 dual-tone accent palettes**, a live preview card, adaptive & monochrome icons, and separate **Material You** modes (**Light**, **Dark**, **AMOLED**) on Android 12+. |
 | **🛡️ Verified Updates** | Optional GitHub Releases update check that validates HTTPS redirects, `SHA256SUMS.txt`, package ID, and signing certificate before offering an install. |

@@ -46,7 +46,7 @@ A **remote** is any cloud service, server, local folder, or encrypted wrapper th
 ### Option B: Import an existing `rclone.conf`
 If you already use rclone on desktop or another device:
 1. Export or copy your `rclone.conf` file to your Android device.
-2. Open **Settings → Import** (or use the import option in the navigation drawer) and select your `rclone.conf` file.
+2. Open the top-right overflow menu (`⋮`) → **Import config** (or **Settings → Import**) and select your `rclone.conf` file.
 3. All configured remotes will appear immediately — even providers that don't have a dedicated UI setup wizard.
 
 ### Encrypted (`crypt`) remotes
@@ -62,12 +62,12 @@ You can hide remotes you don't want cluttering the main list. Note that **hidden
 Tap any remote to open the file explorer:
 
 - **Open / Preview:** Tap files to view supported images, text, documents, or media.
-- **Create / Upload:** Use the floating **`+`** SpeedDial button to create a new folder or upload files from your device.
+- **Create / Upload:** Use the floating **`+`** button to open the action sheet for creating a new folder or uploading files from your device.
 - **Select & Batch Actions:** Long-press items to multi-select, then **download**, **copy**, **move**, **rename**, or **delete**.
 - **Breadcrumbs:** Tap any folder segment in the path bar to jump back quickly.
-- **Favorites:** Star files or folders from the explorer or Global Search to access them in the **Favorites** drawer section, with filters, sorting, direct file open/stream, folder jump, undo on removal, and **Go to location** for write actions (`Move` / `Rename` / `Delete`).
+- **Favorites:** Star files or folders from the explorer or Global Search to access them in the **Favorites** tab, with filters, sorting, direct file open/stream, folder jump, undo on removal, and **Go to location** for write actions (`Move` / `Rename` / `Delete`).
 - **Share into Syncubus:** From any other Android app, use **Share → Syncubus** to upload files directly to a remote. *(If the Password Vault is locked, Syncubus prompts you to unlock first.)*
-- **Pin & Wrap Filenames:** Toggle long filename wrapping in **Settings → Theme** for easier reading of nested or descriptive filenames.
+- **Pin & Wrap Filenames:** Toggle long filename wrapping in **Settings → Look and Feel** for easier reading of nested or descriptive filenames.
 
 ---
 
@@ -85,7 +85,7 @@ Syncubus includes two ways to find files quickly — both powered by a streaming
 5. Tapping a nested search result opens it or jumps right into its folder path with updated breadcrumbs.
 
 ### 2. Global Search (across all remotes)
-1. From the **Remotes** screen, tap **Search All Remotes** in the toolbar.
+1. On the **Remotes** tab, tap the search bar at the top.
 2. Type your search query to search across **all non-hidden remotes** simultaneously.
 3. Refine results on the fly:
    - **Type filter chips:** `All`, `Files`, or `Folders`.
@@ -123,9 +123,8 @@ Use **Tasks** to automate recurring backups and folder synchronizations between 
 | **Sync remote to local** | Mirrors remote → local. **May delete** local files that no longer exist on the remote. |
 | **Copy local to remote** | Copies new/modified files local → remote. **Never deletes** files (existing remote files may be overwritten). |
 | **Copy remote to local** | Copies new/modified files remote → local. **Never deletes** files (existing local files may be overwritten). |
-| **Bidirectional (`bisync`)** | Keeps both paths identical by transferring, downloading, and deleting as needed on both sides. |
 
-> **Tip:** Always test destructive modes (**Sync** and **Bidirectional**) on a non-critical test folder before pointing them at irreplaceable data.
+> **Tip:** Always test destructive **Sync** tasks on a non-critical test folder before pointing them at irreplaceable data.
 
 ### Scheduling with Triggers
 Attach a **Trigger** to any task to run it automatically:
@@ -185,7 +184,7 @@ When the vault is enabled, Syncubus encrypts:
 
 ## Appearance & Theme
 
-Customize how Syncubus looks under **Settings → Theme**:
+Customize how Syncubus looks under **Settings → Look and Feel**:
 
 - **Theme mode:**
   - **Follow System Theme** *(default)* — with an optional **AMOLED for dark system theme** toggle
@@ -214,7 +213,7 @@ Under **Settings → General**:
 
 - **App Shortcuts:** Pick remotes or actions to pin to your home screen.
 - **Language:** Override the app locale independently of your phone's language.
-- **Thumbnails:** Enable/disable image thumbnails and cap the maximum thumbnail download size (default `1 MB`) to save mobile data.
+- **Thumbnails:** Enable/disable image thumbnails and cap the maximum thumbnail download size (default `20 MiB`) to save mobile data.
 - **Proxy:** Route supported transfers (`HTTP`, `HTTPS`, `SOCKS5`) through a custom proxy host, port, and optional username/password.
 
 ---
@@ -254,7 +253,7 @@ Trigger any saved Syncubus task from **Tasker**, **MacroDroid**, **Automate**, o
    - **Class:** `ca.pkay.rcloneexplorer.Services.SyncService`
    - **Action:** `START_TASK`
    - **Extra `task`:** `<taskId>` *(Integer or Long)*
-   - **Extra `notification` *(optional, Boolean)*:** reserved for future silent-mode support
+   - **Extra `notification` *(optional, Boolean)*:** currently ignored/unused by `SyncService`
 
 Example via `adb`:
 

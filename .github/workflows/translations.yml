@@ -51,19 +51,21 @@ jobs:
       - name: Prepare Profanity Check
         id: prep
         env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           FILE_LIST: ${{ needs.string-change-verification.outputs.files }}
-          PR_COMMITS: ${{ github.event.pull_request.commits }}
         run: |
-          sudo apt-get install -y xmlstarlet
-          pip3 install alt-profanity-check
+          python3 -m venv "$RUNNER_TEMP/profanity-venv"
+          "$RUNNER_TEMP/profanity-venv/bin/pip" install alt-profanity-check
+          echo "$RUNNER_TEMP/profanity-venv/bin" >> "$GITHUB_PATH"
           chmod +x ./scripts/checkProfanity.py
           chmod +x ./scripts/generateFilelist.sh
-          SIZE=$(echo "$FILE_LIST" | awk '{print NF}')
-          if [ "$SIZE" -ne 1 ]; then
-            echo "Only pass the amount of commits and one translation file! You passed: $SIZE"
-            exit 1
+          read -r -a FILES <<< "$FILE_LIST"
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No translation files changed."
+            exit 0
           fi
-          TRANSLATIONS=$(./scripts/generateFilelist.sh "$PR_COMMITS" "$FILE_LIST")
+          TRANSLATIONS="$(./scripts/generateFilelist.sh "$BASE_SHA" "$HEAD_SHA" "${FILES[@]}")"
           {
             echo "TRANSLATIONS<<EOF"
             printf '%s\n' "$TRANSLATIONS"

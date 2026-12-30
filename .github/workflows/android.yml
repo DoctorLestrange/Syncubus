@@ -137,7 +137,7 @@ jobs:
           name: Syncubus ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
-          draft: false
+          draft: ${{ steps.signing.outputs.signed == 'false' }}
           prerelease: ${{ contains(github.ref_name, '-') }}
           fail_on_unmatched_files: true
           body: |
