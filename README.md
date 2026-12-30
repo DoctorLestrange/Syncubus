@@ -150,7 +150,6 @@ Syncubus builds on open-source software across Go, Kotlin, and the JVM:
 - [NanoHTTPD](https://github.com/NanoHttpd/nanohttpd) — embedded local WebDAV server backing SAF remotes (`safdav`)
 - [rfc3339parser](https://github.com/x0b/rfc3339parser) — RFC 3339 timestamp parsing
 - [Glide](https://github.com/bumptech/glide) — image and thumbnail loading
-- [AppIntro](https://github.com/AppIntro/AppIntro) — onboarding flow
 - [MarkdownJ](https://github.com/myabc/markdownj) — renders the bundled [`CHANGELOG.md`](./CHANGELOG.md) inside the app
 - [Material Design Icons](https://github.com/Templarian/MaterialDesign)
 - [Toasty](https://github.com/GrenderG/Toasty)

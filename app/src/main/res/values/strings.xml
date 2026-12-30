@@ -828,4 +828,31 @@
     <string name="about_credit_rcx_maintainer_label" translatable="false">x0b</string>
     <string name="about_credit_author_label" translatable="false">Patryk Kaczmarkiewicz</string>
     <string name="more_options">More options</string>
+    <string name="onboarding_welcome_title">Welcome to Syncubus</string>
+    <string name="onboarding_welcome_subtitle">A modern, encrypted cloud file manager powered by rclone. Grant permissions below to get started.</string>
+    <string name="onboarding_section_permissions">Permissions</string>
+    <string name="onboarding_badge_required">Required</string>
+    <string name="onboarding_badge_optional">Optional</string>
+    <string name="onboarding_storage_title">Storage access</string>
+    <string name="onboarding_storage_summary">Needed to browse local folders, import or export configs, and run sync tasks.</string>
+    <string name="onboarding_notifications_title">Notifications</string>
+    <string name="onboarding_notifications_summary">Shows transfer progress, sync summaries, and error alerts.</string>
+    <string name="onboarding_alarms_title">Alarms &amp; reminders</string>
+    <string name="onboarding_alarms_summary">Allows scheduled sync triggers to run on time.</string>
+    <string name="onboarding_battery_title">Unrestricted battery</string>
+    <string name="onboarding_battery_summary">Prevents Android from pausing or stopping background syncs.</string>
+    <string name="onboarding_updates_title">Check for updates</string>
+    <string name="onboarding_updates_summary">Periodically check GitHub Releases for verified Syncubus updates.</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_footnote">Optional permissions can be changed anytime in Settings.</string>
+    <string name="onboarding_storage_required_warning">Storage access is required before continuing.</string>
+    <string name="onboarding_storage_required_dialog_title">Storage permission required</string>
+    <string name="onboarding_storage_required_dialog_message">Syncubus needs storage access to browse local folders and run sync tasks. Without it, the app cannot start properly.</string>
+    <string name="onboarding_grant_permission">Grant permission</string>
+    <string name="onboarding_open_settings">Open settings</string>
+    <string name="onboarding_close_app">Close app</string>
+    <string name="onboarding_permission_denied_settings_title">Permission disabled</string>
+    <string name="onboarding_permission_denied_settings_message">This permission was permanently denied. You can enable it manually in system settings.</string>
+    <string name="onboarding_permission_already_granted">Already granted</string>
+    <string name="onboarding_notifications_denied_hint">Denied — sync alerts won\'t show until enabled in Settings.</string>
 </resources>

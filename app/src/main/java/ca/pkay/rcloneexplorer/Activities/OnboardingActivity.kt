@@ -1,290 +1,325 @@
 package ca.pkay.rcloneexplorer.Activities
 
 import android.Manifest
-import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
-import androidx.activity.enableEdgeToEdge
-import androidx.core.view.WindowCompat
-import androidx.fragment.app.Fragment
+import android.provider.Settings
+import android.view.View
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.util.PermissionManager
-import com.github.appintro.AppIntro2
-import de.felixnuesse.extract.onboarding.IdentifiableAppIntroFragment
-import de.felixnuesse.extract.onboarding.IdentifiableSwitchAppIntroFragment
-import de.felixnuesse.extract.onboarding.SlideLeaveInterface
-import de.felixnuesse.extract.onboarding.SlideSwitchCallback
+import ca.pkay.rcloneexplorer.util.ThemeEngine
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.checkbox.MaterialCheckBox
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import de.felixnuesse.extract.updates.UpdateChecker
+import es.dmoral.toasty.Toasty
 
-
-class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback {
+/**
+ * Single-screen Material 3 welcome and permission setup shown on first launch
+ * or when essential storage permission is missing.
+ */
+class OnboardingActivity : AppCompatActivity() {
 
     companion object {
         private const val intro_v1_12_0_completed = "intro_v1_12_0_completed"
         private const val intro_v2_5_2_completed = "intro_v2_5_2_completed"
-
-        // please add all intro versions to onDonePressed.
         private const val latest_intro = intro_v2_5_2_completed
 
-        private const val SLIDE_ID_WELCOME = "SLIDE_ID_WELCOME"
-        private const val SLIDE_ID_COMMUNITY = "SLIDE_ID_COMMUNITY"
-        private const val SLIDE_ID_PERMCHANGE = "SLIDE_ID_PERMCHANGE"
-        private const val SLIDE_ID_STORAGE = "SLIDE_ID_STORAGE"
-        private const val SLIDE_ID_NOTIFICATIONS = "SLIDE_ID_NOTIFICATIONS"
-        private const val SLIDE_ID_BATTERY_OPTIMIZATION = "SLIDE_ID_BATTERY_OPTIMIZATION"
-        private const val SLIDE_ID_ALARMS = "SLIDE_ID_ALARMS"
-        private const val SLIDE_ID_SUCCESS = "SLIDE_ID_SUCCESS"
-        private const val SLIDE_ID_UPDATECHECK = "SLIDE_ID_UPDATECHECK"
-        private const val SAVED_ALARMS_REQUESTED = "saved_alarms_requested"
-        private const val SAVED_OPT_REQUESTED = "saved_opt_requested"
+        private const val SAVED_STORAGE_REQUESTED = "saved_storage_requested"
         private const val SAVED_NOTIF_REQUESTED = "saved_notif_requested"
 
         fun completedIntro(context: Context): Boolean {
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-            // if it is a managed installation, dont show the intro screen for updates.
             return prefs.getBoolean(latest_intro, UpdateChecker(context).isManagedInstallation())
         }
     }
 
-    private var mPermissions = PermissionManager(this)
-    private lateinit var mPreferences: SharedPreferences
+    private lateinit var permissions: PermissionManager
+    private lateinit var preferences: SharedPreferences
 
-    private var color = R.color.intro_color1
+    private lateinit var cbStorage: MaterialCheckBox
+    private lateinit var cbNotifications: MaterialCheckBox
+    private lateinit var cbAlarms: MaterialCheckBox
+    private lateinit var cbBattery: MaterialCheckBox
+    private lateinit var cbUpdates: MaterialCheckBox
+    private lateinit var notificationSummary: TextView
+    private lateinit var requiredWarning: View
 
-    override fun onResume() {
-        super.onResume()
-        setImmersiveMode()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            WindowCompat.setDecorFitsSystemWindows(window, false)
+    private var requestedStorageOnce = false
+    private var requestedNotifOnce = false
+    private var notificationsDeniedOnce = false
+
+    private val storagePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            requiredWarning.visibility = View.VISIBLE
+            if (!ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+                showOpenSettingsDialog()
+            }
         }
+        refreshStates()
+    }
+
+    private val settingsResultLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        refreshStates()
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationsDeniedOnce = !granted
+        if (!granted) {
+            notificationSummary.setText(R.string.onboarding_notifications_denied_hint)
+        }
+        refreshStates()
+    }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        val themeConfig = ThemeEngine.applyThemeOverlays(this)
         super.onCreate(savedInstanceState)
+        ThemeEngine.applySystemBars(this, themeConfig)
+        setContentView(R.layout.activity_onboarding)
+
+        permissions = PermissionManager(this)
+        preferences = PreferenceManager.getDefaultSharedPreferences(this)
+
         if (savedInstanceState != null) {
-            mAlarmsRequested = savedInstanceState.getBoolean(SAVED_ALARMS_REQUESTED, false)
-            mOptimizationRequested = savedInstanceState.getBoolean(SAVED_OPT_REQUESTED, false)
-            mNotificationsRequested = savedInstanceState.getBoolean(SAVED_NOTIF_REQUESTED, false)
-        }
-        setImmersiveMode()
-        showStatusBar(true)
-
-        mPreferences = PreferenceManager.getDefaultSharedPreferences(this)
-        isWizardMode = true
-        isColorTransitionsEnabled = true
-
-        // dont allow the intro to be bypassed
-        isSystemBackButtonLocked = true
-
-
-        val v1_12_0 = mPreferences.getBoolean(intro_v1_12_0_completed, false)
-        val v2_5_2 = mPreferences.getBoolean(intro_v2_5_2_completed, false)
-        // fix Opt-In updatecheck in 2.5.1
-        // i forcefully reset the appupdate check, so that it will be off, going forward.
-        // later we ask for permission again.
-
-        if (savedInstanceState == null && v1_12_0 && !v2_5_2) {
-            // only if the app has been set up, and before v2.5.2.
-            mPreferences.edit().putBoolean(getString(R.string.pref_key_app_updates), false).apply()
+            requestedStorageOnce = savedInstanceState.getBoolean(SAVED_STORAGE_REQUESTED, false)
+            requestedNotifOnce = savedInstanceState.getBoolean(SAVED_NOTIF_REQUESTED, false)
         }
 
-        if (!v1_12_0) {
-            addSlide(
-                IdentifiableAppIntroFragment.createInstance(
-                    title = getString(R.string.intro_welcome_title),
-                    description = getString(R.string.intro_welcome_description),
-                    imageDrawable = R.drawable.undraw_hello,
-                    backgroundColorRes = color,
-                    id = SLIDE_ID_WELCOME,
-                    callback = this
-                ))
-            switchColor()
-            addSlide(
-                IdentifiableAppIntroFragment.createInstance(
-                    title = getString(R.string.intro_community_title),
-                    description = getString(R.string.intro_community_description),
-                    imageDrawable = R.drawable.undraw_the_world_is_mine,
-                    backgroundColorRes = color,
-                    id = SLIDE_ID_COMMUNITY,
-                    callback = this
-                    ))
-            switchColor()
-        } else {
-            addSlide(
-                IdentifiableAppIntroFragment.createInstance(
-                    title = getString(R.string.intro_permission_changed_title),
-                    description = getString(R.string.intro_permission_changed_description),
-                    imageDrawable = R.drawable.undraw_completion,
-                    backgroundColorRes = color,
-                    id = SLIDE_ID_PERMCHANGE,
-                    callback = this
-                    ))
-            switchColor()
+        cbStorage = findViewById(R.id.onboarding_cb_storage)
+        cbNotifications = findViewById(R.id.onboarding_cb_notifications)
+        cbAlarms = findViewById(R.id.onboarding_cb_alarms)
+        cbBattery = findViewById(R.id.onboarding_cb_battery)
+        cbUpdates = findViewById(R.id.onboarding_cb_updates)
+        notificationSummary = findViewById(R.id.onboarding_summary_notifications)
+        requiredWarning = findViewById(R.id.onboarding_required_warning)
+
+        // Hide Exact Alarms row on Android < 12 where the special permission does not exist.
+        val alarmsVisible = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        findViewById<View>(R.id.onboarding_row_alarms).visibility = if (alarmsVisible) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.onboarding_div_alarms).visibility = if (alarmsVisible) View.VISIBLE else View.GONE
+
+        // Hide Update check card for store/managed installations.
+        val showUpdatesCard = !UpdateChecker(applicationContext).isManagedInstallation()
+        findViewById<View>(R.id.onboarding_card_updates).visibility = if (showUpdatesCard) View.VISIBLE else View.GONE
+
+        findViewById<View>(R.id.onboarding_row_storage).setOnClickListener {
+            onStorageRowClicked()
+        }
+        findViewById<View>(R.id.onboarding_row_notifications).setOnClickListener {
+            onNotificationsRowClicked()
+        }
+        findViewById<View>(R.id.onboarding_row_alarms).setOnClickListener {
+            onAlarmsRowClicked()
+        }
+        findViewById<View>(R.id.onboarding_row_battery).setOnClickListener {
+            onBatteryRowClicked()
+        }
+        findViewById<View>(R.id.onboarding_row_updates).setOnClickListener {
+            val key = getString(R.string.pref_key_app_updates)
+            val next = !preferences.getBoolean(key, false)
+            preferences.edit().putBoolean(key, next).apply()
+            cbUpdates.isChecked = next
+        }
+        findViewById<MaterialButton>(R.id.onboarding_continue).setOnClickListener {
+            onContinueClicked()
         }
 
-
-        if(!mPermissions.grantedStorage()) {
-            addSlide(
-                IdentifiableAppIntroFragment.createInstance(
-                    title = getString(R.string.intro_storage_title),
-                    description = getString(R.string.intro_storage_description),
-                    imageDrawable = R.drawable.ic_intro_storage,
-                    backgroundColorRes = color,
-                    id = SLIDE_ID_STORAGE,
-                    callback = this
-                ))
-            switchColor()
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if(!mPermissions.grantedNotifications()) {
-                addSlide(
-                    IdentifiableAppIntroFragment.createInstance(
-                        title = getString(R.string.intro_notifications_title),
-                        description = getString(R.string.intro_notifications_description),
-                        imageDrawable = R.drawable.undraw_post_online,
-                        backgroundColorRes = color,
-                        id = SLIDE_ID_NOTIFICATIONS,
-                        callback = this
-                    ))
-                switchColor()
-            }
-        }
-
-        //Todo: Check if that build version check can be removed because mPermissions checks it
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if(!mPermissions.grantedAlarms()) {
-                addSlide(
-                    IdentifiableAppIntroFragment.createInstance(
-                        title = getString(R.string.intro_alarms_title),
-                        description = getString(R.string.intro_alarms_description),
-                        imageDrawable = R.drawable.undraw_time_management,
-                        backgroundColorRes = color,
-                        id = SLIDE_ID_ALARMS,
-                        callback = this
-                    ))
-                switchColor()
-            }
-        }
-
-        if(!mPermissions.grantedBatteryOptimizationExemption()) {
-            addSlide(
-                IdentifiableAppIntroFragment.createInstance(
-                    title = getString(R.string.intro_battery_optimizations_title),
-                    description = getString(R.string.intro_battery_optimizations_description),
-                    imageDrawable = R.drawable.undraw_electricity,
-                    backgroundColorRes = color,
-                    id = SLIDE_ID_BATTERY_OPTIMIZATION,
-                    callback = this
-                ))
-            switchColor()
-        }
-
-        val updatesAlreadyEnabled = mPreferences.getBoolean(getString(R.string.pref_key_app_updates), false)
-        if(!UpdateChecker(this.applicationContext).isManagedInstallation() && !updatesAlreadyEnabled) {
-            addSlide(
-                IdentifiableSwitchAppIntroFragment.createInstance(
-                    title = getString(R.string.intro_update_checks_title),
-                    description = getString(R.string.intro_update_checks_description),
-                    imageDrawable = R.drawable.undraw_update,
-                    backgroundColorRes = color,
-                    id = SLIDE_ID_UPDATECHECK,
-                    callback = this,
-                    switchCallback = this
-                ))
-            switchColor()
-        }
-
-        addSlide(
-            IdentifiableAppIntroFragment.createInstance(
-                title = getString(R.string.intro_success),
-                description = getString(R.string.intro_successful_setup),
-                imageDrawable = R.drawable.undraw_sync,
-                backgroundColorRes = color,
-                id = SLIDE_ID_SUCCESS,
-                callback = this
-            ))
-        switchColor()
+        refreshStates()
     }
 
-    override fun onDonePressed(currentFragment: Fragment?) {
-        PreferenceManager.getDefaultSharedPreferences(this)
-            .edit()
+    override fun onResume() {
+        super.onResume()
+        refreshStates()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(SAVED_STORAGE_REQUESTED, requestedStorageOnce)
+        outState.putBoolean(SAVED_NOTIF_REQUESTED, requestedNotifOnce)
+    }
+
+    private fun refreshStates() {
+        val storageGranted = permissions.grantedStorage()
+        val notifGranted = permissions.grantedNotifications()
+        val alarmsGranted = permissions.grantedAlarms()
+        val batteryGranted = permissions.grantedBatteryOptimizationExemption()
+
+        cbStorage.isChecked = storageGranted
+        cbNotifications.isChecked = notifGranted
+        cbAlarms.isChecked = alarmsGranted
+        cbBattery.isChecked = batteryGranted
+        cbUpdates.isChecked = preferences.getBoolean(getString(R.string.pref_key_app_updates), false)
+
+        if (storageGranted) {
+            requiredWarning.visibility = View.GONE
+        }
+        if (notifGranted) {
+            notificationsDeniedOnce = false
+            notificationSummary.setText(R.string.onboarding_notifications_summary)
+        } else if (!notificationsDeniedOnce) {
+            notificationSummary.setText(R.string.onboarding_notifications_summary)
+        }
+    }
+
+    private fun onStorageRowClicked() {
+        if (permissions.grantedStorage()) {
+            Toasty.info(this, getString(R.string.onboarding_permission_already_granted), Toast.LENGTH_SHORT, true).show()
+            return
+        }
+        requestStoragePermission()
+    }
+
+    private fun requestStoragePermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appIntent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                data = Uri.fromParts("package", packageName, null)
+            }
+            if (!tryLaunchSettings(appIntent)) {
+                val genericIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                if (!tryLaunchSettings(genericIntent)) {
+                    openAppDetailsSettings()
+                }
+            }
+        } else {
+            val perm = Manifest.permission.WRITE_EXTERNAL_STORAGE
+            if (requestedStorageOnce && !ActivityCompat.shouldShowRequestPermissionRationale(this, perm)) {
+                showOpenSettingsDialog()
+            } else {
+                requestedStorageOnce = true
+                storagePermissionLauncher.launch(perm)
+            }
+        }
+    }
+
+    private fun onNotificationsRowClicked() {
+        if (permissions.grantedNotifications()) {
+            Toasty.info(this, getString(R.string.onboarding_permission_already_granted), Toast.LENGTH_SHORT, true).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val perm = Manifest.permission.POST_NOTIFICATIONS
+            if (requestedNotifOnce && !ActivityCompat.shouldShowRequestPermissionRationale(this, perm)) {
+                tryLaunchSettings(PermissionManager.getNotificationSettingsIntent(this))
+            } else {
+                requestedNotifOnce = true
+                notificationPermissionLauncher.launch(perm)
+            }
+        } else {
+            tryLaunchSettings(PermissionManager.getNotificationSettingsIntent(this))
+        }
+    }
+
+    private fun onAlarmsRowClicked() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        if (permissions.grantedAlarms()) {
+            Toasty.info(this, getString(R.string.onboarding_permission_already_granted), Toast.LENGTH_SHORT, true).show()
+            return
+        }
+        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+            data = Uri.parse("package:$packageName")
+        }
+        if (!tryLaunchSettings(intent)) {
+            openAppDetailsSettings()
+        }
+    }
+
+    private fun onBatteryRowClicked() {
+        if (permissions.grantedBatteryOptimizationExemption()) {
+            Toasty.info(this, getString(R.string.onboarding_permission_already_granted), Toast.LENGTH_SHORT, true).show()
+            return
+        }
+        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:$packageName")
+        }
+        if (!tryLaunchSettings(intent)) {
+            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            if (!tryLaunchSettings(fallback)) {
+                openAppDetailsSettings()
+            }
+        }
+    }
+
+    private fun onContinueClicked() {
+        if (!permissions.grantedStorage()) {
+            requiredWarning.visibility = View.VISIBLE
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.onboarding_storage_required_dialog_title)
+                .setMessage(R.string.onboarding_storage_required_dialog_message)
+                .setPositiveButton(R.string.onboarding_grant_permission) { _, _ ->
+                    requestStoragePermission()
+                }
+                .setNegativeButton(R.string.onboarding_close_app) { _, _ ->
+                    finishAffinity()
+                }
+                .show()
+            return
+        }
+
+        val updatesEnabled = preferences.getBoolean(getString(R.string.pref_key_app_updates), false)
+        preferences.edit()
             .putBoolean(intro_v1_12_0_completed, true)
             .putBoolean(intro_v2_5_2_completed, true)
             .apply()
+
+        if (updatesEnabled && !UpdateChecker(applicationContext).isManagedInstallation()) {
+            try {
+                UpdateChecker(applicationContext).schedule()
+            } catch (_: Exception) {
+            }
+        }
+
         startActivity(Intent(this, MainActivity::class.java))
         finish()
     }
 
-    private var mAlarmsRequested = false
-    private var mOptimizationRequested = false
-    private var mNotificationsRequested = false
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putBoolean(SAVED_ALARMS_REQUESTED, mAlarmsRequested)
-        outState.putBoolean(SAVED_OPT_REQUESTED, mOptimizationRequested)
-        outState.putBoolean(SAVED_NOTIF_REQUESTED, mNotificationsRequested)
+    private fun showOpenSettingsDialog() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.onboarding_permission_denied_settings_title)
+            .setMessage(R.string.onboarding_permission_denied_settings_message)
+            .setPositiveButton(R.string.onboarding_open_settings) { _, _ ->
+                openAppDetailsSettings()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
-    override fun allowSlideLeave(id: String): Boolean {
-        return when(id) {
-            SLIDE_ID_BATTERY_OPTIMIZATION -> mOptimizationRequested
-            SLIDE_ID_ALARMS -> mAlarmsRequested
-            SLIDE_ID_NOTIFICATIONS -> mNotificationsRequested
-            SLIDE_ID_STORAGE -> mPermissions.grantedStorage()
-            else -> true
+    private fun tryLaunchSettings(intent: Intent): Boolean {
+        return try {
+            settingsResultLauncher.launch(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
         }
     }
 
-    @SuppressLint("InlinedApi") // If the permission is not reqired, notificationPermission is null anyway.
-    override fun onSlideLeavePrevented(id: String) {
-        when(id) {
-            SLIDE_ID_STORAGE -> mPermissions.requestStorage(this)
-            SLIDE_ID_BATTERY_OPTIMIZATION -> {
-                mPermissions.requestBatteryOptimizationException()
-                mOptimizationRequested = true
-            }
-            SLIDE_ID_ALARMS -> {
-                mPermissions.requestAlarms()
-                mAlarmsRequested = true
-            }
-            SLIDE_ID_NOTIFICATIONS -> {
-                notificationPermission?.launch(Manifest.permission.POST_NOTIFICATIONS)
-                mNotificationsRequested = true
-            }
-            else -> {}
+    private fun openAppDetailsSettings() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", packageName, null)
         }
-    }
-
-    private var notificationPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        mPermissions.registerInitialRequestNotificationPermission(this)
-    } else {
-        null
-    }
-
-    private fun switchColor() {
-        if(color == R.color.intro_color1) {
-            color = R.color.intro_color2
-        } else {
-            color = R.color.intro_color1
-        }
-    }
-
-    override fun switchChanged(id: String, isChecked: Boolean) {
-        when(id) {
-            SLIDE_ID_UPDATECHECK -> {
-                mPreferences.edit().putBoolean(getString(R.string.pref_key_app_updates), isChecked).apply()
-            }
-            else -> {}
-        }
+        tryLaunchSettings(intent)
     }
 }
