@@ -8,7 +8,6 @@ import android.os.Bundle
 import android.util.AttributeSet
 import android.view.View
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.graphics.ColorUtils
 import androidx.preference.ListPreference
 import androidx.preference.Preference
@@ -72,7 +71,11 @@ class ThemingPreferencesFragment : PreferenceFragmentCompat(),
 
     private lateinit var sharedPreferences: SharedPreferences
     private var isUpdatingPrefs = false
-    private var lastIsDark = false
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        view.setBackgroundColor(ThemeEngine.resolveOpaqueBackgroundColor(requireContext()))
+    }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.settings_theming_preferences, rootKey)
@@ -93,8 +96,6 @@ class ThemingPreferencesFragment : PreferenceFragmentCompat(),
                 .remove(oldKey)
                 .apply()
         }
-
-        lastIsDark = ThemeEngine.resolveCurrentConfig(requireContext()).isDark
 
         findPreference<Preference>(ThemeEngine.PREF_ACCENT_COLOR)?.setOnPreferenceClickListener {
             if (isAdded && !childFragmentManager.isStateSaved) {
@@ -186,14 +187,11 @@ class ThemingPreferencesFragment : PreferenceFragmentCompat(),
             }
         }
 
-        (ctx as? SettingsActivity)?.markThemeChanged()
-        val newConfig = ThemeEngine.resolveCurrentConfig(ctx)
-        val nightChanged = ThemeEngine.applyNightMode(ctx)
-        val effectiveLightnessChanged = lastIsDark != newConfig.isDark
-        lastIsDark = newConfig.isDark
-
-        // AppCompatDelegate already recreates live Activities when night mode switches light<->dark.
-        if (!nightChanged || !effectiveLightnessChanged) {
+        val settingsActivity = ctx as? SettingsActivity
+        if (settingsActivity != null) {
+            settingsActivity.scheduleThemeRestart(SettingsFragment.LOOK_AND_FEEL_SETTINGS)
+        } else {
+            ThemeEngine.applyNightMode(ctx)
             ctx.recreate()
         }
     }

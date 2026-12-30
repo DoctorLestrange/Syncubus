@@ -43,12 +43,12 @@ class AccentColorPickerDialog : DialogFragment() {
             selected = currentAccent,
             isDark = isDark
         ) { palette ->
+            dismiss()
             if (palette != currentAccent) {
                 prefs.edit()
                     .putString(ThemeEngine.PREF_ACCENT_COLOR, palette.prefValue)
                     .apply()
             }
-            dismiss()
         }
 
         return MaterialAlertDialogBuilder(hostContext, R.style.RoundedCornersDialog)

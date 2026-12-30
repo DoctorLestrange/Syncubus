@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.util
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
@@ -11,6 +12,8 @@ import androidx.annotation.ColorInt
 import androidx.annotation.StringRes
 import androidx.annotation.StyleRes
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.R
@@ -209,7 +212,11 @@ object ThemeEngine {
         return previous != config.nightMode
     }
 
-    fun applyTheme(activity: Activity) {
+    /**
+     * Applies night mode and theme overlays. Safe to call BEFORE `super.onCreate()` so
+     * AppCompatDelegate and restored fragments inherit the final theme immediately.
+     */
+    fun applyThemeOverlays(activity: Activity): ThemeConfig {
         val config = resolveCurrentConfig(activity)
         AppCompatDelegate.setDefaultNightMode(config.nightMode)
 
@@ -227,25 +234,42 @@ object ThemeEngine {
             // Light or Dark/AMOLED tonal variants are picked automatically from values/ vs values-night/.
             activity.theme.applyStyle(config.accent.overlayStyleRes, true)
         }
+        return config
+    }
 
+    fun applyTheme(activity: Activity) {
+        val config = applyThemeOverlays(activity)
         applySystemBars(activity, config)
     }
 
-    @Suppress("DEPRECATION")
-    private fun applySystemBars(activity: Activity, config: ThemeConfig) {
-        val window = activity.window ?: return
-        val bgColor = if (config.isAmoled) {
-            Color.BLACK
-        } else {
-            val tv = TypedValue()
-            if (activity.theme.resolveAttribute(android.R.attr.colorBackground, tv, true)) {
-                tv.data
-            } else if (config.isDark) {
-                0xFF0F1115.toInt()
-            } else {
-                0xFFF8F9FA.toInt()
+    @ColorInt
+    fun resolveOpaqueBackgroundColor(
+        context: Context,
+        config: ThemeConfig = resolveCurrentConfig(context)
+    ): Int {
+        if (config.isAmoled) {
+            return Color.BLACK
+        }
+        val tv = TypedValue()
+        if (context.theme.resolveAttribute(android.R.attr.colorBackground, tv, true)) {
+            if (tv.type in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT) {
+                return ColorUtils.setAlphaComponent(tv.data, 0xFF)
+            }
+            if (tv.resourceId != 0) {
+                try {
+                    return ColorUtils.setAlphaComponent(ContextCompat.getColor(context, tv.resourceId), 0xFF)
+                } catch (_: Resources.NotFoundException) {
+                    // Fall through to theme default.
+                }
             }
         }
+        return if (config.isDark) 0xFF0F1115.toInt() else 0xFFF8F9FA.toInt()
+    }
+
+    @Suppress("DEPRECATION")
+    fun applySystemBars(activity: Activity, config: ThemeConfig = resolveCurrentConfig(activity)) {
+        val window = activity.window ?: return
+        val bgColor = resolveOpaqueBackgroundColor(activity, config)
         window.setBackgroundDrawable(ColorDrawable(bgColor))
         window.statusBarColor = bgColor
         window.navigationBarColor = bgColor

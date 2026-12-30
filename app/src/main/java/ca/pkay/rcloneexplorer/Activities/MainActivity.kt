@@ -101,11 +101,13 @@ class MainActivity : AppCompatActivity(),
     private val mainHandler = Handler(Looper.getMainLooper())
     private val backgroundExecutor = Executors.newSingleThreadExecutor()
     private lateinit var backPressedCallback: OnBackPressedCallback
+    private var appliedThemeConfig: ca.pkay.rcloneexplorer.util.ThemeEngine.ThemeConfig? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         ActivityHelper.applyTheme(this)
+        appliedThemeConfig = ca.pkay.rcloneexplorer.util.ThemeEngine.resolveCurrentConfig(this)
 
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this)
         val allPermissionsGranted = PermissionManager(this).hasAllRequiredPermissions()
@@ -443,7 +445,7 @@ class MainActivity : AppCompatActivity(),
             }
             SETTINGS_CODE -> if (resultCode == RESULT_OK) {
                 val themeChanged = data?.getBooleanExtra(SettingsActivity.THEME_CHANGED, false) ?: false
-                if (themeChanged) {
+                if (themeChanged && ca.pkay.rcloneexplorer.util.ThemeEngine.resolveCurrentConfig(this) != appliedThemeConfig) {
                     recreate()
                 }
             }
