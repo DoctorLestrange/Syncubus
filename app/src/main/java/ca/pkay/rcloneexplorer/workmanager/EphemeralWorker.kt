@@ -281,8 +281,22 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         if (completedSuccessfully.get()) {
             return
         }
-        failureReason = FAILURE_REASON.CANCELLED
-        sRcloneProcess?.destroy()
+        if (failureReason == FAILURE_REASON.NO_FAILURE) {
+            failureReason = FAILURE_REASON.CANCELLED
+        }
+        sRcloneProcess?.let { proc ->
+            proc.destroy()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    if (!proc.waitFor(300, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        proc.destroyForcibly()
+                    }
+                } catch (_: InterruptedException) {
+                    proc.destroyForcibly()
+                    Thread.currentThread().interrupt()
+                }
+            }
+        }
         mNotificationManager?.cancelSyncNotification(ongoingNotificationID)
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_sync_cancelled))
         SyncLog.info(mContext, mTitle, statusObject.toString())

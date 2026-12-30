@@ -43,23 +43,29 @@ class AppErrorNotificationManager(var mContext: Context) {
 
     @SuppressLint("MissingPermission")
     fun showNotification() {
-
-
-        /*val contentIntent = PendingIntent.getActivity(
+        val targetIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            android.content.Intent(
+                android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                android.net.Uri.parse("package:${mContext.packageName}")
+            )
+        } else {
+            PermissionManager.getNotificationSettingsIntent(mContext)
+        }
+        val piFlags = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0) or
+            PendingIntent.FLAG_UPDATE_CURRENT
+        val contentIntent = PendingIntent.getActivity(
             mContext,
             APP_ERROR_ID,
-            PermissionManager.getNotificationSettingsIntent(mContext), FLAG_IMMUTABLE
-        )*/
+            targetIntent,
+            piFlags
+        )
 
         val b = NotificationCompat.Builder(mContext, APP_ERROR_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_twotone_error_24)
             .setContentTitle(mContext.getString(R.string.app_error_notification_alarmpermission_missing))
             .setContentText(mContext.getString(R.string.app_error_notification_alarmpermission_missing_description))
-            /*.addAction(
-                R.drawable.ic_cancel_download,
-                mContext.getString(R.string.cancel),
-                contentIntent
-            )*/
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
             .setOnlyAlertOnce(true)
 
         val notificationManager = NotificationManagerCompat.from(mContext)

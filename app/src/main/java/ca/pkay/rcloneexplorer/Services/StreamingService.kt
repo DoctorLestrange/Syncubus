@@ -208,13 +208,15 @@ class StreamingService : Service() {
     }
 
     private fun setNotificationChannel() {
-        NotificationUtils.createNotificationChannel(
-            this,
-            CHANNEL_ID,
-            CHANNEL_NAME,
-            NotificationManager.IMPORTANCE_LOW,
-            getString(R.string.streaming_service_notification_channel_description)
-        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationUtils.createNotificationChannel(
+                this,
+                CHANNEL_ID,
+                CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_LOW,
+                getString(R.string.streaming_service_notification_channel_description)
+            )
+        }
     }
 
     data class FailureInfo(val sessionId: Long, val reason: String)
@@ -265,6 +267,16 @@ class StreamingService : Service() {
             } ?: return
             try {
                 existing.destroy()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    if (!existing.waitFor(300, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        existing.destroyForcibly()
+                    }
+                }
+            } catch (_: InterruptedException) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    existing.destroyForcibly()
+                }
+                Thread.currentThread().interrupt()
             } catch (_: Exception) {
             }
         }

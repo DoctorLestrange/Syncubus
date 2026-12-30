@@ -397,6 +397,7 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
             when (action) {
                 ACTION_STOP_ALL -> {
                     FLog.d(TAG, "Requesting shutdown of RcdService")
+                    stopActiveProcess()
                     context.stopService(Intent(context, RcdService::class.java))
                 }
                 ACTION_PAUSE -> FLog.w(TAG, "Pause not implemented")
@@ -423,7 +424,18 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
 
         @JvmStatic
         fun stopActiveProcess() {
-            activeInstanceRef.getAndSet(null)?.shutdown()
+            val instance = activeInstanceRef.getAndSet(null) ?: return
+            instance.shutdown()
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    instance.stopForeground(Service.STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    instance.stopForeground(true)
+                }
+                instance.stopSelf()
+            } catch (_: Exception) {
+            }
         }
     }
 }

@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.workmanager
 import android.content.Context
 import android.util.Log
 import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkRequest
@@ -34,7 +35,8 @@ class SyncManager(private var mContext: Context) {
         uploadWorkRequest.setInputData(data.build())
         uploadWorkRequest.addTag(TAG_SYNC)
         uploadWorkRequest.addTag(taskID.toString())
-        work(uploadWorkRequest.build())
+        WorkManager.getInstance(mContext)
+            .enqueueUniqueWork("sync_task_$taskID", ExistingWorkPolicy.KEEP, uploadWorkRequest.build())
     }
 
     fun queueEphemeral(task: Task) {

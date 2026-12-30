@@ -230,8 +230,13 @@ class UpdateWorker(private var mContext: Context, workerParams: WorkerParameters
                         response.header("X-RateLimit-Remaining"),
                         response.header("Retry-After")
                     ) -> {
-                        Log.w(tag(), "Temporary HTTP ${response.code} checking updates; will retry.")
-                        Result.retry()
+                        if (runAttemptCount < 3) {
+                            Log.w(tag(), "Temporary HTTP ${response.code} checking updates; retry attempt ${runAttemptCount + 1}.")
+                            Result.retry()
+                        } else {
+                            Log.e(tag(), "Update check failed with HTTP ${response.code} after max retries.")
+                            Result.failure()
+                        }
                     }
                     !response.isSuccessful -> {
                         Log.e(tag(), "Update check failed with HTTP ${response.code}")

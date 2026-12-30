@@ -79,9 +79,10 @@ class ThumbnailsLoadingService : Service() {
                     started.destroy()
                 } catch (_: Exception) {
                 }
+                if (sessionSeq.get() == mySession) stopSelf(startId)
                 return@Thread
             }
-            Thread({
+            val outThread = Thread({
                 val buf = ByteArray(4096)
                 try {
                     started.inputStream.use { s ->
@@ -94,7 +95,7 @@ class ThumbnailsLoadingService : Service() {
                 isDaemon = true
                 start()
             }
-            if (loggingEnabled) {
+            val errThread = if (loggingEnabled) {
                 Thread({ rclone.logErrorOutput(started) }, "rclone-thumb-err").apply {
                     isDaemon = true
                     start()
@@ -120,6 +121,8 @@ class ThumbnailsLoadingService : Service() {
                 Thread.currentThread().interrupt()
                 started.destroy()
             } finally {
+                try { outThread.join(300) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+                try { errThread.join(300) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
                 activeProcessRef.compareAndSet(started, null)
                 if (sessionSeq.get() == mySession) stopSelf(startId)
             }
@@ -153,6 +156,16 @@ class ThumbnailsLoadingService : Service() {
             } ?: return
             try {
                 existing.destroy()
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    if (!existing.waitFor(300, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        existing.destroyForcibly()
+                    }
+                }
+            } catch (_: InterruptedException) {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    existing.destroyForcibly()
+                }
+                Thread.currentThread().interrupt()
             } catch (_: Exception) {
             }
         }
