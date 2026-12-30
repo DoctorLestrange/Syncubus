@@ -5,6 +5,12 @@ For release downloads and SHA-256 checksums, see [GitHub Releases](https://githu
 
 ***
 
+### 0.4.2
+* **Improvement (Compact Inline Tab Headers):** Reclaimed vertical screen space across all 4 top-level tabs (**Remotes**, **Favorites**, **Automation**, and **Logs**) by hiding the full-width top `Toolbar` on tabs (kept intact inside the File Explorer and Permissions views) and moving the **Settings** icon and **3-dot (`⋮`) overflow menu** inline to the left of each tab's topmost control (`Search all remotes`, `Filter favorites`, `Tasks`/`Triggers` tabs, and scrollable `All`/`Errors`/`Activity` log filter chips, plus the empty-config state) via reusable `include_top_row_actions.xml` and `TopRowActions.kt`; tab-specific actions (**Hidden remotes** on Remotes; **Sort**, **Refresh**, **Remove unavailable**, and **Clear all favorites** on Favorites) remain dynamically available inside the overflow menu
+* **Cleanup (Look and Feel Settings):** Removed the **Live preview** card from **Settings → Look and Feel**, along with `ThemePreviewPreference`, `pref_theme_preview.xml`, `bg_theme_preview_*.xml`, and unused `theme_preview_*` string resources
+
+***
+
 ### 0.4.1
 * **Performance (Instant Bottom-Nav Tab Switching):** Cached the 4 top-level tab fragments (`Remotes`, `Favorites`, `Automation`, `Logs`) in `MainActivity` using `hide()`/`show()` with `onHiddenChanged()` refresh hooks instead of destroying and recreating fragments on every tap; removed full-screen `MaterialFadeThrough` transitions on bottom-nav switches and shortened `MaterialSharedAxis` subpage transitions (`120ms`/`100ms`); short-circuited redundant taps on the active tab; and cleared cached tabs cleanly on config import
 * **Performance (Overdraw, Toolbar & Layout Thrash):** Removed redundant opaque `?android:attr/colorBackground` layers from `activity_main.xml`, `app_bar_main.xml` (both phone and `sw720dp`), `content_main.xml`, and top-level fragment roots; removed `animateLayoutChanges="true"` from `BreadcrumbView` and `SearchView` inside `AppBarLayout`; cached `MainActivity` toolbar view references and gated `invalidateOptionsMenu()` behind a `lastChromeState` check; and switched `setBottomNavVisible()` to direct `GONE`/`VISIBLE` toggling to eliminate weighted-container resize jumps
