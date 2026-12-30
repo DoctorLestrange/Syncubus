@@ -22,8 +22,8 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.security.VaultManager
-import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
+import ca.pkay.rcloneexplorer.util.ThemeEngine
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
 import es.dmoral.toasty.Toasty
 import java.io.File
@@ -58,8 +58,9 @@ class SharingActivity :
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val themeConfig = ThemeEngine.applyThemeOverlays(this)
         super.onCreate(savedInstanceState)
-        ActivityHelper.applyTheme(this)
+        ThemeEngine.applySystemBars(this, themeConfig)
         setContentView(R.layout.activity_sharing)
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
@@ -276,7 +277,7 @@ class SharingActivity :
                         continue
                     }
 
-                    val cacheDir = externalCacheDir ?: cacheDir
+                    val cacheDir = File(cacheDir, "viewer").apply { mkdirs() }
                     val baseSafeName = sanitizeFileName(fileName)
                     var outFile = File(cacheDir, baseSafeName)
                     var suffix = 1

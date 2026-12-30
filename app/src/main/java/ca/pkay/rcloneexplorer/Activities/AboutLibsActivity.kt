@@ -9,8 +9,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.AboutLibrariesAdapter
-import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity
+import ca.pkay.rcloneexplorer.util.ThemeEngine
 
 class AboutLibsActivity : AppCompatActivity(), AboutLibrariesAdapter.OnClickListener {
     private val libraryNames = ArrayList<String>()
@@ -19,8 +19,9 @@ class AboutLibsActivity : AppCompatActivity(), AboutLibrariesAdapter.OnClickList
     private val libraryLicenceUrls = HashMap<String, String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val themeConfig = ThemeEngine.applyThemeOverlays(this)
         super.onCreate(savedInstanceState)
-        ActivityHelper.applyTheme(this)
+        ThemeEngine.applySystemBars(this, themeConfig)
         setContentView(R.layout.activity_about_libs)
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)

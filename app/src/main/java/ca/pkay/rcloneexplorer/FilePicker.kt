@@ -19,8 +19,8 @@ import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.Dialogs.InputDialog
 import ca.pkay.rcloneexplorer.Dialogs.SortDialog
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FilePickerAdapter
-import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
+import ca.pkay.rcloneexplorer.util.ThemeEngine
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
@@ -48,8 +48,9 @@ class FilePicker :
     private lateinit var breadcrumbView: BreadcrumbView
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val themeConfig = ThemeEngine.applyThemeOverlays(this)
         super.onCreate(savedInstanceState)
-        ActivityHelper.applyTheme(this)
+        ThemeEngine.applySystemBars(this, themeConfig)
         setContentView(R.layout.activity_file_picker)
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)

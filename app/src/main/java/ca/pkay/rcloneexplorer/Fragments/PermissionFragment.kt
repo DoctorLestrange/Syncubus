@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
 import ca.pkay.rcloneexplorer.Activities.MainActivity
+import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.databinding.FragmentPermissionsBinding
 import ca.pkay.rcloneexplorer.util.PermissionManager
 
@@ -41,6 +42,7 @@ class PermissionFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        activity?.setTitle(R.string.permissionFragment)
         updateVisibilities()
     }
 

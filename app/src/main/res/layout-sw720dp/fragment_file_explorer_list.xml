@@ -78,7 +78,7 @@
                 android:layout_height="match_parent"
                 android:id="@+id/file_explorer_list"
                 android:clipToPadding="false"
-                android:paddingBottom="54dp"
+                android:paddingBottom="96dp"
                 app:layoutManager="LinearLayoutManager"
                 tools:listitem="@layout/fragment_file_explorer_item" />
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
@@ -98,7 +98,8 @@
     <include
         android:id="@+id/bottom_bar"
         android:layout_width="600dp"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
+        android:layout_margin="8dp"
         android:orientation="horizontal"
         android:layout_gravity="bottom|center"
         android:elevation="8dp"
@@ -111,7 +112,8 @@
     <include
         android:id="@+id/move_bar"
         android:layout_width="600dp"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
+        android:layout_margin="8dp"
         android:orientation="horizontal"
         android:layout_gravity="bottom|center"
         android:elevation="8dp"

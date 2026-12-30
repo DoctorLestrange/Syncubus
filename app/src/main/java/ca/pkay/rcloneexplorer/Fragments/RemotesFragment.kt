@@ -477,6 +477,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
                         remotes.remove(remoteItem)
                         recyclerViewAdapter?.removeItem(remoteItem)
                         if (isAdded && remainingEmpty) {
+                            hasAnyRemotes = false
                             refreshFragment()
                         }
                     }

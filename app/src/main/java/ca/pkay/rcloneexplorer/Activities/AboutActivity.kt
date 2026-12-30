@@ -12,8 +12,8 @@ import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
-import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity
+import ca.pkay.rcloneexplorer.util.ThemeEngine
 
 class AboutActivity : AppCompatActivity() {
 
@@ -22,8 +22,9 @@ class AboutActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val themeConfig = ThemeEngine.applyThemeOverlays(this)
         super.onCreate(savedInstanceState)
-        ActivityHelper.applyTheme(this)
+        ThemeEngine.applySystemBars(this, themeConfig)
         setContentView(R.layout.activity_about)
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)

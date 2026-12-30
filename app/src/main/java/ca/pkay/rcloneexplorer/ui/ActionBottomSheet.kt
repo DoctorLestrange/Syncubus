@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.ui
 
+import android.app.Activity
 import android.content.Context
 import android.view.LayoutInflater
 import android.view.View
@@ -28,6 +29,9 @@ object ActionBottomSheet {
         @StringRes titleRes: Int? = null,
         items: List<Item>
     ) {
+        if (context is Activity && (context.isFinishing || context.isDestroyed)) {
+            return
+        }
         val dialog = BottomSheetDialog(context, R.style.ThemeOverlay_Syncubus_BottomSheetDialog)
         val inflater = LayoutInflater.from(dialog.context)
         val root = inflater.inflate(R.layout.sheet_actions, null, false)

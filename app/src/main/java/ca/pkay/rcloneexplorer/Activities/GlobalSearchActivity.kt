@@ -32,9 +32,9 @@ import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.search.GlobalSearchAdapter
 import ca.pkay.rcloneexplorer.search.RemoteSearchEngine
 import ca.pkay.rcloneexplorer.security.VaultManager
-import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FavoritesRepository
 import ca.pkay.rcloneexplorer.util.RemoteFileActions
+import ca.pkay.rcloneexplorer.util.ThemeEngine
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import com.google.android.material.chip.Chip
@@ -105,9 +105,10 @@ class GlobalSearchActivity : AppCompatActivity(),
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val themeConfig = ThemeEngine.applyThemeOverlays(this)
         super.onCreate(savedInstanceState)
+        ThemeEngine.applySystemBars(this, themeConfig)
         isActivityActive = true
-        ActivityHelper.applyTheme(this)
         setContentView(R.layout.activity_global_search)
 
         searchEngine = RemoteSearchEngine(applicationContext)

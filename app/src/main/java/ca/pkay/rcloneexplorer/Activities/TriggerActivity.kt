@@ -8,8 +8,9 @@ import android.widget.EditText
 import android.widget.CheckBox
 import android.widget.Spinner
 import android.widget.TimePicker
+import android.content.Intent
 import android.os.Bundle
-import ca.pkay.rcloneexplorer.util.ActivityHelper
+import ca.pkay.rcloneexplorer.util.ThemeEngine
 import ca.pkay.rcloneexplorer.R
 import es.dmoral.toasty.Toasty
 import com.google.android.material.floatingactionbutton.FloatingActionButton
@@ -63,8 +64,14 @@ class TriggerActivity : AppCompatActivity() {
 
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val themeConfig = ThemeEngine.applyThemeOverlays(this)
         super.onCreate(savedInstanceState)
-        ActivityHelper.applyTheme(this)
+        ThemeEngine.applySystemBars(this, themeConfig)
+        if (VaultManager.isLocked(this)) {
+            startActivity(Intent(this, VaultUnlockActivity::class.java))
+            finish()
+            return
+        }
         setContentView(R.layout.activity_trigger)
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)

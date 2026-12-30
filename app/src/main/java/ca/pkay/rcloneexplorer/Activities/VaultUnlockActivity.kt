@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
@@ -21,9 +22,8 @@ import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.security.BiometricVaultHelper
 import ca.pkay.rcloneexplorer.security.VaultCrypto
 import ca.pkay.rcloneexplorer.security.VaultManager
-import ca.pkay.rcloneexplorer.util.ActivityHelper
+import ca.pkay.rcloneexplorer.util.ThemeEngine
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.textfield.TextInputEditText
 import java.util.concurrent.Executors
 
@@ -38,7 +38,7 @@ class VaultUnlockActivity : AppCompatActivity() {
     private lateinit var unlockButton: MaterialButton
     private lateinit var biometricButton: MaterialButton
     private lateinit var errorText: TextView
-    private lateinit var progressBar: LinearProgressIndicator
+    private lateinit var progressBar: ProgressBar
     private lateinit var biometricPrompt: BiometricPrompt
     private val executor = Executors.newSingleThreadExecutor()
     private var isBusy = false
@@ -50,9 +50,10 @@ class VaultUnlockActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val themeConfig = ThemeEngine.applyThemeOverlays(this)
         super.onCreate(savedInstanceState)
+        ThemeEngine.applySystemBars(this, themeConfig)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        ActivityHelper.applyTheme(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_vault_unlock)
 
@@ -372,7 +373,7 @@ class VaultUnlockActivity : AppCompatActivity() {
         unlockButton.isEnabled = !busy
         biometricButton.isEnabled = !busy
         passwordInput.isEnabled = !busy
-        progressBar.visibility = if (busy) View.VISIBLE else View.INVISIBLE
+        progressBar.visibility = if (busy) View.VISIBLE else View.GONE
     }
 
     override fun onDestroy() {

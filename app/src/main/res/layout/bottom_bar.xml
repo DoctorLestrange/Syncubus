@@ -54,6 +54,7 @@
                     android:paddingEnd="12dp"
                     android:paddingBottom="10dp"
                     android:text="@string/download"
+                    android:textColor="?attr/colorOnSurface"
                     android:textSize="12sp" />
             </LinearLayout>
 
@@ -87,6 +88,7 @@
                     android:paddingEnd="12dp"
                     android:paddingBottom="10dp"
                     android:text="@string/move"
+                    android:textColor="?attr/colorOnSurface"
                     android:textSize="12sp" />
             </LinearLayout>
 
@@ -120,6 +122,7 @@
                     android:paddingEnd="12dp"
                     android:paddingBottom="10dp"
                     android:text="@string/rename"
+                    android:textColor="?attr/colorOnSurface"
                     android:textSize="12sp" />
             </LinearLayout>
 
@@ -153,6 +156,7 @@
                     android:paddingEnd="12dp"
                     android:paddingBottom="10dp"
                     android:text="@string/delete"
+                    android:textColor="?attr/colorOnSurface"
                     android:textSize="12sp" />
             </LinearLayout>
 

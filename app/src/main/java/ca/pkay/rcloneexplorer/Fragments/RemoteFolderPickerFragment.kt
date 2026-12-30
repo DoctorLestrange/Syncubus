@@ -307,6 +307,9 @@ class RemoteFolderPickerFragment :
         if (LargeParcel.calculateBundleSize(outState) > 250 * 1024) {
             outState.remove(SAVED_CONTENT)
         }
+        if (LargeParcel.calculateBundleSize(outState) > 250 * 1024) {
+            outState.remove(SAVED_SELECTED_ITEMS)
+        }
     }
 
     private fun setTitle() {

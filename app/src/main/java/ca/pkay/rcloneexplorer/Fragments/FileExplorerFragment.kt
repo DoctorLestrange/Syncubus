@@ -524,9 +524,9 @@ class FileExplorerFragment : Fragment(),
         // Ensure top-bar search button stays in sync after Back presses or Activity resumes
         if (isSearchMode) {
             searchBar?.visibility = View.VISIBLE
-            searchButton?.visibility = View.INVISIBLE
+            searchButton?.visibility = View.GONE
         } else {
-            searchBar?.visibility = View.INVISIBLE
+            searchBar?.visibility = View.GONE
             searchButton?.visibility = View.VISIBLE
         }
         refreshFavoriteState()
@@ -565,6 +565,12 @@ class FileExplorerFragment : Fragment(),
         }
         if (LargeParcel.calculateBundleSize(outState) > 250 * 1024) {
             outState.remove(savedContentKey)
+        }
+        if (LargeParcel.calculateBundleSize(outState) > 250 * 1024) {
+            outState.remove(savedDownloadListKey)
+        }
+        if (LargeParcel.calculateBundleSize(outState) > 250 * 1024) {
+            outState.remove(savedSelectedItemsKey)
         }
     }
 
@@ -895,7 +901,7 @@ class FileExplorerFragment : Fragment(),
 
         if (isSearchMode) {
             cancelRecursiveSearch()
-            bar.visibility = View.INVISIBLE
+            bar.visibility = View.GONE
             button.visibility = View.VISIBLE
             searchOptionsBar?.visibility = View.GONE
             recursiveSearchResults.clear()
@@ -907,7 +913,7 @@ class FileExplorerFragment : Fragment(),
             isSearchMode = false
         } else {
             bar.visibility = View.VISIBLE
-            button.visibility = View.INVISIBLE
+            button.visibility = View.GONE
             searchOptionsBar?.visibility = View.VISIBLE
             searchStatusText?.text = ""
             recyclerViewAdapter?.setSearchMode(true)
@@ -1435,7 +1441,6 @@ class FileExplorerFragment : Fragment(),
             breadcrumbView?.visibility = View.GONE
             searchBar?.visibility = View.GONE
             searchButton?.visibility = View.GONE
-            currentActivity?.title = originalToolbarTitle
             (hostContext as? AppCompatActivity)?.supportActionBar?.apply {
                 setHomeAsUpIndicator(0)
                 setDisplayHomeAsUpEnabled(false)

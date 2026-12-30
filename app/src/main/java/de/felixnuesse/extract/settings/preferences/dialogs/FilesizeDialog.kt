@@ -29,7 +29,7 @@ class FilesizeDialog(context: Context, private var filesizeBytes: Long, private 
 
         textview.setText(filesizeBytes.toString())
 
-        dropdown.setText("B")
+        dropdown.setText("B", false)
         dropdown.setAdapter(
             ArrayAdapter(
                 context,
