@@ -35,6 +35,11 @@
     <color name="md_theme_light_inverseOnSurface">#F1F5F9</color>
     <color name="md_theme_light_inverseSurface">#1E293B</color>
     <color name="md_theme_light_inversePrimary">#67C7D6</color>
+    <color name="md_theme_light_surfaceContainerLowest">#FFFFFF</color>
+    <color name="md_theme_light_surfaceContainerLow">#F3F5F8</color>
+    <color name="md_theme_light_surfaceContainer">#ECEFF3</color>
+    <color name="md_theme_light_surfaceContainerHigh">#E5E9EF</color>
+    <color name="md_theme_light_surfaceContainerHighest">#DDE2E9</color>
 
     <!-- Dark Theme: Sleek neutral charcoal surfaces, calm cyan-teal accent -->
     <color name="md_theme_dark_primary">#67C7D6</color>
@@ -67,6 +72,11 @@
     <color name="md_theme_dark_inverseOnSurface">#0F1115</color>
     <color name="md_theme_dark_inverseSurface">#E8EAED</color>
     <color name="md_theme_dark_inversePrimary">#0E7490</color>
+    <color name="md_theme_dark_surfaceContainerLowest">#0A0C10</color>
+    <color name="md_theme_dark_surfaceContainerLow">#14171E</color>
+    <color name="md_theme_dark_surfaceContainer">#191D26</color>
+    <color name="md_theme_dark_surfaceContainerHigh">#202530</color>
+    <color name="md_theme_dark_surfaceContainerHighest">#282E3A</color>
 
     <color name="selectedItem">#290E7490</color>
 

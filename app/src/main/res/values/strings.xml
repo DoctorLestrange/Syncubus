@@ -786,4 +786,31 @@
         <item quantity="one">Removed %1$d favorite</item>
         <item quantity="other">Removed %1$d favorites</item>
     </plurals>
+
+    <!-- Visual Overhaul / Navigation -->
+    <string name="automation">Automation</string>
+    <string name="pinned_section_header">Pinned</string>
+    <string name="all_remotes_section_header">All remotes</string>
+    <string name="search_remotes_hint">Search all remotes…</string>
+    <string name="action_add">Add</string>
+    <string name="new_remote">New remote</string>
+    <string name="new_remote_subtitle">Set up a new cloud or local storage</string>
+    <string name="import_config_subtitle">Restore from rclone.conf or backup ZIP</string>
+    <string name="upload_files_subtitle">Pick files from your device</string>
+    <string name="new_folder_subtitle">Create a folder here</string>
+    <string name="permissions_needed_title">Storage permissions needed</string>
+    <string name="permissions_needed_summary">Grant access to browse local folders and receive sync alerts.</string>
+    <string name="permissions_review">Review</string>
+    <string name="logs_empty_title">No logs yet</string>
+    <string name="logs_empty_message">Sync activity, warnings, and diagnostic events will appear here.</string>
+    <string name="logs_filter_all">All</string>
+    <string name="logs_filter_errors">Errors</string>
+    <string name="logs_filter_info">Activity</string>
+    <string name="settings_category_backup">Backup &amp; config</string>
+    <string name="settings_category_about">About</string>
+    <string name="import_config_short">Import config</string>
+    <string name="import_config_short_summary">Load rclone.conf or backup archive</string>
+    <string name="export_config_short">Export config</string>
+    <string name="export_config_short_summary">Save remotes, tasks, and triggers</string>
+    <string name="about_syncubus_summary">Version, changelog, licenses, and source</string>
 </resources>
