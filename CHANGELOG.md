@@ -5,6 +5,12 @@ For release downloads and SHA-256 checksums, see [GitHub Releases](https://githu
 
 ***
 
+### 0.3.1
+* **Fix (Settings & Theme Switching):** Fixed a glitch where changing themes, AMOLED mode, Material You, or accent colors from **Settings → Look and Feel** could leave duplicated/overlaid views across both **Look and Feel** and **Settings** until restarting the app — replaced synchronous `AppCompatDelegate.setDefaultNightMode()` / `recreate()` inside `onSharedPreferenceChanged()` with a clean next-frame `SettingsActivity` restart (`FLAG_ACTIVITY_FORWARD_RESULT` + `FLAG_ACTIVITY_NO_ANIMATION`, guarded against duplicate restarts) after dialogs finish dismissing, applied `ThemeEngine.applyThemeOverlays()` before `super.onCreate()`, called `dismiss()` before persisting in `AccentColorPickerDialog`, and switched `MainActivity` to skip redundant `recreate()` when its theme already matches
+* **Fix (Settings Fragment Container & Backgrounds):** Replaced the plain `FrameLayout` in `content_settings.xml` with `FragmentContainerView` (`setReorderingAllowed(true)`), added explicit opaque `?android:attr/colorBackground` backgrounds across `activity_settings.xml`, `content_settings.xml`, `settings_fragment.xml`, and `ThemingPreferencesFragment`, and hardened `ThemeEngine.resolveOpaqueBackgroundColor()` to validate resolved color types and enforce full opacity
+
+***
+
 ### 0.3.0
 * **New (Favorites Section):** Added a dedicated **Favorites** section accessible from the navigation drawer to star files and folders from the File Explorer, folder menus, and Global Search results — backed by SQLite schema v5 (`favorites_table`) with Password Vault encryption/sync and JSON export/import support
 * **New (Favorites Actions & Filters):** Stream/open favorited files or jump straight into favorited folders directly from Favorites; supports search filtering, type chips (`All` / `Files` / `Folders`), remote chips, sorting (`Recently added`, `Oldest added`, `Name (A–Z)`, `Name (Z–A)`, `Remote`), star badges across explorer/search rows, undo on removal, `Remove unavailable`, `Clear all favorites`, and `Go to location` for write actions (`Move` / `Rename` / `Delete`), plus automatic lifecycle sync when items are renamed, moved, deleted, or uploaded
