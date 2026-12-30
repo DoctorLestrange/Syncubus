@@ -41,6 +41,13 @@ class GenericSyncNotification(var mContext: Context) {
         val pendingIntent = PendingIntent.getActivity(mContext, 0, foregroundIntent, FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
 
+        val publicVersion = NotificationCompat.Builder(mContext, channelID)
+            .setSmallIcon(icon)
+            .setContentTitle(mContext.getString(R.string.app_name))
+            .setContentText(mContext.getString(R.string.notification_private_content))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+
         val notificationBuilder = NotificationCompat.Builder(
             mContext,
             channelID
@@ -51,6 +58,8 @@ class GenericSyncNotification(var mContext: Context) {
             .setContentIntent(pendingIntent)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText.toString()))
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
             .setOnlyAlertOnce(true)
             .setProgress(100, percent, false)
 

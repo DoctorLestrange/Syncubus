@@ -50,6 +50,42 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
     }
 
     override fun writeFile(documentUri: Uri, stream: InputStream, len: Long) {
+        val existing = treeWalk(documentUri, false)
+        val parent = treeWalk(documentUri, true)
+        if (existing != null && parent != null && !existing.isDirectory && !existing.name.isNullOrBlank()) {
+            val origName = existing.name!!
+            val mimeType = existing.type ?: "application/octet-stream"
+            val tempFile = parent.createFile(mimeType, ".syncubus_put_${java.util.UUID.randomUUID()}")
+            if (tempFile != null) {
+                var streamOk = false
+                try {
+                    writeToUriDirect(tempFile.uri, stream, len)
+                    streamOk = true
+                } finally {
+                    if (!streamOk) {
+                        try { tempFile.delete() } catch (_: Exception) {}
+                    }
+                }
+                val backupName = ".syncubus_put_bak_${java.util.UUID.randomUUID()}"
+                if (existing.renameTo(backupName)) {
+                    if (tempFile.renameTo(origName)) {
+                        try { existing.delete() } catch (_: Exception) {}
+                        return
+                    } else {
+                        try { existing.renameTo(origName) } catch (_: Exception) {}
+                        try { tempFile.delete() } catch (_: Exception) {}
+                        throw FileAccessError()
+                    }
+                } else {
+                    try { tempFile.delete() } catch (_: Exception) {}
+                    throw FileAccessError()
+                }
+            }
+        }
+        writeToUriDirect(documentUri, stream, len)
+    }
+
+    private fun writeToUriDirect(documentUri: Uri, stream: InputStream, len: Long) {
         try {
             val os = context.contentResolver.openOutputStream(documentUri, "wt") ?: throw FileAccessError()
             os.use { out ->
@@ -129,7 +165,8 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
             val srcStream = readFile(SafFileItem(srcFile)) ?: throw FileAccessError()
             srcStream.use { stream ->
             val rawName = dstUri.lastPathSegment ?: throw FileAccessError()
-            val dstName = Uri.decode(rawName).trimEnd('/').substringAfterLast('/').substringAfterLast(':')
+            val afterVol = rawName.trimEnd('/').substringAfter('/')
+            val dstName = if (rawName.contains(':') && !afterVol.contains('/')) afterVol.substringAfter(':') else rawName.trimEnd('/').substringAfterLast('/')
             if (dstName.isEmpty() || dstName == "." || dstName == ".." || dstName.contains('\u0000') || dstName.contains('\\')) {
                 throw FileAccessError()
             }
@@ -162,7 +199,8 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
     override fun renameItem(item: Uri, target: Uri) {
         val srcFile = treeWalk(item, false) ?: throw ItemNotFoundException()
         val rawName = target.lastPathSegment ?: throw FileAccessError()
-        val newName = Uri.decode(rawName).trimEnd('/').substringAfterLast('/').substringAfterLast(':')
+        val afterVol = rawName.trimEnd('/').substringAfter('/')
+        val newName = if (rawName.contains(':') && !afterVol.contains('/')) afterVol.substringAfter(':') else rawName.trimEnd('/').substringAfterLast('/')
         if (newName.isEmpty() || newName == "." || newName == ".." || newName.contains('\u0000') ||
             newName.contains('\\') || !srcFile.renameTo(newName)
         ) {
@@ -171,20 +209,14 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
     }
 
     private fun normalizeDocId(uri: Uri): String? {
-        val decodedPath = Uri.decode(uri.path ?: return null)
+        val decodedPath = uri.path ?: return null
         if (decodedPath.contains('\u0000') || decodedPath.contains('\\')) return null
         val docMarker = decodedPath.indexOf("/document/")
-        if (docMarker >= 0) {
-            // Reject duplicate /document/ or nested /tree/ markers to avoid cross-root confusion.
-            val rest = decodedPath.substring(docMarker + "/document/".length)
-            if (rest.contains("/document/") || rest.contains("/tree/")) return null
-            return rest
+        if (docMarker >= 0 && (docMarker == 0 || decodedPath.startsWith("/tree/"))) {
+            return decodedPath.substring(docMarker + "/document/".length)
         }
-        val treeMarker = decodedPath.indexOf("/tree/")
-        if (treeMarker >= 0) {
-            val rest = decodedPath.substring(treeMarker + "/tree/".length)
-            if (rest.contains("/tree/")) return null
-            return rest
+        if (decodedPath.startsWith("/tree/")) {
+            return decodedPath.substring("/tree/".length)
         }
         return decodedPath.trimStart('/')
     }

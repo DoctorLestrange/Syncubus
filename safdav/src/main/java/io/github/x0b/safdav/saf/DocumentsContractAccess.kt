@@ -365,7 +365,7 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
             if (permUri.authority != authority) continue
             val permPath = permUri.path ?: continue
             if (!permPath.startsWith("/tree/")) continue
-            val candidate = Uri.decode(permPath.substring("/tree/".length)).trimEnd('/')
+            val candidate = permPath.substring("/tree/".length).trimEnd('/')
             val matches = targetDocId == candidate ||
                 targetDocId.startsWith("$candidate/") ||
                 (candidate.endsWith(":") && targetDocId.startsWith(candidate))

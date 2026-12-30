@@ -30,11 +30,8 @@ class ProviderPaths(private val context: Context) {
         if (requestUri == "/") {
             throw IllegalArgumentException("Cannot resolve root path as a single permission URI")
         }
-        val lowerUri = requestUri.lowercase()
         if (requestUri.contains('\u0000') || requestUri.contains('\\') || requestUri.contains("//") ||
-            requestUri.any { it.code < 0x20 || it.code == 0x7F } ||
-            lowerUri.contains("/document/") || lowerUri.contains("/tree/") ||
-            lowerUri.contains("%252e") || lowerUri.contains("%252f") || lowerUri.contains("%255c")
+            requestUri.any { it.code < 0x20 || it.code == 0x7F }
         ) {
             throw IllegalArgumentException("Disallowed path characters or segments")
         }

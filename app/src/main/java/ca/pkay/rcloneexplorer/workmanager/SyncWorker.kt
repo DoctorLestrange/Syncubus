@@ -183,13 +183,18 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             }
         }
         mNotificationManager.cancelSyncNotification(ongoingNotificationID)
-        SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_sync_cancelled))
-        SyncLog.info(mContext, mTitle, statusObject.toString())
+        if (!VaultManager.isLocked(mContext)) {
+            SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_sync_cancelled))
+            SyncLog.info(mContext, mTitle, statusObject.toString())
+        }
         finishWork()
     }
 
     private fun finishWork() {
-        sRcloneProcess?.destroy()
+        sRcloneProcess?.let {
+            VaultManager.unregisterWorkerProcess(it)
+            it.destroy()
+        }
         unregisterConnectivityReceiver()
         postSync()
     }
@@ -234,6 +239,9 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                 mTask.md5sum
             )
             sRcloneProcess = proc
+            if (proc != null) {
+                VaultManager.registerWorkerProcess(proc)
+            }
             if (isStopped || failureReason == FAILURE_REASON.CANCELLED) {
                 proc?.destroy()
                 failureReason = FAILURE_REASON.CANCELLED

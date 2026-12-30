@@ -37,23 +37,22 @@ object SafAccessProvider {
         var server = davServer
         if (server == null || !server.isAlive) {
             rotateEphemeralAuth(appCtx)
-            val port = allocateLoopbackPort()
             val u = user ?: "dav"
             val p = password ?: throw IOException("Failed to initialize ephemeral SAF password")
-            server = SafDAVServer(port, u, p, appCtx) {
+            server = SafDAVServer(0, u, p, appCtx) {
                 isLockedPredicate?.invoke() == true
             }
             server.setAsyncRunner(BoundedAsyncRunner())
             server.start(60_000, true)
             davServer = server
-            activePort = port
+            activePort = server.listeningPort
         }
         return server
     }
 
     private class BoundedAsyncRunner : fi.iki.elonen.NanoHTTPD.AsyncRunner {
         private val executor = java.util.concurrent.ThreadPoolExecutor(
-            0,
+            8,
             16,
             30L,
             java.util.concurrent.TimeUnit.SECONDS,
@@ -61,8 +60,8 @@ object SafAccessProvider {
             { runnable ->
                 Thread(runnable, "safdav-req").apply { isDaemon = true }
             },
-            java.util.concurrent.ThreadPoolExecutor.DiscardPolicy()
-        )
+            java.util.concurrent.ThreadPoolExecutor.AbortPolicy()
+        ).apply { allowCoreThreadTimeOut(true) }
         private val running = java.util.Collections.synchronizedList(ArrayList<fi.iki.elonen.NanoHTTPD.ClientHandler>())
 
         override fun closeAll() {
@@ -110,6 +109,17 @@ object SafAccessProvider {
     @Synchronized
     fun getActiveUrl(): String? {
         return if (isServerRunning()) "http://127.0.0.1:$activePort/" else null
+    }
+
+    data class ActiveCredentials(val url: String, val user: String, val password: String)
+
+    @JvmStatic
+    @Synchronized
+    fun getActiveCredentials(): ActiveCredentials? {
+        if (!isServerRunning()) return null
+        val u = user ?: return null
+        val p = password ?: return null
+        return ActiveCredentials("http://127.0.0.1:$activePort/", u, p)
     }
 
     @JvmStatic

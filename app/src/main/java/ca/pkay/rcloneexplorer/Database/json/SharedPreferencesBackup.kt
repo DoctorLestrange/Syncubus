@@ -19,7 +19,7 @@ object SharedPreferencesBackup {
         val isWifiOnly = sharedPreferences.getBoolean(context.getString(R.string.pref_key_wifi_only_transfers), false)
         val allowWhileIdle = sharedPreferences.getBoolean(
             context.getString(R.string.shared_preferences_allow_sync_trigger_while_idle),
-            false
+            true
         )
         val useProxy = sharedPreferences.getBoolean(context.getString(R.string.pref_key_use_proxy), false)
         val proxyProtocol = sharedPreferences.getString(context.getString(R.string.pref_key_proxy_protocol), "http")
@@ -101,6 +101,9 @@ object SharedPreferencesBackup {
                 context.getString(R.string.pref_key_wifi_only_transfers),
                 jsonObject.optBoolean("isWifiOnly", false)
             )
+        }
+        if (jsonObject.has("useProxy") && !jsonObject.optBoolean("useProxy", false)) {
+            editor.putBoolean(context.getString(R.string.pref_key_use_proxy), false)
         }
         if (jsonObject.has("useProxy") || jsonObject.has("proxyProtocol") || jsonObject.has("proxyHost") || jsonObject.has("proxyPort")) {
             val proto = jsonObject.optString("proxyProtocol", sharedPreferences.getString(context.getString(R.string.pref_key_proxy_protocol), "http") ?: "http")

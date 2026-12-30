@@ -465,12 +465,44 @@ class DatabaseHandler(context: Context?) :
         if (validRemoteNames.isEmpty()) {
             return db.delete(FavoriteItem.TABLE_NAME, null, null)
         }
-        val placeholders = validRemoteNames.joinToString(",") { "?" }
-        return db.delete(
-            FavoriteItem.TABLE_NAME,
-            FavoriteItem.COLUMN_NAME_REMOTE_NAME + " NOT IN ($placeholders)",
-            validRemoteNames.toTypedArray()
-        )
+        if (validRemoteNames.size <= 900) {
+            val placeholders = validRemoteNames.joinToString(",") { "?" }
+            return db.delete(
+                FavoriteItem.TABLE_NAME,
+                FavoriteItem.COLUMN_NAME_REMOTE_NAME + " NOT IN ($placeholders)",
+                validRemoteNames.toTypedArray()
+            )
+        }
+        var deleted = 0
+        db.beginTransaction()
+        try {
+            val idsToDelete = ArrayList<Long>()
+            db.query(
+                FavoriteItem.TABLE_NAME,
+                arrayOf(FavoriteItem.COLUMN_NAME_ID, FavoriteItem.COLUMN_NAME_REMOTE_NAME),
+                null, null, null, null, null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(0)
+                    val remoteName = cursor.getString(1)
+                    if (remoteName !in validRemoteNames) {
+                        idsToDelete.add(id)
+                    }
+                }
+            }
+            for (chunk in idsToDelete.chunked(900)) {
+                val ph = chunk.joinToString(",") { "?" }
+                deleted += db.delete(
+                    FavoriteItem.TABLE_NAME,
+                    FavoriteItem.COLUMN_NAME_ID + " IN ($ph)",
+                    chunk.map { it.toString() }.toTypedArray()
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return deleted
     }
 
     fun toggleFavorite(item: FavoriteItem): Boolean {
@@ -729,47 +761,46 @@ class DatabaseHandler(context: Context?) :
             db.delete(Trigger.TABLE_NAME, null, null)
             db.delete(Task.TABLE_NAME, null, null)
             db.delete(FavoriteItem.TABLE_NAME, null, null)
-            for (task in tasks) {
-                if (task.id <= 0L) {
-                    db.insert(Task.TABLE_NAME, null, getTaskContentValues(task))
-                } else {
-                    db.insertWithOnConflict(
-                        Task.TABLE_NAME,
-                        null,
-                        getTaskContentValuesWithID(task),
-                        SQLiteDatabase.CONFLICT_REPLACE
-                    )
-                }
+            // Insert explicit-ID rows before auto-ID rows so auto-assigned rowids never collide
+            // with CONFLICT_REPLACE on later explicit IDs.
+            for (task in tasks.filter { it.id > 0L }) {
+                db.insertWithOnConflict(
+                    Task.TABLE_NAME,
+                    null,
+                    getTaskContentValuesWithID(task),
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
             }
-            for (trigger in triggers) {
-                if (trigger.id <= 0L) {
-                    db.insert(Trigger.TABLE_NAME, null, getTriggerContentValues(trigger))
-                } else {
-                    db.insertWithOnConflict(
-                        Trigger.TABLE_NAME,
-                        null,
-                        getTriggerContentValuesWithID(trigger),
-                        SQLiteDatabase.CONFLICT_REPLACE
-                    )
-                }
+            for (task in tasks.filter { it.id <= 0L }) {
+                db.insert(Task.TABLE_NAME, null, getTaskContentValues(task))
             }
-            for (fav in favorites) {
-                val normalized = fav.copy(path = FavoriteItem.normalizePath(fav.remoteName, fav.path))
-                if (normalized.id <= 0L) {
-                    db.insertWithOnConflict(
-                        FavoriteItem.TABLE_NAME,
-                        null,
-                        getFavoriteContentValues(normalized),
-                        SQLiteDatabase.CONFLICT_REPLACE
-                    )
-                } else {
-                    db.insertWithOnConflict(
-                        FavoriteItem.TABLE_NAME,
-                        null,
-                        getFavoriteContentValuesWithId(normalized),
-                        SQLiteDatabase.CONFLICT_REPLACE
-                    )
-                }
+            for (trigger in triggers.filter { it.id > 0L }) {
+                db.insertWithOnConflict(
+                    Trigger.TABLE_NAME,
+                    null,
+                    getTriggerContentValuesWithID(trigger),
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+            }
+            for (trigger in triggers.filter { it.id <= 0L }) {
+                db.insert(Trigger.TABLE_NAME, null, getTriggerContentValues(trigger))
+            }
+            val normalizedFavorites = favorites.map { it.copy(path = FavoriteItem.normalizePath(it.remoteName, it.path)) }
+            for (fav in normalizedFavorites.filter { it.id > 0L }) {
+                db.insertWithOnConflict(
+                    FavoriteItem.TABLE_NAME,
+                    null,
+                    getFavoriteContentValuesWithId(fav),
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+            }
+            for (fav in normalizedFavorites.filter { it.id <= 0L }) {
+                db.insertWithOnConflict(
+                    FavoriteItem.TABLE_NAME,
+                    null,
+                    getFavoriteContentValues(fav),
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
             }
             db.setTransactionSuccessful()
         } finally {
@@ -784,9 +815,11 @@ class DatabaseHandler(context: Context?) :
             android.util.Log.w("DatabaseHandler", "Could not open DB to purge plaintext", e)
             return false
         }
+        var vacuumSucceeded = true
         try {
             db.execSQL("VACUUM")
         } catch (e: Exception) {
+            vacuumSucceeded = false
             android.util.Log.w("DatabaseHandler", "VACUUM failed during purge", e)
         }
         // Run TRUNCATE checkpoint AFTER VACUUM so rebuilt WAL pages are wiped too.
@@ -803,7 +836,7 @@ class DatabaseHandler(context: Context?) :
                 return false
             }
             if (busy == 0) {
-                return true
+                return vacuumSucceeded
             }
             if (attempt < 5) {
                 try {

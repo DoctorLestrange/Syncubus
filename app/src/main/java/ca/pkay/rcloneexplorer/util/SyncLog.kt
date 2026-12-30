@@ -17,6 +17,12 @@ import java.nio.charset.StandardCharsets
 object SyncLog {
     @JvmField
     val TIMESTAMP = "timestamp"
+
+    @JvmStatic
+    fun wipeLogsSync(c: Context) = synchronized(fileLock) {
+        ca.pkay.rcloneexplorer.security.VaultCrypto.secureDelete(File(c.filesDir, "sync.log"))
+        ca.pkay.rcloneexplorer.security.VaultCrypto.secureDelete(File(c.filesDir, "sync.log.tmp"))
+    }
     @JvmField
     val TITLE = "title"
     @JvmField

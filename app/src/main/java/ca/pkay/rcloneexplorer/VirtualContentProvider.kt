@@ -97,8 +97,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             asyncExc?.execute {
                 try {
                     val localRcd = svc.getLocalRcd()
-                    rcd = localRcd
-                    rcdAvailable = (localRcd != null)
+                    val online = localRcd != null && svc.waitOnline(3000L)
+                    rcd = if (online) localRcd else null
+                    rcdAvailable = online
                 } catch (e: RuntimeException) {
                     FLog.e(TAG, "onServiceConnected: failed starting rcd", e)
                     rcdAvailable = false
@@ -411,7 +412,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         if (ROOT_DOC_ID == rawParentDocumentId) {
             return getRemotesAsCursor(projection ?: DEFAULT_REMOTE_PROJECTION, null)
         }
-        if (!rawParentDocumentId.startsWith(ROOT_DOC_PREFIX) || !isSafeDocumentId(rawParentDocumentId)) {
+        if (rawParentDocumentId == ROOT_DOC_PREFIX || !rawParentDocumentId.startsWith(ROOT_DOC_PREFIX) || !isSafeDocumentId(rawParentDocumentId)) {
             throw FileNotFoundException("Invalid document id: $rawParentDocumentId")
         }
         val cols = projection ?: DEFAULT_DOCUMENT_PROJECTION
@@ -434,11 +435,27 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 directFiles = rcd?.list(remoteItem.name, dirPath)
             } else {
                 val contentResolver = context!!.contentResolver
-                val targetUri = buildUriFromId(getRootedDocumentId(getShortId(rawParentDocumentId)))
+                val targetUri = DocumentsContract.buildChildDocumentsUri(
+                    BuildConfig.VCP_AUTHORITY,
+                    getRootedDocumentId(getShortId(rawParentDocumentId))
+                )
                 result.setNotificationUri(contentResolver, targetUri)
                 bundle.putBoolean(DocumentsContract.EXTRA_LOADING, true)
                 asyncExc?.execute {
-                    FLog.d(TAG, "queryChildDocuments: notifying %s", targetUri)
+                    val ready = try {
+                        acquireRcd()
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (!ready) {
+                        try {
+                            Thread.sleep(1000L)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            return@execute
+                        }
+                    }
+                    FLog.d(TAG, "queryChildDocuments: notifying %s (ready=%s)", targetUri, ready)
                     contentResolver.notifyChange(targetUri, null)
                 }
                 return ExtrasMatrixCursor(cols, bundle).apply {
@@ -562,7 +579,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         if (VaultManager.isLocked(ctx) || !preferences.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false)) {
             throw FileNotFoundException("Provider locked or disabled")
         }
-        if (!isSafeDocumentId(parentDocumentId)) {
+        if (parentDocumentId == ROOT_DOC_ID || parentDocumentId == ROOT_DOC_PREFIX || !isSafeDocumentId(parentDocumentId)) {
             throw FileNotFoundException("Invalid parent documentId")
         }
         val displayName = ca.pkay.rcloneexplorer.security.SecurityUtils.stripControlAndBidiChars(rawDisplayName)
@@ -571,12 +588,12 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             throw IllegalArgumentException("Invalid display name")
         }
         var resolvedName = displayName
-        var documentId = "$parentDocumentId/$resolvedName"
+        var documentId = getTargetByChild(parentDocumentId, resolvedName)
         var existingItem = getFileItem(getNoRootId(documentId))
         var noConflictId = 2
         while (existingItem != null) {
             resolvedName = "$displayName (${noConflictId++})"
-            documentId = "$parentDocumentId/$resolvedName"
+            documentId = getTargetByChild(parentDocumentId, resolvedName)
             existingItem = getFileItem(getNoRootId(documentId))
         }
         FLog.v(TAG, "createDocument: %s", documentId)
@@ -626,7 +643,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             FLog.e(TAG, "renameDocument: renaming remotes not (yet) supported")
             throw FileNotFoundException()
         }
-        if (!isSafeDocumentId(documentId)) {
+        if (documentId == ROOT_DOC_ID || documentId == ROOT_DOC_PREFIX || !isSafeDocumentId(documentId)) {
             throw FileNotFoundException("Invalid documentId")
         }
         if (displayName.isNullOrEmpty() || displayName.contains(':') ||
@@ -686,7 +703,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         if (VaultManager.isLocked(ctx) || !preferences.getBoolean(ctx.getString(R.string.pref_key_enable_vcp), false)) {
             throw FileNotFoundException("Provider locked or disabled")
         }
-        if (!isSafeDocumentId(rawDocumentId)) {
+        if (rawDocumentId == ROOT_DOC_ID || rawDocumentId == ROOT_DOC_PREFIX || !isSafeDocumentId(rawDocumentId)) {
             throw FileNotFoundException("Invalid documentId")
         }
         val noRoot = getNoRootId(rawDocumentId)
@@ -894,7 +911,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
 
     private fun notifyChange(documentId: String) {
         val ctx = context ?: return
-        val documentUri = DocumentsContract.buildTreeDocumentUri(
+        val documentUri = DocumentsContract.buildChildDocumentsUri(
             BuildConfig.VCP_AUTHORITY,
             getRootedDocumentId(documentId)
         )
@@ -1177,8 +1194,17 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             }
             if (lastModified != configModifiedTimestamp || length != configFileLength || cacheGen != configCacheGen) {
                 FLog.d(TAG, "reloadRemotesIfRequired(): requesting new remote config data")
+                val ctx = context ?: return false
+                if (VaultManager.isLocked(ctx)) {
+                    map.clear()
+                    return false
+                }
                 val fetched = rclone.getRemotesOrNull() ?: run {
                     FLog.w(TAG, "reloadRemotesIfRequired(): transient failure; retaining existing remotes")
+                    return false
+                }
+                if (VaultManager.isLocked(ctx)) {
+                    map.clear()
                     return false
                 }
                 val oldKeys = HashSet(map.keys)
@@ -1275,6 +1301,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
 
         fun clearCache() {
             fsCache.evictAll()
+            stickyMap.clear()
         }
     }
 
@@ -1356,7 +1383,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 if (cause is ErrnoException && cause.errno == OsConstants.EPIPE) {
                     FLog.v(TAG, "Pipe closed unexpectedly, Pipe Transfer stopped")
                 } else {
-                    FLog.e(TAG, "PipeTransferThread, cancelled=%s", cancellationSignal.isCanceled, e)
+                    FLog.e(TAG, "PipeTransferThread, cancelled=%s", e, cancellationSignal.isCanceled)
                 }
                 errorProducer?.let { pfd ->
                     try {
@@ -1414,15 +1441,19 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         @JvmStatic
         fun clearInMemoryState() {
             val instance = activeInstance?.get() ?: return
-            try {
-                instance.remotes?.clear()
-                instance.configModifiedTimestamp = 0L
-                instance.configFileLength = -1L
-                instance.configCacheGen = -1L
-                if (instance::remoteState.isInitialized) {
-                    instance.remoteState.clearCache()
+            synchronized(instance) {
+                try {
+                    instance.remotes?.clear()
+                    instance.configModifiedTimestamp = 0L
+                    instance.configFileLength = -1L
+                    instance.configCacheGen = -1L
+                    instance.rcdAvailable = false
+                    instance.rcd = null
+                    if (instance::remoteState.isInitialized) {
+                        instance.remoteState.clearCache()
+                    }
+                } catch (_: Exception) {
                 }
-            } catch (_: Exception) {
             }
         }
 

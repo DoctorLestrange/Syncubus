@@ -60,5 +60,36 @@ class Log2File(context: Context) {
         private fun resolveLogDir(appCtx: Context): File =
             cachedDir ?: File(appCtx.filesDir, "logs")
                 .also { cachedDir = it }
+
+        @JvmStatic
+        fun wipeLogsSync(appCtx: Context) {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            executor.execute {
+                try {
+                    val dir = File(appCtx.filesDir, "logs")
+                    wipeDirSecurely(dir)
+                    cachedDir = null
+                } finally {
+                    latch.countDown()
+                }
+            }
+            try {
+                latch.await(2L, java.util.concurrent.TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+
+        private fun wipeDirSecurely(dir: File) {
+            if (!dir.exists()) return
+            dir.listFiles()?.forEach { child ->
+                if (child.isDirectory) {
+                    wipeDirSecurely(child)
+                } else {
+                    ca.pkay.rcloneexplorer.security.VaultCrypto.secureDelete(child)
+                }
+            }
+            dir.delete()
+        }
     }
 }

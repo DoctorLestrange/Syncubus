@@ -15,31 +15,31 @@ object Importer {
     @Throws(JSONException::class)
     fun importJson(json: String, context: Context, fromExternalBackup: Boolean = false) {
         val appCtx = context.applicationContext
+        val rawTasks = createTasklist(json)
+        val tasks = if (fromExternalBackup) {
+            val privateDirs = listOfNotNull(
+                appCtx.filesDir,
+                appCtx.cacheDir,
+                appCtx.noBackupFilesDir,
+                java.io.File(appCtx.applicationInfo.dataDir)
+            )
+            ArrayList(rawTasks.filter { task ->
+                val lp = task.localPath
+                if (lp.isNullOrBlank()) {
+                    true
+                } else {
+                    val f = java.io.File(lp)
+                    privateDirs.none { dir -> ca.pkay.rcloneexplorer.security.SecurityUtils.isPathInside(f, dir) }
+                }
+            })
+        } else {
+            rawTasks
+        }
+        val validTaskIds = tasks.map { it.id }.toSet()
         val triggers = createTriggerlist(json).let { list ->
             if (fromExternalBackup) {
-                // Require users to re-enable triggers explicitly after importing an external backup.
-                ArrayList(list.onEach { it.isEnabled = false })
-            } else {
-                list
-            }
-        }
-        val tasks = createTasklist(json).let { list ->
-            if (fromExternalBackup) {
-                val privateDirs = listOfNotNull(
-                    appCtx.filesDir,
-                    appCtx.cacheDir,
-                    appCtx.noBackupFilesDir,
-                    java.io.File(appCtx.applicationInfo.dataDir)
-                )
-                ArrayList(list.filter { task ->
-                    val lp = task.localPath
-                    if (lp.isNullOrBlank()) {
-                        true
-                    } else {
-                        val f = java.io.File(lp)
-                        privateDirs.none { dir -> ca.pkay.rcloneexplorer.security.SecurityUtils.isPathInside(f, dir) }
-                    }
-                })
+                // Require users to re-enable triggers explicitly and drop triggers targeting filtered tasks.
+                ArrayList(list.filter { it.triggerTarget in validTaskIds }.onEach { it.isEnabled = false })
             } else {
                 list
             }

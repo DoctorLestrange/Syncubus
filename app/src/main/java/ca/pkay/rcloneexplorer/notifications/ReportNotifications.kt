@@ -45,10 +45,17 @@ class ReportNotifications(var mContext: Context) {
         fun clearAll(context: Context) {
             val appCtx = context.applicationContext
             synchronized(reportLock) {
+                val manager = NotificationManagerCompat.from(appCtx)
                 try {
-                    val manager = NotificationManagerCompat.from(appCtx)
+                    val prefs = runBlocking { appCtx.dataStore.data.first() }
+                    prefs[NOTIFICATION_LAST_SUCCESS_ID_PREFERENCE]?.let { manager.cancel(it) }
+                    prefs[NOTIFICATION_LAST_FAIL_ID_PREFERENCE]?.let { manager.cancel(it) }
                     manager.cancel(NOTIFICATION_ID_SUCESS_REPORT)
                     manager.cancel(NOTIFICATION_ID_FAIL_REPORT)
+                    // Cancel grouped notification summaries (WorkerNotification / SyncServiceNotifications).
+                    for (summaryId in intArrayOf(125, 144, 191, 390)) {
+                        manager.cancel(summaryId)
+                    }
                 } catch (_: Exception) {
                 }
                 try {
@@ -60,9 +67,13 @@ class ReportNotifications(var mContext: Context) {
             }
         }
 
-        internal fun buildPublicSummary(context: Context, titleRes: Int): android.app.Notification {
+        internal fun buildPublicSummary(
+            context: Context,
+            titleRes: Int,
+            iconRes: Int = R.drawable.ic_twotone_cloud_done_24
+        ): android.app.Notification {
             return NotificationCompat.Builder(context, CHANNEL_REPORT_ID)
-                .setSmallIcon(R.drawable.ic_twotone_cloud_done_24)
+                .setSmallIcon(iconRes)
                 .setContentTitle(context.getString(titleRes))
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .build()
@@ -207,7 +218,13 @@ class ReportNotifications(var mContext: Context) {
             .setStyle(NotificationCompat.BigTextStyle().bigText(notificationContent.trimEnd()))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setPublicVersion(buildPublicSummary(mContext, R.string.operation_report_fail_title))
+            .setPublicVersion(
+                buildPublicSummary(
+                    mContext,
+                    R.string.operation_report_fail_title,
+                    R.drawable.ic_twotone_cloud_error_24
+                )
+            )
             .setDeleteIntent(createDeleteIntent(REPORT_FAIL_DELETE_INTENT))
 
         val notificationManager = NotificationManagerCompat.from(mContext)
@@ -222,7 +239,7 @@ class ReportNotifications(var mContext: Context) {
             mContext,
             action.hashCode(),
             intent,
-            PendingIntent.FLAG_ONE_SHOT or FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or FLAG_IMMUTABLE
         )
     }
 

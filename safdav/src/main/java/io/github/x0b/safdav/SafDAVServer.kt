@@ -422,12 +422,12 @@ class SafDAVServer : NanoHTTPD {
             return badRequest("onMove")
         }
 
-        if (src == dst) {
+        val normSrc = path.replace(Regex("/+"), "/").trimEnd('/')
+        val normDst = dstPath.replace(Regex("/+"), "/").trimEnd('/')
+        if (src == dst || normSrc == normDst) {
             return noContent("onMove")
         }
-        val normSrc = path.replace(Regex("/+"), "/").trimEnd('/') + "/"
-        val normDst = dstPath.replace(Regex("/+"), "/").trimEnd('/')
-        if (normDst.startsWith(normSrc)) {
+        if (normDst.startsWith("$normSrc/")) {
             return forbidden("onMove")
         }
 

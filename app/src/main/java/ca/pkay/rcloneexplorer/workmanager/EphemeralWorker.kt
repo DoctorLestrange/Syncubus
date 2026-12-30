@@ -105,8 +105,12 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     private var mTitle: String = mNotificationManager?.initialTitle ?: ""
 
     override fun doWork(): Result {
+        if (inputData.getString(EPHEMERAL_TYPE) == Type.UPLOAD.name) {
+            stagedUploadFile = inputData.getString(UPLOAD_FILE)
+        }
         if (VaultManager.isLocked(mContext)) {
             log("Vault is locked; skipping ephemeral work")
+            cleanupStagedShareFile()
             return Result.failure()
         }
         if (!inputData.keyValueMap.containsKey(EPHEMERAL_TYPE)) {
@@ -232,6 +236,9 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                     }
                 }
                 sRcloneProcess = proc
+                if (proc != null) {
+                    VaultManager.registerWorkerProcess(proc)
+                }
                 if (isStopped || failureReason == FAILURE_REASON.CANCELLED) {
                     proc?.destroy()
                     failureReason = FAILURE_REASON.CANCELLED
@@ -274,6 +281,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             postSync()
             if (failureReason == FAILURE_REASON.NO_FAILURE) Result.success() else Result.failure()
         } finally {
+            sRcloneProcess?.let { VaultManager.unregisterWorkerProcess(it) }
             mNotificationManager?.cancelSyncNotification(ongoingNotificationID)
             unregisterConnectivityReceiver()
             cleanupStagedShareFile()
@@ -288,6 +296,12 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         if (ca.pkay.rcloneexplorer.security.SecurityUtils.isPathInside(target, stagingDir)) {
             try {
                 ca.pkay.rcloneexplorer.security.VaultCrypto.secureDelete(target)
+                val parent = target.parentFile
+                if (parent != null && parent != stagingDir &&
+                    ca.pkay.rcloneexplorer.security.SecurityUtils.isPathInside(parent, stagingDir)
+                ) {
+                    parent.deleteRecursively()
+                }
             } catch (_: Exception) {
             }
         }
