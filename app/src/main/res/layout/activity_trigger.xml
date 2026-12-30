@@ -4,36 +4,23 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="?android:attr/colorBackground"
     tools:context="ca.pkay.rcloneexplorer.Activities.TriggerActivity">
-
 
     <com.google.android.material.appbar.AppBarLayout
         android:id="@+id/appBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingStart="6dp"
-        android:paddingEnd="6dp"
-        app:elevation="0dp">
+        android:background="?android:attr/colorBackground"
+        app:elevation="0dp"
+        app:liftOnScroll="true"
+        app:liftOnScrollColor="?attr/colorSurfaceContainer">
 
-        <com.google.android.material.card.MaterialCardView
+        <com.google.android.material.appbar.MaterialToolbar
+            android:id="@+id/toolbar"
+            style="@style/Widget.Syncubus.Toolbar"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:layout_marginBottom="4dp"
-            app:cardCornerRadius="@dimen/cardCornerRadius"
-            style="@style/MainViewToolbar"
-            app:cardElevation="0dp"
-            app:strokeWidth="1dp">
-
-            <androidx.appcompat.widget.Toolbar
-                android:id="@+id/toolbar"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:theme="@style/MainViewToolbar"
-                style="@style/MainViewToolbar"
-                android:orientation="horizontal" />
-
-        </com.google.android.material.card.MaterialCardView>
+            android:layout_height="?attr/actionBarSize" />
     </com.google.android.material.appbar.AppBarLayout>
 
     <include layout="@layout/content_trigger" />
@@ -44,8 +31,9 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
         android:layout_margin="@dimen/fab_margin"
+        android:contentDescription="@string/save_trigger_button_description"
+        app:backgroundTint="?attr/colorPrimaryContainer"
         app:srcCompat="@drawable/ic_twotone_save_24"
-        app:tint="?attr/colorOnPrimaryContainer"
-        android:contentDescription="@string/save_trigger_button_description" />
+        app:tint="?attr/colorOnPrimaryContainer" />
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

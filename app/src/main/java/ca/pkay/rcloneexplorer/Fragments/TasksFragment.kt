@@ -8,13 +8,13 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
+import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.Activities.TaskActivity
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.TasksRecyclerViewAdapter
-import jp.wasabeef.recyclerview.animators.LandingAnimator
 import java.util.concurrent.Executors
 
 class TasksFragment : Fragment() {
@@ -24,7 +24,6 @@ class TasksFragment : Fragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        activity?.setTitle(R.string.tasks)
         @Suppress("DEPRECATION")
         setHasOptionsMenu(false)
     }
@@ -40,7 +39,7 @@ class TasksFragment : Fragment() {
         val recyclerView = view.findViewById<RecyclerView>(R.id.task_list)
         recyclerView.setHasFixedSize(true)
         recyclerView.layoutManager = LinearLayoutManager(c)
-        recyclerView.itemAnimator = LandingAnimator()
+        recyclerView.itemAnimator = DefaultItemAnimator()
         val tasksAdapter = TasksRecyclerViewAdapter(ArrayList(), c)
         tasksAdapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
             override fun onChanged() = updateVisibilities(fragmentView, tasksAdapter.itemCount > 0)

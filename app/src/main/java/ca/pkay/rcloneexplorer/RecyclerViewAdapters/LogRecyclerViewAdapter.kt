@@ -59,11 +59,26 @@ class LogRecyclerViewAdapter(
             holder.logItemFrame.setOnClickListener { v -> Toasty.info(v.context, timeFormattedFull).show() }
 
             val c = holder.view.context
+            val tv = android.util.TypedValue()
             when (selectedTrigger.optInt(SyncLog.TYPE, SyncLog.TYPE_INFO)) {
-                SyncLog.TYPE_ERROR ->
+                SyncLog.TYPE_ERROR -> {
                     holder.logIcon.setImageDrawable(AppCompatResources.getDrawable(c, R.drawable.ic_twotone_error_24))
-                SyncLog.TYPE_INFO ->
+                    val errColor = if (c.theme.resolveAttribute(androidx.appcompat.R.attr.colorError, tv, true)) {
+                        tv.data
+                    } else {
+                        android.graphics.Color.RED
+                    }
+                    holder.logIcon.setColorFilter(errColor)
+                }
+                SyncLog.TYPE_INFO -> {
                     holder.logIcon.setImageDrawable(AppCompatResources.getDrawable(c, R.drawable.ic_twotone_info_24))
+                    val infoColor = if (c.theme.resolveAttribute(com.google.android.material.R.attr.colorOnSurfaceVariant, tv, true)) {
+                        tv.data
+                    } else {
+                        android.graphics.Color.GRAY
+                    }
+                    holder.logIcon.setColorFilter(infoColor)
+                }
             }
         } catch (_: Exception) {
         }

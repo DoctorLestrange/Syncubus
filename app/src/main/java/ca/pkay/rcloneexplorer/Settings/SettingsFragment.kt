@@ -7,6 +7,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
+import ca.pkay.rcloneexplorer.Activities.AboutActivity
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
 
@@ -54,6 +55,8 @@ class SettingsFragment : Fragment() {
             .setOnClickListener { startActivity(getImportIntent()) }
         view.findViewById<View>(R.id.exportSettings)
             .setOnClickListener { startActivity(getExportIntent()) }
+        view.findViewById<View>(R.id.about_settings)
+            .setOnClickListener { startActivity(Intent(requireContext(), AboutActivity::class.java)) }
     }
 
     private fun getImportIntent(): Intent =

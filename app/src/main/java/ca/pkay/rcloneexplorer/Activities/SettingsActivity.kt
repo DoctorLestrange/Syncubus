@@ -18,6 +18,7 @@ import ca.pkay.rcloneexplorer.Settings.SecurityPreferencesFragment
 import ca.pkay.rcloneexplorer.Settings.SettingsFragment
 import ca.pkay.rcloneexplorer.Settings.ThemingPreferencesFragment
 import ca.pkay.rcloneexplorer.util.ThemeEngine
+import com.google.android.material.transition.MaterialSharedAxis
 
 class SettingsActivity : AppCompatActivity(), SettingsFragment.OnSettingCategorySelectedListener {
     private var themeHasChanged: Boolean = false
@@ -46,7 +47,7 @@ class SettingsActivity : AppCompatActivity(), SettingsFragment.OnSettingCategory
             val initialCategory = intent?.getIntExtra(EXTRA_INITIAL_CATEGORY, 0) ?: 0
             if (initialCategory != 0) {
                 createCategoryFragment(initialCategory)?.let {
-                    openCategoryFragment(it)
+                    openCategoryFragment(it, animate = false)
                 }
             }
         }
@@ -116,7 +117,11 @@ class SettingsActivity : AppCompatActivity(), SettingsFragment.OnSettingCategory
             .commit()
     }
 
-    private fun openCategoryFragment(fragment: Fragment) {
+    private fun openCategoryFragment(fragment: Fragment, animate: Boolean = true) {
+        if (animate) {
+            fragment.enterTransition = MaterialSharedAxis(MaterialSharedAxis.X, true).setDuration(220)
+            fragment.returnTransition = MaterialSharedAxis(MaterialSharedAxis.X, false).setDuration(180)
+        }
         supportFragmentManager.beginTransaction()
             .setReorderingAllowed(true)
             .replace(R.id.flFragment, fragment, SAVED_FRAGMENT)

@@ -8,6 +8,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
+import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.Activities.TaskActivity
@@ -16,7 +17,6 @@ import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.TriggerRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.Services.TriggerService
-import jp.wasabeef.recyclerview.animators.LandingAnimator
 import java.util.concurrent.Executors
 
 class TriggerFragment : Fragment() {
@@ -27,7 +27,6 @@ class TriggerFragment : Fragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        activity?.setTitle(R.string.trigger)
         @Suppress("DEPRECATION")
         setHasOptionsMenu(false)
     }
@@ -44,7 +43,7 @@ class TriggerFragment : Fragment() {
         val recyclerView = view.findViewById<RecyclerView>(R.id.trigger_list)
         recyclerView.setHasFixedSize(true)
         recyclerView.layoutManager = LinearLayoutManager(c)
-        recyclerView.itemAnimator = LandingAnimator()
+        recyclerView.itemAnimator = DefaultItemAnimator()
         val triggerAdapter = TriggerRecyclerViewAdapter(ArrayList(), c, emptyMap())
         triggerAdapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
             override fun onChanged() = updateVisibilities(fragmentView, hasTasks, triggerAdapter.itemCount > 0)
@@ -60,9 +59,7 @@ class TriggerFragment : Fragment() {
         view.findViewById<View>(R.id.newTrigger).setOnClickListener { startActivity(newTriggerIntent) }
         view.findViewById<View>(R.id.newTrigger_empty).setOnClickListener { startActivity(newTriggerIntent) }
         view.findViewById<View>(R.id.task_activity_button).setOnClickListener {
-            requireActivity().supportFragmentManager.beginTransaction()
-                .replace(R.id.flFragment, TasksFragment())
-                .commit()
+            (parentFragment as? AutomationFragment)?.selectTab(AutomationFragment.TAB_TASKS)
             startActivity(Intent(c, TaskActivity::class.java))
         }
         return view
