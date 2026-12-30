@@ -241,9 +241,17 @@ object OauthHelper {
             synchronized(promptLock) {
                 val lower = promptBuffer.toString().lowercase()
                 val lowerLine = lineText.lowercase().trim()
-                // On non-TTY pipes, rclone v1.76.1 omits "y/n>" and reads straight after "n) No\n"
-                val atConfirmPrompt = lowerLine == "n) no" || lowerLine.endsWith("y/n>") || lower.contains("y/n>")
+                // On non-TTY pipes, rclone v1.76.1 suppresses "y/n>" and prints "n) No" or "n) No (default)".
+                val atConfirmPrompt = lowerLine == "n) no" ||
+                    lowerLine == "n) no (default)" ||
+                    lowerLine.endsWith("y/n>") ||
+                    lower.contains("y/n>")
                 when {
+                    atConfirmPrompt &&
+                        (lower.contains("shared client_id") || lower.contains("shared client id")) -> {
+                        sendLine("y", "shared_client_id=y", promptBuffer)
+                    }
+
                     atConfirmPrompt &&
                         (lower.contains("token already configured") ||
                             lower.contains("already have a token") ||
@@ -275,12 +283,14 @@ object OauthHelper {
                     }
 
                     (lowerLine.contains("onedrive personal or business") || lower.contains("onedrive personal or business")) &&
-                        lowerLine.startsWith("your choice") &&
+                        (lowerLine.startsWith("your choice") || lowerLine.startsWith("config_type>") || lowerLine.startsWith("5)") || lowerLine.startsWith("6)")) &&
                         answeredOneDriveType.compareAndSet(false, true) -> {
                         sendLine("onedrive", "onedrive_type=onedrive", promptBuffer)
                     }
 
-                    (lower.contains("chose drive to use") || lower.contains("choose drive to use")) &&
+                    (lower.contains("chose drive to use") ||
+                        lower.contains("choose drive to use") ||
+                        lower.contains("select drive you want to use")) &&
                         answeredOneDriveDrive.compareAndSet(false, true) -> {
                         sendLine("0", "onedrive_drive=0", promptBuffer)
                     }

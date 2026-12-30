@@ -66,8 +66,11 @@ class SafDAVServer : NanoHTTPD {
 
     private fun checkAuthorization(session: IHTTPSession): Boolean {
         val required = requiredAuthHeader ?: return true
-        val suppliedAuthHeader = session.headers["authorization"]
-        return required == suppliedAuthHeader
+        val suppliedAuthHeader = session.headers["authorization"] ?: return false
+        return java.security.MessageDigest.isEqual(
+            required.toByteArray(Charsets.UTF_8),
+            suppliedAuthHeader.toByteArray(Charsets.UTF_8)
+        )
     }
 
     private fun badRequest(signature: String): Response {
@@ -120,9 +123,12 @@ class SafDAVServer : NanoHTTPD {
     }
 
     private fun notImplementedResponse(session: IHTTPSession, signature: String): Response {
+        val redactedHeaders = session.headers.mapValues { (k, v) ->
+            if (k.equals("authorization", ignoreCase = true)) "<redacted>" else v
+        }
         Log.e(
             TAG,
-            "$signature: Request { method ${session.method}, uri: ${session.uri}, headers: ${session.headers}"
+            "$signature: Request { method ${session.method}, uri: ${session.uri}, headers: $redactedHeaders"
         )
         Log.e(TAG, "$signature: not implemented", Exception("Stack Trace"))
         return newFixedLengthResponse(Response.Status.NOT_IMPLEMENTED, "text/plain", "Not Implemented")
@@ -281,7 +287,8 @@ class SafDAVServer : NanoHTTPD {
         val lengthValue = session.headers["content-length"]
         val isChunked = session.headers["transfer-encoding"]?.equals("chunked", ignoreCase = true) == true
         Log.d(TAG, "onPut: PUT $path; $mime; $lengthValue byte (chunked=$isChunked)")
-        val inputStream = session.inputStream
+        val rawInputStream = session.inputStream
+        val inputStream = if (isChunked) ChunkedTransferInputStream(rawInputStream) else rawInputStream
         val length = when {
             lengthValue != null -> lengthValue.toLongOrNull()?.takeIf { it >= 0L } ?: return badRequest("onPut")
             isChunked -> -1L
@@ -298,13 +305,15 @@ class SafDAVServer : NanoHTTPD {
 
         return try {
             val name = path.substring(path.lastIndexOf('/') + 1)
-            val exists = try {
+            val existingMeta = try {
                 itemAccess.readMeta(uri)
-                true
             } catch (_: ItemNotFoundException) {
-                false
+                null
             }
-            if (exists) {
+            if (existingMeta != null) {
+                if (existingMeta.isCollection) {
+                    return notAllowed("onPut")
+                }
                 itemAccess.writeFile(uri, inputStream, length)
                 val updated = itemAccess.readMeta(uri)
                 val etag = "\"${updated.eTag}\""
@@ -390,6 +399,10 @@ class SafDAVServer : NanoHTTPD {
             }
         } catch (e: ItemNotFoundException) {
             return notFound("onMove")
+        } catch (e: SecurityException) {
+            return forbidden("onMove")
+        } catch (e: UnsupportedOperationException) {
+            return notAllowed("onMove")
         } catch (e: IllegalArgumentException) {
             return badRequest("onMove")
         } catch (e: SafException) {
@@ -407,8 +420,66 @@ class SafDAVServer : NanoHTTPD {
         }
     }
 
+    private class ChunkedTransferInputStream(
+        private val source: java.io.InputStream
+    ) : java.io.InputStream() {
+        private var remaining = 0L
+        private var eof = false
+
+        private fun readAsciiLine(): String {
+            val sb = StringBuilder()
+            while (true) {
+                val b = source.read()
+                if (b == -1) throw java.io.EOFException("Unexpected EOF in chunked body")
+                if (b == '\n'.code) break
+                if (b != '\r'.code) {
+                    if (sb.length > 8192) throw java.io.IOException("Chunk header line too long")
+                    sb.append(b.toChar())
+                }
+            }
+            return sb.toString()
+        }
+
+        private fun nextChunk(): Boolean {
+            if (eof) return false
+            val line = readAsciiLine().substringBefore(';').trim()
+            val size = line.toLongOrNull(16)
+                ?: throw java.io.IOException("Invalid chunk size: $line")
+            if (size < 0L) throw java.io.IOException("Negative chunk size: $size")
+            if (size == 0L) {
+                eof = true
+                // Consume optional trailer lines until empty line
+                while (readAsciiLine().isNotEmpty()) {
+                }
+                return false
+            }
+            remaining = size
+            return true
+        }
+
+        override fun read(): Int {
+            val single = ByteArray(1)
+            val n = read(single, 0, 1)
+            return if (n <= 0) -1 else single[0].toInt() and 0xFF
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (eof) return -1
+            if (remaining == 0L && !nextChunk()) return -1
+            val toRead = minOf(len.toLong(), remaining).toInt()
+            val n = source.read(b, off, toRead)
+            if (n == -1) throw java.io.EOFException("Unexpected EOF in chunk payload")
+            remaining -= n
+            if (remaining == 0L) {
+                readAsciiLine()
+            }
+            return n
+        }
+    }
+
     companion object {
         private const val TAG = "SafDAVServer"
-        private const val HOSTNAME = "localhost"
+        private const val HOSTNAME = "127.0.0.1"
     }
 }

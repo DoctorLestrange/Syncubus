@@ -131,7 +131,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 FLog.e(TAG, "acquireRcd: failed starting local rcd", e)
                 null
             }
-            if (refreshed != null && refreshed.isAlive) {
+            if (refreshed != null && refreshed.isAlive && existingSvc.waitOnline(3000L)) {
                 rcd = refreshed
                 rcdAvailable = true
                 return true
@@ -164,7 +164,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                 null
             }
             rcd = started
-            rcdAvailable = (started != null && started.isAlive)
+            rcdAvailable = (started != null && started.isAlive && boundSvc.waitOnline(3000L))
         }
         if (rcdService == null || rcd == null || !rcdAvailable) {
             FLog.w(TAG, "acquireRcd: rcd not ready in time")
@@ -189,7 +189,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
     }
 
     private fun awaitRcdService() {
-        val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500L)
+        val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(3000L)
         synchronized(rcdWaitLock) {
             while (!connectComplete) {
                 val remainingNs = deadlineNs - System.nanoTime()
@@ -229,7 +229,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
     }
 
     override fun isChildDocument(parentDocumentId: String?, documentId: String): Boolean {
-        if (parentDocumentId == null) return false
+        if (parentDocumentId == null || !isSafeDocumentId(documentId) || !isSafeDocumentId(parentDocumentId)) return false
         val prefix = if (parentDocumentId.endsWith("/")) parentDocumentId else "$parentDocumentId/"
         return documentId == parentDocumentId ||
             documentId.startsWith(prefix) ||
@@ -319,24 +319,35 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         if (rcdAvailable) {
             rcdService?.onNotifyUse()
         }
-        grantPermission(documentId)
         FLog.v(TAG, "queryDocument(): %s", documentId)
         val cols = projection ?: DEFAULT_DOCUMENT_PROJECTION
         return when {
             ROOT_DOC_ID == documentId -> {
+                grantPermission(documentId)
                 MatrixCursor(cols).also { addRootDocProjectedRow(it) }
             }
             isRemoteDocument(documentId) -> {
                 val remoteName = getRemoteName(getShortId(documentId))
+                grantPermission(documentId)
                 getRemotesAsCursor(cols, remoteName)
             }
             else -> {
+                if (!isSafeDocumentId(documentId)) throw FileNotFoundException("Invalid documentId")
                 val cached = getFileItem(getShortId(documentId))
                 if (cached != null) {
-                    cached.mimeType = FileItem.getMimeType(cached.mimeType, cached.path)
-                    FLog.v(TAG, "queryDocument(%s): %s, %s, %s, %d", documentId, cached.path, cached.mimeType, cached.name, cached.lastModified)
+                    grantPermission(documentId)
+                    val resolvedMime = FileItem.getMimeType(cached.mimeType, cached.path)
+                    val copy = RcloneRcd.ListItem().apply {
+                        path = cached.path
+                        name = cached.name
+                        mimeType = resolvedMime
+                        size = cached.size
+                        lastModified = cached.lastModified
+                        isDir = cached.isDir
+                    }
+                    FLog.v(TAG, "queryDocument(%s): %s, %s, %s, %d", documentId, copy.path, copy.mimeType, copy.name, copy.lastModified)
                     MatrixCursor(cols).apply {
-                        addRow(getForProjection(cached, getRootedDocumentId(documentId), cols))
+                        addRow(getForProjection(copy, getRootedDocumentId(documentId), cols))
                     }
                 } else {
                     val ctx = context!!
@@ -666,6 +677,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
             throw UnsupportedOperationException()
         }
         val documentId = getNoRootId(rootedDocumentId)
+        if (!isSafeDocumentId(documentId)) throw FileNotFoundException("Invalid documentId")
         val remoteName = getRemoteName(documentId)
         val document = getFileItem(documentId) ?: throw FileNotFoundException()
 
@@ -716,6 +728,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         }
         val sourceDocumentId = getNoRootId(rootedSrcDocId)
         val targetParentDocumentId = getNoRootId(rootedTargetParentDocId)
+        if (!isSafeDocumentId(sourceDocumentId) || !isSafeDocumentId(targetParentDocumentId)) {
+            throw FileNotFoundException("Invalid documentId")
+        }
         val document = getFileItem(sourceDocumentId) ?: throw FileNotFoundException()
         val srcPath = getRcloneFullPath(sourceDocumentId)
         val srcRemoteName = getRemoteName(sourceDocumentId)
@@ -774,6 +789,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         }
         val sourceDocumentId = getNoRootId(rootedSrcDocId)
         val targetParentDocumentId = getNoRootId(rootedTargetDocParentId)
+        if (!isSafeDocumentId(sourceDocumentId) || !isSafeDocumentId(targetParentDocumentId)) {
+            throw FileNotFoundException("Invalid documentId")
+        }
         val document = getFileItem(sourceDocumentId) ?: throw FileNotFoundException()
         val targetDocumentId = getTargetDocumentId(sourceDocumentId, targetParentDocumentId)
 
@@ -955,9 +973,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
         if (documentId.startsWith(ROOT_DOC_PREFIX)) {
             documentId = getNoRootId(documentId)
         }
+        if (!isSafeDocumentId(documentId)) throw FileNotFoundException("Invalid documentId")
         val document = getFileItem(documentId)
         if (document == null || document.isDir) throw FileNotFoundException()
         val signal = rawSignal ?: CancellationSignal()
+        if (signal.isCanceled) throw android.os.OperationCanceledException()
         val len = document.size
         val rcloneFullPath = getRcloneFullPath(documentId)
         when (mode) {
@@ -988,6 +1008,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                     signal.setOnCancelListener {
                         thread.interrupt()
                         activePipe.destroy()
+                    }
+                    if (signal.isCanceled) {
+                        activePipe.destroy()
+                        throw android.os.OperationCanceledException()
                     }
                     thread.start()
                     return consumer
@@ -1038,6 +1062,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
                     signal.setOnCancelListener {
                         thread.interrupt()
                         cancelAction()
+                    }
+                    if (signal.isCanceled) {
+                        cancelAction()
+                        throw android.os.OperationCanceledException()
                     }
                     thread.start()
                     return producer
@@ -1339,6 +1367,16 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID) {
 
         @JvmStatic
         fun getRootUri(): Uri = DocumentsContract.buildRootsUri(BuildConfig.VCP_AUTHORITY)
+
+        @VisibleForTesting
+        internal fun isSafeDocumentId(documentId: String): Boolean {
+            if (documentId.contains('\\') || documentId.contains('\u0000')) return false
+            val colonIdx = documentId.indexOf(':')
+            if (colonIdx < 0) return true
+            val pathPart = documentId.substring(colonIdx + 1)
+            if (pathPart.contains("//")) return false
+            return pathPart.split('/').none { it == "." || it == ".." }
+        }
 
         @VisibleForTesting
         internal fun getRemoteName(documentId: String): String {

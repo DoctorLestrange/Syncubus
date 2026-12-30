@@ -128,10 +128,12 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
         try {
             val srcStream = readFile(SafFileItem(srcFile)) ?: throw FileAccessError()
             srcStream.use { stream ->
-                val dstName = dstUri.lastPathSegment ?: throw FileAccessError()
-                val mimeType = srcFile.type ?: "application/octet-stream"
-                createFile(dstUri, dstName, mimeType, stream, srcFile.length())
-            }
+            val rawName = dstUri.lastPathSegment ?: throw FileAccessError()
+            val dstName = Uri.decode(rawName).trimEnd('/').substringAfterLast('/').substringAfterLast(':')
+            if (dstName.isEmpty()) throw FileAccessError()
+            val mimeType = srcFile.type ?: "application/octet-stream"
+            createFile(dstUri, dstName, mimeType, stream, srcFile.length())
+        }
         } catch (e: IOException) {
             throw FileAccessError(e)
         }
@@ -157,40 +159,80 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
 
     override fun renameItem(item: Uri, target: Uri) {
         val srcFile = treeWalk(item, false) ?: throw ItemNotFoundException()
-        val newName = target.lastPathSegment ?: throw FileAccessError()
-        if (!srcFile.renameTo(newName)) {
+        val rawName = target.lastPathSegment ?: throw FileAccessError()
+        val newName = Uri.decode(rawName).trimEnd('/').substringAfterLast('/').substringAfterLast(':')
+        if (newName.isEmpty() || !srcFile.renameTo(newName)) {
             throw FileAccessError()
         }
     }
 
-    private fun buildRoot(uri: Uri): DocumentFile? {
-        val path = uri.path ?: return null
-        val uriStr = uri.toString().replace("%3A", ":")
-        val persisted = context.contentResolver.persistedUriPermissions
-            .map { it.uri }
-            .firstOrNull { permUri ->
-                val permStr = permUri.toString().replace("%3A", ":")
-                uriStr == permStr || uriStr.startsWith("$permStr/") || (permStr.endsWith(":") && uriStr.startsWith(permStr))
-            }
-        if (persisted != null) {
-            return DocumentFile.fromTreeUri(context, persisted)
+    private fun normalizeDocId(uri: Uri): String? {
+        val decodedPath = Uri.decode(uri.path ?: return null)
+        val docMarker = decodedPath.indexOf("/document/")
+        if (docMarker >= 0) {
+            return decodedPath.substring(docMarker + "/document/".length)
         }
-        val colon = path.indexOf(':')
-        if (colon < 0) return DocumentFile.fromTreeUri(context, uri)
+        val treeMarker = decodedPath.indexOf("/tree/")
+        if (treeMarker >= 0) {
+            return decodedPath.substring(treeMarker + "/tree/".length)
+        }
+        return decodedPath.trimStart('/')
+    }
+
+    private fun resolveBestRoot(uri: Uri): Pair<DocumentFile, String>? {
+        val targetDocId = normalizeDocId(uri) ?: return null
+        val targetAuthority = uri.authority
+        var bestUri: Uri? = null
+        var bestDocId: String? = null
+        for (perm in context.contentResolver.persistedUriPermissions) {
+            val permUri = perm.uri
+            if (targetAuthority != null && permUri.authority != targetAuthority) continue
+            val candidate = normalizeDocId(permUri) ?: continue
+            val matches = targetDocId == candidate ||
+                targetDocId.startsWith("$candidate/") ||
+                (candidate.endsWith(":") && targetDocId.startsWith(candidate))
+            if (matches && (bestDocId == null || candidate.length > bestDocId.length)) {
+                bestDocId = candidate
+                bestUri = permUri
+            }
+        }
+        if (bestUri != null && bestDocId != null) {
+            val doc = DocumentFile.fromTreeUri(context, bestUri) ?: return null
+            return doc to bestDocId
+        }
+        val colon = targetDocId.indexOf(':')
+        if (colon < 0) {
+            val doc = DocumentFile.fromTreeUri(context, uri) ?: return null
+            return doc to ""
+        }
+        val rootDocId = targetDocId.substring(0, colon + 1)
         val root = Uri.Builder()
             .scheme(uri.scheme)
             .authority(uri.authority)
-            .path(path.substring(0, colon + 1))
+            .path("/tree/$rootDocId")
             .build()
-        return DocumentFile.fromTreeUri(context, root)
+        val doc = DocumentFile.fromTreeUri(context, root) ?: return null
+        return doc to rootDocId
+    }
+
+    private fun relativeSegments(uri: Uri, matchedRootDocId: String): List<String>? {
+        val targetDocId = normalizeDocId(uri) ?: return null
+        val relative = when {
+            matchedRootDocId.isEmpty() -> targetDocId.substringAfter(':', "")
+            targetDocId == matchedRootDocId -> ""
+            matchedRootDocId.endsWith(":") && targetDocId.startsWith(matchedRootDocId) ->
+                targetDocId.removePrefix(matchedRootDocId)
+            targetDocId.startsWith("$matchedRootDocId/") ->
+                targetDocId.removePrefix("$matchedRootDocId/")
+            else -> targetDocId.substringAfter(':', "")
+        }
+        return relative.split('/').filter { it.isNotEmpty() }
     }
 
     internal fun treeWalk(uri: Uri, parentDirIfNotExist: Boolean): DocumentFile? {
-        var subFolder = buildRoot(uri) ?: return null
-        val path = uri.path ?: return null
-        val colon = path.indexOf(':')
-        val mediaPath = if (colon >= 0) path.substring(colon + 1) else return null
-        val directories = mediaPath.split("/").filter { it.isNotEmpty() }
+        val (rootDoc, matchedPrefix) = resolveBestRoot(uri) ?: return null
+        var subFolder = rootDoc
+        val directories = relativeSegments(uri, matchedPrefix) ?: return null
         for ((index, directory) in directories.withIndex()) {
             val file = subFolder.findFile(directory)
             if (file == null) {
@@ -202,16 +244,13 @@ class SafFileAccess(private val context: Context) : ItemAccess<SafFileItem> {
     }
 
     private fun treeCreate(uri: Uri): DocumentFile? {
-        var subFolder = buildRoot(uri) ?: return null
-        val path = uri.path ?: return null
-        val colon = path.indexOf(':')
-        val mediaPath = if (colon >= 0) path.substring(colon + 1).trim('/') else return null
-        if (mediaPath.isEmpty()) {
+        val (rootDoc, matchedPrefix) = resolveBestRoot(uri) ?: return null
+        var subFolder = rootDoc
+        val directories = relativeSegments(uri, matchedPrefix) ?: return null
+        if (directories.isEmpty()) {
             throw ItemExistsException()
         }
-        val directories = mediaPath.split("/")
         for (directory in directories) {
-            if (directory.isEmpty()) continue
             var file = subFolder.findFile(directory)
             if (file == null) {
                 file = subFolder.createDirectory(directory)

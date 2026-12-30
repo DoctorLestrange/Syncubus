@@ -76,6 +76,7 @@ class Rclone(private val context: Context) {
         val cachePath = context.cacheDir.absolutePath
         val command = ArrayList<String>(args.size + 8)
         command.add(rclone)
+        command.add("--ask-password=false")
         command.add("--cache-chunk-path")
         command.add(cachePath)
         command.add("--cache-db-path")
@@ -565,7 +566,7 @@ class Rclone(private val context: Context) {
                     remoteItem.setIsPathAlias(true)
                     remoteItem
                 } else if (target.startsWith(":")) {
-                    val inlineType = target.substring(1).substringBefore(':')
+                    val inlineType = target.substring(1).substringBefore(':').substringBefore(',')
                     if (inlineType.isBlank()) null else {
                         remoteItem.setType(inlineType)
                         remoteItem
@@ -809,7 +810,7 @@ class Rclone(private val context: Context) {
         val isLoggingEnabled = PreferenceManager.getDefaultSharedPreferences(context)
             .getBoolean(context.getString(R.string.pref_key_logs), false)
         if (isLoggingEnabled) {
-            val logsDir = context.getExternalFilesDir("logs") ?: File(context.filesDir, "logs").apply { mkdirs() }
+            val logsDir = File(context.filesDir, "logs").apply { mkdirs() }
             params.add("--log-file")
             params.add(File(logsDir, "serve.log").absolutePath)
         }
@@ -1086,11 +1087,22 @@ class Rclone(private val context: Context) {
         private val stdoutDrainer: Thread? = null
     ) {
         fun destroy() {
+            // Destroy the rclone rcat process BEFORE closing stdin so cancel does not send a clean EOF.
+            process.destroy()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    if (!process.waitFor(300, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        process.destroyForcibly()
+                    }
+                } catch (_: InterruptedException) {
+                    process.destroyForcibly()
+                    Thread.currentThread().interrupt()
+                }
+            }
             try {
                 outputStream.close()
             } catch (_: IOException) {
             }
-            process.destroy()
         }
 
         fun awaitExit(): Int {
@@ -1719,7 +1731,17 @@ class Rclone(private val context: Context) {
                     ?: throw IOException("Could not open selected config file")
                 inputStream.use { input ->
                     FileOutputStream(tempFile).use { out ->
-                        input.copyTo(out, 4096)
+                        val buffer = ByteArray(4096)
+                        var total = 0L
+                        val maxBytes = 64L * 1024L * 1024L
+                        var read: Int
+                        while (input.read(buffer).also { read = it } != -1) {
+                            total += read
+                            if (total > maxBytes) {
+                                throw IOException("Config file exceeds maximum allowed size")
+                            }
+                            out.write(buffer, 0, read)
+                        }
                         out.flush()
                         out.fd.sync()
                     }
@@ -1766,8 +1788,28 @@ class Rclone(private val context: Context) {
                 Thread.currentThread().interrupt()
             }
             if (process.exitValue() != 0) {
+                val hasEncryptHeader = try {
+                    File(path).bufferedReader(StandardCharsets.UTF_8).use { reader ->
+                        var matched = false
+                        repeat(10) {
+                            val line = reader.readLine() ?: return@use matched
+                            if (line.trim() == "RCLONE_ENCRYPT_V0:") {
+                                matched = true
+                                return@use true
+                            }
+                        }
+                        matched
+                    }
+                } catch (_: IOException) {
+                    false
+                }
                 val combined = "$stdOutput\n$errOutput".lowercase(Locale.ROOT)
-                if (combined.contains("password") || combined.contains("decrypt") || combined.contains("encrypted")) {
+                if (hasEncryptHeader ||
+                    combined.contains("couldn't decrypt configuration") ||
+                    combined.contains("failed to decrypt configuration") ||
+                    combined.contains("enter configuration password") ||
+                    combined.contains("password not set")
+                ) {
                     return true
                 }
                 FLog.w(TAG, "isValidConfig: rejected config (exit %d): %s", process.exitValue(), errOutput.toString().trim())

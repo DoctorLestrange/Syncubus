@@ -93,6 +93,7 @@ class RcloneRcd(
             val pref = PreferenceManager.getDefaultSharedPreferences(context)
             val parameters = mutableListOf(
                 rclone,
+                "--ask-password=false",
                 "--config", configPath,
                 "--rc-addr", addr,
                 "--rc-user", rcUser,
@@ -558,7 +559,7 @@ class RcloneRcd(
     }
 
     fun move(srcFs: String, dstFs: String, handler: JobStatusHandler) {
-        val response = performRcCall("sync/move", MoveRcOpParam(srcFs, dstFs, false), JobIdResponse::class.java)
+        val response = performRcCall("sync/move", MoveRcOpParam(srcFs, dstFs, true), JobIdResponse::class.java)
         registerJob(response.jobid, handler)
     }
 

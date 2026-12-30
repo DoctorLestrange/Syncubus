@@ -86,7 +86,7 @@ class ProviderPaths(private val context: Context) {
         val permissions = context.contentResolver.persistedUriPermissions
         for (permission in permissions) {
             val pathPrefix = ANDROID_EXTERNAL_STORAGE_PREFIX + subPath
-            val permissionPath = permission.uri.toString().replace("%3A", ":")
+            val permissionPath = Uri.decode(permission.uri.toString())
             if (
                 pathPrefix == permissionPath ||
                 pathPrefix.startsWith("$permissionPath/") ||

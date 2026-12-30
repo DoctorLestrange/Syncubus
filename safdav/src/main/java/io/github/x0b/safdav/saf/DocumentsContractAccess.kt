@@ -102,8 +102,22 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
                 val srcName = getDisplayName(item)
                 val dstName = getDisplayName(target)
                 if (srcName != dstName) {
-                    DocumentsContract.renameDocument(context.contentResolver, movedUri, dstName)
-                        ?: throw FileAccessError()
+                    val renamed = try {
+                        DocumentsContract.renameDocument(context.contentResolver, movedUri, dstName)
+                    } catch (renameErr: Exception) {
+                        try {
+                            DocumentsContract.moveDocument(context.contentResolver, movedUri, dstParentUri, srcParentUri)
+                        } catch (_: Exception) {
+                        }
+                        throw renameErr
+                    }
+                    if (renamed == null) {
+                        try {
+                            DocumentsContract.moveDocument(context.contentResolver, movedUri, dstParentUri, srcParentUri)
+                        } catch (_: Exception) {
+                        }
+                        throw FileAccessError()
+                    }
                 }
             } catch (e: FileNotFoundException) {
                 throw ItemNotFoundException(e)
@@ -381,7 +395,7 @@ class DocumentsContractAccess(private val context: Context) : ItemAccess<SafFast
             displayName = displayName.substring(0, displayName.length - 1)
         }
 
-        return displayName
+        return Uri.decode(displayName).trimEnd('/').substringAfterLast('/').substringAfterLast(':')
     }
 
     private fun treeWalkCompat(uri: Uri): Uri {

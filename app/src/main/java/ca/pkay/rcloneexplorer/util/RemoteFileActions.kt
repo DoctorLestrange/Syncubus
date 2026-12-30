@@ -235,15 +235,24 @@ object RemoteFileActions {
                     1 -> StreamingService.SERVE_WEBDAV
                     else -> return@setItems
                 }
+                val allocatedPort = try {
+                    allocatePort(8080, true)
+                } catch (_: IllegalStateException) {
+                    Toasty.error(context, context.getString(R.string.streaming_task_failed), Toast.LENGTH_LONG, true).show()
+                    return@setItems
+                }
                 val intent = Intent(context, StreamingService::class.java).apply {
                     putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
                     putExtra(StreamingService.REMOTE_ARG, remote)
                     putExtra(StreamingService.SERVE_PROTOCOL, protocol)
                     putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
+                    putExtra(StreamingService.SERVE_PORT, allocatedPort)
                 }
                 // GH-87: Release old server
                 stopStreaming(context)
-                tryStartService(context, intent)
+                if (!tryStartService(context, intent)) {
+                    Toasty.error(context, context.getString(R.string.streaming_task_failed), Toast.LENGTH_LONG, true).show()
+                }
             }
             .setTitle(R.string.pick_a_protocol)
             .show()
@@ -329,13 +338,34 @@ object RemoteFileActions {
         executor.execute {
             val rc = Rclone(appContext)
             val mimeType = fileItem.mimeType
-            val extCacheDirs = ContextCompat.getExternalCacheDirs(appContext)
-            if (extCacheDirs.isEmpty() || extCacheDirs[0] == null) {
+            val viewerBaseDir = File(appContext.cacheDir, "viewer")
+            val requestDir = File(viewerBaseDir, java.util.UUID.randomUUID().toString())
+            if (!requestDir.mkdirs()) {
+                mainHandler.post {
+                    Dialogs.dismissSilently(loadingDialog)
+                    val activeCtx = hostContextProvider()
+                    if (activeCtx != null && isActive()) {
+                        Toasty.error(activeCtx, activeCtx.getString(R.string.worker_download_failed), Toast.LENGTH_LONG, true).show()
+                    }
+                }
+                return@execute
+            }
+            val safeName = fileItem.name.replace('/', '_').replace('\\', '_').ifBlank { "download" }
+            val fileLocationFile = File(requestDir, safeName)
+            try {
+                val baseCanonical = requestDir.canonicalPath + File.separator
+                if (!fileLocationFile.canonicalPath.startsWith(baseCanonical)) {
+                    requestDir.deleteRecursively()
+                    mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
+                    return@execute
+                }
+            } catch (_: IOException) {
+                requestDir.deleteRecursively()
                 mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
                 return@execute
             }
-            val saveLocation = extCacheDirs[0].absolutePath
-            val fileLocation = "$saveLocation/${fileItem.name}"
+            val saveLocation = requestDir.absolutePath
+            val fileLocation = fileLocationFile.absolutePath
 
             val p = rc.downloadFile(remote, fileItem, saveLocation)
             processRef.set(p)
@@ -389,12 +419,12 @@ object RemoteFileActions {
             mainHandler.post {
                 Dialogs.dismissSilently(loadingDialog)
                 if (cancelled.get()) {
-                    File(fileLocation).delete()
+                    requestDir.deleteRecursively()
                     return@post
                 }
                 val activeCtx = hostContextProvider()
                 if (!success) {
-                    File(fileLocation).delete()
+                    requestDir.deleteRecursively()
                     if (activeCtx != null && isActive()) {
                         Toasty.error(
                             activeCtx,
@@ -407,13 +437,13 @@ object RemoteFileActions {
                 }
                 if (activeCtx == null) {
                     FLog.e(TAG, "Cannot provide file %s using dead context", fileLocation)
-                    File(fileLocation).delete()
+                    requestDir.deleteRecursively()
                     return@post
                 }
                 if (!isActive() || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
                     VaultManager.isLocked(activeCtx)
                 ) {
-                    File(fileLocation).delete()
+                    requestDir.deleteRecursively()
                     return@post
                 }
                 val sharedFileUri = try {
@@ -516,7 +546,21 @@ object RemoteFileActions {
                 mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
                 return@execute
             }
-            tryStartService(appContext, serveIntent)
+            if (!tryStartService(appContext, serveIntent)) {
+                mainHandler.post {
+                    Dialogs.dismissSilently(loadingDialog)
+                    val activeCtx = hostContextProvider()
+                    if (activeCtx != null && isActive()) {
+                        Toasty.error(
+                            activeCtx,
+                            activeCtx.getString(R.string.streaming_task_failed),
+                            Toast.LENGTH_LONG,
+                            true
+                        ).show()
+                    }
+                }
+                return@execute
+            }
             if (cancelled.get()) {
                 StreamingService.markSessionCancelled(sessionId)
                 stopStreaming(appContext)
@@ -570,6 +614,8 @@ object RemoteFileActions {
                         }
                         if (response.isSuccessful) {
                             available = true
+                        } else if (response.code in 400..499) {
+                            serveError = "HTTP ${response.code}"
                         }
                     }
                 } catch (_: IOException) {

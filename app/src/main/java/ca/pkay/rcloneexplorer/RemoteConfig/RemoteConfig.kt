@@ -1,8 +1,8 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
-import android.util.TypedValue
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -12,13 +12,15 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.fragment.app.Fragment
+import ca.pkay.rcloneexplorer.Activities.VaultUnlockActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteConfig.ProviderListFragment.Companion.newProviderListConfig
 import ca.pkay.rcloneexplorer.RemoteConfig.ProviderListFragment.ProviderSelectedListener
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.rclone.Provider
-import ca.pkay.rcloneexplorer.util.ActivityHelper
+import ca.pkay.rcloneexplorer.security.VaultManager
+import ca.pkay.rcloneexplorer.util.ThemeEngine
 import es.dmoral.toasty.Toasty
 import org.json.JSONException
 
@@ -42,8 +44,14 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val themeConfig = ThemeEngine.applyThemeOverlays(this)
         super.onCreate(savedInstanceState)
-        applyTheme()
+        ThemeEngine.applySystemBars(this, themeConfig)
+        if (VaultManager.isLocked(this)) {
+            startActivity(Intent(this, VaultUnlockActivity::class.java))
+            finish()
+            return
+        }
         setContentView(R.layout.activity_remote_config)
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
@@ -95,6 +103,10 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
                     } catch (e: JSONException) {
                         Toasty.error(this, getString(R.string.dynamic_config_unknown_error), Toast.LENGTH_LONG, true).show()
                     }
+                } else {
+                    Toasty.error(this, getString(R.string.remote_not_found), Toast.LENGTH_LONG, true).show()
+                    finish()
+                    return
                 }
             }
             if (!startedEdit) {
@@ -199,14 +211,6 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
         mCurrentProviderName = provider.name
         mFragment = DynamicRemoteConfigFragment.newInstance(provider.name)
         startConfig(provider)
-    }
-
-    private fun applyTheme() {
-        ActivityHelper.applyTheme(this)
-        val typedValue = TypedValue()
-        if (theme.resolveAttribute(android.R.attr.colorBackground, typedValue, true)) {
-            window.statusBarColor = typedValue.data
-        }
     }
 
     private fun startConfig(provider: Provider) {

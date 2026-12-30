@@ -228,6 +228,16 @@ class RemoteSearchEngine(private val context: Context) {
             if (isAlive(process)) {
                 timedOut.set(true)
                 process.destroy()
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    try {
+                        if (!process.waitFor(300, TimeUnit.MILLISECONDS)) {
+                            process.destroyForcibly()
+                        }
+                    } catch (_: InterruptedException) {
+                        process.destroyForcibly()
+                        Thread.currentThread().interrupt()
+                    }
+                }
             }
         }, options.timeoutSeconds, TimeUnit.SECONDS)
 

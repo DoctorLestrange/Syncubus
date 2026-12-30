@@ -88,11 +88,12 @@ object ActivityHelper {
     }
 
     @JvmStatic
-    fun tryStartService(context: Context, intent: Intent) {
-        try {
-            context.startService(intent)
+    fun tryStartService(context: Context, intent: Intent): Boolean {
+        return try {
+            context.startService(intent) != null
         } catch (e: IllegalStateException) {
             FLog.e(TAG, "Host context state is invalid, not starting service", e)
+            false
         }
     }
 

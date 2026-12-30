@@ -51,7 +51,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
         private const val STATE_OPTION_MAP = "state_option_map"
         private const val STATE_SHOW_ADVANCED = "state_show_advanced"
         private const val STATE_OPTION_FILTER = "state_option_filter"
-        private val SIZE_SUFFIX_REGEX = Regex("^(\\d+(?:\\.\\d+)?)([ptgmkb]i?b?)$")
+        private val SIZE_SUFFIX_REGEX = Regex("^(\\d+(?:\\.\\d+)?)([ptgmkb]i?b?)?$")
 
         fun newInstance(providerTitle: String, optionMap: HashMap<String, String>? = null): DynamicRemoteConfigFragment {
             return DynamicRemoteConfigFragment().apply {
@@ -216,6 +216,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
         super.onDestroy()
         if (activity?.isChangingConfigurations != true) {
             mAuthTask?.cancel(true)
+            OauthHelper.cancelPending()
         }
     }
 
@@ -602,8 +603,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
             if (key == RCLONE_CONFIG_NAME_KEY || key == "type") {
                 continue
             }
-            options.add(key)
-            options.add(value)
+            options.add("$key=$value")
         }
 
         if (mIsEditTask) {
