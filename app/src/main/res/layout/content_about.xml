@@ -89,7 +89,7 @@
                         android:paddingBottom="6dp"
                         android:textAppearance="@style/TextAppearance.Material3.LabelMedium"
                         android:textColor="?attr/colorOnPrimaryContainer"
-                        tools:text="v0.4.1" />
+                        tools:text="v0.4.3" />
                 </com.google.android.material.card.MaterialCardView>
 
                 <com.google.android.material.card.MaterialCardView

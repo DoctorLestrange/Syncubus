@@ -5,6 +5,12 @@ For release downloads and SHA-256 checksums, see [GitHub Releases](https://githu
 
 ***
 
+### 0.4.3
+* **Fix (Tab Header Alignment & Automation Tab Bar):** Moved the inline **Settings** and **3-dot (`⋮`) overflow menu** buttons to the **right (`end`) side** of each top-level tab's top row (**Remotes** + empty-config state, **Favorites**, **Automation**, and **Logs**), keeping **Settings** on the left and overflow on the right; set the **Automation** `TabLayout` background to transparent so it matches the screen background seamlessly with the inline controls, and removed the dividing line below the tab bar
+* **New (Single-Screen Material 3 Welcome & Permissions Setup):** Replaced the legacy multi-slide `AppIntro` onboarding wizard with a single clean welcome, intro, and permissions screen featuring the Syncubus logo, interactive checkbox rows with short explanations (**Storage access** marked *Required*; **Notifications**, **Alarms & reminders** on Android 12+, **Unrestricted battery**, and optional **Check for updates** on non-managed installs), real OS grant-state syncing on resume, permanent-denial detection routing to system settings, clear refusal handling that blocks continuing without essential storage access while allowing optional permissions to be skipped, and removal of the `AppIntro` dependency and legacy slide classes
+
+***
+
 ### 0.4.2
 * **Improvement (Compact Inline Tab Headers):** Reclaimed vertical screen space across all 4 top-level tabs (**Remotes**, **Favorites**, **Automation**, and **Logs**) by hiding the full-width top `Toolbar` on tabs (kept intact inside the File Explorer and Permissions views) and moving the **Settings** icon and **3-dot (`⋮`) overflow menu** inline to the left of each tab's topmost control (`Search all remotes`, `Filter favorites`, `Tasks`/`Triggers` tabs, and scrollable `All`/`Errors`/`Activity` log filter chips, plus the empty-config state) via reusable `include_top_row_actions.xml` and `TopRowActions.kt`; tab-specific actions (**Hidden remotes** on Remotes; **Sort**, **Refresh**, **Remove unavailable**, and **Clear all favorites** on Favorites) remain dynamically available inside the overflow menu
 * **Cleanup (Look and Feel Settings):** Removed the **Live preview** card from **Settings → Look and Feel**, along with `ThemePreviewPreference`, `pref_theme_preview.xml`, `bg_theme_preview_*.xml`, and unused `theme_preview_*` string resources
