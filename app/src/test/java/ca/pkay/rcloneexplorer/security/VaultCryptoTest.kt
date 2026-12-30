@@ -67,6 +67,16 @@ class VaultCryptoTest {
         assertArrayEquals(payload, VaultCrypto.decryptWithPassword(b2, pass))
     }
 
+    @Test(expected = AEADBadTagException::class)
+    fun backupTamperedHeaderIsRejected() {
+        val payload = "backup-zip-bytes".toByteArray()
+        val pass = "BackupVaultPass#99".toCharArray()
+        val backup = VaultCrypto.encryptWithPassword(payload, pass, params = testParams)
+        // Flip a byte inside the KDF salt header region (bytes 16..79); GCM AAD binding must reject it.
+        backup[20] = (backup[20].toInt() xor 0x01).toByte()
+        VaultCrypto.decryptWithPassword(backup, pass)
+    }
+
     @Test
     fun hexRoundTripAndZeroing() {
         val salt = VaultCrypto.generateSalt(64)

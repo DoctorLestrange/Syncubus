@@ -40,6 +40,18 @@ class UpdateDownloadWorkerTest {
                 "https://github.com.evil.example/syncubus.apk"
             )
         )
+        assertFalse(
+            UpdateDownloadWorker.isAllowedDownloadUrl(
+                "https://github.com/OtherUser/OtherRepo/releases/download/v1.0.0/evil.apk",
+                allowRedirectCdn = false
+            )
+        )
+        assertFalse(
+            UpdateDownloadWorker.isAllowedDownloadUrl(
+                "https://objects.githubusercontent.com/github-production-release-asset/12345",
+                allowRedirectCdn = false
+            )
+        )
         assertFalse(UpdateDownloadWorker.isAllowedDownloadUrl("not-a-url"))
     }
 
@@ -64,6 +76,13 @@ class UpdateDownloadWorkerTest {
         )
         assertNull(
             UpdateDownloadWorker.parseExpectedSha256(content, "syncubus_v0.2.4-oss-x86-release.apk")
+        )
+        val dupContent = """
+            $hashA  syncubus_v0.2.4-oss-arm64-v8a-release.apk
+            $hashB  syncubus_v0.2.4-oss-arm64-v8a-release.apk
+        """.trimIndent()
+        assertNull(
+            UpdateDownloadWorker.parseExpectedSha256(dupContent, "syncubus_v0.2.4-oss-arm64-v8a-release.apk")
         )
         assertNull(
             UpdateDownloadWorker.parseExpectedSha256(content, "missing.apk")

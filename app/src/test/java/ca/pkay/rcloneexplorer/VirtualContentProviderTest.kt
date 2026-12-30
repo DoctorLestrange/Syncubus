@@ -46,8 +46,10 @@ class VirtualContentProviderTest {
 
     @Test
     fun isChildDocumentId() {
-        assertTrue(provider.isChildDocument(VirtualContentProvider.ROOT_DOC_PREFIX, VirtualContentProvider.ROOT_DOC_PREFIX + "sub/doc"))
-        assertFalse(provider.isChildDocument(VirtualContentProvider.ROOT_DOC_PREFIX + "sub/doc", VirtualContentProvider.ROOT_DOC_PREFIX))
+        assertTrue(provider.isChildDocument(VirtualContentProvider.ROOT_DOC_PREFIX, VirtualContentProvider.ROOT_DOC_PREFIX + "sub:/doc"))
+        assertFalse(provider.isChildDocument(VirtualContentProvider.ROOT_DOC_PREFIX + "sub:/doc", VirtualContentProvider.ROOT_DOC_PREFIX))
+        assertFalse(provider.isChildDocument(VirtualContentProvider.ROOT_DOC_PREFIX, VirtualContentProvider.ROOT_DOC_PREFIX + "sub/doc"))
+        assertFalse(provider.isChildDocument(VirtualContentProvider.ROOT_DOC_PREFIX + "foo:/bar", VirtualContentProvider.ROOT_DOC_PREFIX + "foo:/barbaz"))
     }
 
     @Test
@@ -128,12 +130,18 @@ class VirtualContentProviderTest {
 
     @Test
     fun isSafeDocumentId_rejectsTraversalAndControlChars() {
+        assertTrue(VirtualContentProvider.isSafeDocumentId(VirtualContentProvider.ROOT_DOC_ID))
         assertTrue(VirtualContentProvider.isSafeDocumentId("rclone/remotes/gdrive:/Docs/file.txt"))
         assertTrue(VirtualContentProvider.isSafeDocumentId("gdrive:"))
+        assertFalse(VirtualContentProvider.isSafeDocumentId(""))
+        assertFalse(VirtualContentProvider.isSafeDocumentId("nocolon/path"))
+        assertFalse(VirtualContentProvider.isSafeDocumentId(":leadingcolon"))
         assertFalse(VirtualContentProvider.isSafeDocumentId("gdrive:/Docs/../secret"))
+        assertFalse(VirtualContentProvider.isSafeDocumentId("remotes/../gdrive:/Docs/file.txt"))
         assertFalse(VirtualContentProvider.isSafeDocumentId("gdrive:/Docs/./file"))
         assertFalse(VirtualContentProvider.isSafeDocumentId("gdrive:/Docs//file"))
         assertFalse(VirtualContentProvider.isSafeDocumentId("gdrive:/Docs\\file"))
         assertFalse(VirtualContentProvider.isSafeDocumentId("gdrive:/Docs/file\u0000.txt"))
+        assertFalse(VirtualContentProvider.isSafeDocumentId("gdrive:/Docs/file\n.txt"))
     }
 }
