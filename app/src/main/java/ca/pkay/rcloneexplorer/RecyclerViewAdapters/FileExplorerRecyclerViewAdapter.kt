@@ -106,12 +106,11 @@ class FileExplorerRecyclerViewAdapter(
                     }
                     if (serverParams.size >= 2) {
                         val serverPort = serverParams[1].toIntOrNull() ?: 29179
-                        val encodedRemote = android.net.Uri.encode(item.remote?.name.orEmpty())
                         val tokenSegment = serverParams[0].substringBefore('/')
                         val encodedPath = item.path.split("/").joinToString("/") { seg ->
                             android.net.Uri.encode(seg)
                         }
-                        val url = "http://127.0.0.1:$serverPort/$tokenSegment/$encodedRemote/$encodedPath"
+                        val url = "http://127.0.0.1:$serverPort/$tokenSegment/$encodedPath"
                         Glide.with(glideAppCtx)
                             .load(PersistentGlideUrl(url))
                             .apply(glideOption)

@@ -88,11 +88,49 @@ class MarkdownView @JvmOverloads constructor(
                 if (html == null) {
                     loadUrl("about:blank")
                 } else {
-                    loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                    val bgColor = resolveThemeColor(android.R.attr.colorBackground, android.graphics.Color.WHITE)
+                    val fgColor = resolveThemeColor(com.google.android.material.R.attr.colorOnSurface, android.graphics.Color.BLACK)
+                    val linkColor = resolveThemeColor(com.google.android.material.R.attr.colorPrimary, android.graphics.Color.BLUE)
+                    val borderColor = resolveThemeColor(com.google.android.material.R.attr.colorOutlineVariant, android.graphics.Color.GRAY)
+                    setBackgroundColor(bgColor)
+                    val bgHex = toCssHex(bgColor)
+                    val fgHex = toCssHex(fgColor)
+                    val linkHex = toCssHex(linkColor)
+                    val borderHex = toCssHex(borderColor)
+                    val themedHtml = """
+                        <!DOCTYPE html>
+                        <html>
+                        <head>
+                        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                        <style>
+                          body { background-color: $bgHex; color: $fgHex; font-family: sans-serif; padding: 12px 16px; line-height: 1.5; word-wrap: break-word; }
+                          a { color: $linkHex; }
+                          hr { border: none; border-top: 1px solid $borderHex; }
+                          code, pre { background-color: rgba(128,128,128,0.15); border-radius: 4px; padding: 1px 4px; overflow-x: auto; }
+                          pre { padding: 8px; }
+                          blockquote { border-left: 3px solid $borderHex; margin-left: 0; padding-left: 12px; opacity: 0.9; }
+                          h1, h2, h3 { line-height: 1.25; }
+                        </style>
+                        </head>
+                        <body>$html</body>
+                        </html>
+                    """.trimIndent()
+                    loadDataWithBaseURL(null, themedHtml, "text/html", "UTF-8", null)
                 }
             }
         }
     }
+
+    private fun resolveThemeColor(attr: Int, fallback: Int): Int {
+        val tv = android.util.TypedValue()
+        return if (context.theme.resolveAttribute(attr, tv, true)) {
+            if (tv.resourceId != 0) androidx.core.content.ContextCompat.getColor(context, tv.resourceId) else tv.data
+        } else {
+            fallback
+        }
+    }
+
+    private fun toCssHex(color: Int): String = String.format(java.util.Locale.US, "#%06X", 0xFFFFFF and color)
 
     companion object {
         private const val TAG = "MarkdownView"

@@ -84,16 +84,23 @@ class FilePickerAdapter(
         if (destinationPickerType) {
             holder.checkBox.visibility = View.GONE
             holder.view.alpha = if (file.isDirectory) 1f else 0.5f
+            holder.view.setOnLongClickListener(null)
         } else {
             if (holder.view.alpha == 0.5f) {
                 holder.view.alpha = 1f
             }
-            holder.checkBox.visibility = View.VISIBLE
-            holder.checkBox.isChecked = selectedFiles.contains(file)
-            holder.checkBox.setOnClickListener { toggleSelection(file) }
-            holder.view.setOnLongClickListener {
-                toggleSelection(file)
-                true
+            if (file.isDirectory) {
+                holder.checkBox.visibility = View.GONE
+                holder.checkBox.setOnClickListener(null)
+                holder.view.setOnLongClickListener(null)
+            } else {
+                holder.checkBox.visibility = View.VISIBLE
+                holder.checkBox.isChecked = selectedFiles.contains(file)
+                holder.checkBox.setOnClickListener { toggleSelection(file) }
+                holder.view.setOnLongClickListener {
+                    toggleSelection(file)
+                    true
+                }
             }
         }
 

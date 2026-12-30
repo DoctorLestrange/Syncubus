@@ -40,14 +40,9 @@ class SharingActivity :
     ShareFragment.OnShareDestinationSelected {
 
     private var fragment: Fragment? = null
-    private val uploadList = ArrayList<String>()
-
-    @Volatile
-    private var dataReadyLatch = CountDownLatch(1)
-    @Volatile
-    private var copySucceeded: Boolean = false
+    private var shareSessionId: String = ""
+    private var stagingState: ShareStagingState = ShareStagingState()
     private var pendingShareIntent: Intent? = null
-    private var copyStarted: Boolean = false
     private var uploadQueued: Boolean = false
     private var uploadFuture: Future<*>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -90,19 +85,17 @@ class SharingActivity :
         }
 
         if (savedInstanceState != null) {
-            copyStarted = savedInstanceState.getBoolean(SAVED_COPY_STARTED, false)
-            savedInstanceState.getStringArrayList(SAVED_UPLOAD_LIST)?.let {
-                synchronized(uploadList) {
-                    uploadList.clear()
-                    uploadList.addAll(it)
-                }
-                if (copyStarted && it.isNotEmpty()) {
-                    copySucceeded = true
-                    dataReadyLatch.countDown()
-                }
+            shareSessionId = savedInstanceState.getString(SAVED_SESSION_ID).orEmpty()
+            val existing = stagingSessions[shareSessionId]
+            if (existing != null) {
+                stagingState = existing
             }
             fragment = supportFragmentManager.findFragmentById(R.id.flFragment)
         }
+        if (shareSessionId.isEmpty()) {
+            shareSessionId = java.util.UUID.randomUUID().toString()
+        }
+        stagingSessions[shareSessionId] = stagingState
 
         // Never copy shared files into unencrypted cache before the vault is unlocked.
         if (VaultManager.isLocked(this)) {
@@ -114,7 +107,7 @@ class SharingActivity :
         if (finishIfUnconfigured(rclone)) {
             return
         }
-        if (!copyStarted) {
+        if (!stagingState.copyStarted) {
             startCopyFromIntent(incoming)
         }
         if (fragment == null) {
@@ -124,12 +117,7 @@ class SharingActivity :
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean(SAVED_COPY_STARTED, copyStarted)
-        synchronized(uploadList) {
-            if (uploadList.isNotEmpty()) {
-                outState.putStringArrayList(SAVED_UPLOAD_LIST, ArrayList(uploadList))
-            }
-        }
+        outState.putString(SAVED_SESSION_ID, shareSessionId)
     }
 
     private fun finishIfUnconfigured(rclone: Rclone): Boolean {
@@ -146,8 +134,9 @@ class SharingActivity :
     }
 
     private fun startCopyFromIntent(incoming: Intent?) {
-        if (copyStarted || incoming == null) return
-        copyStarted = true
+        val state = stagingState
+        if (state.copyStarted || incoming == null) return
+        state.copyStarted = true
         val action = incoming.action
         val type = incoming.type ?: return
         if (action == Intent.ACTION_SEND) {
@@ -164,7 +153,7 @@ class SharingActivity :
             return
         }
         val toCopy = pendingShareIntent
-        if (toCopy != null && !copyStarted) {
+        if (toCopy != null && !stagingState.copyStarted) {
             pendingShareIntent = null
             val rclone = Rclone(this)
             if (finishIfUnconfigured(rclone)) {
@@ -212,20 +201,20 @@ class SharingActivity :
             })
         loadingDialog.show(supportFragmentManager, "loading dialog")
 
+        val state = stagingState
         uploadFuture = executor.submit {
-            val latch = dataReadyLatch
             try {
-                latch.await()
+                state.dataReadyLatch.await()
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
                 return@submit
             }
-            if (cancelled.get() || !copySucceeded || Thread.currentThread().isInterrupted) {
+            if (cancelled.get() || !state.copySucceeded || Thread.currentThread().isInterrupted) {
                 mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
                 return@submit
             }
-            val filesSnapshot = synchronized(uploadList) { ArrayList(uploadList) }
+            val filesSnapshot = synchronized(state.uploadList) { ArrayList(state.uploadList) }
             mainHandler.post {
                 Dialogs.dismissSilently(loadingDialog)
                 if (cancelled.get() || isFinishing || isDestroyed) return@post
@@ -239,33 +228,50 @@ class SharingActivity :
     }
 
     private fun copyFile(incoming: Intent) {
-        @Suppress("DEPRECATION")
-        val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: run {
+        val uri = ca.pkay.rcloneexplorer.security.InternalIntentGuard.getParcelableExtraSafe(
+            incoming,
+            Intent.EXTRA_STREAM,
+            Uri::class.java
+        ) ?: run {
             finish()
             return
         }
-        copySucceeded = false
-        dataReadyLatch = CountDownLatch(1)
+        stagingState.copySucceeded = false
         copyUris(listOf(uri))
     }
 
     private fun copyFiles(incoming: Intent) {
-        @Suppress("DEPRECATION")
-        val uris = incoming.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: run {
+        val uris: ArrayList<Uri>? = try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                incoming.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                incoming.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+            }
+        } catch (_: RuntimeException) {
+            null
+        }
+        if (uris == null) {
             finish()
             return
         }
-        copySucceeded = false
-        dataReadyLatch = CountDownLatch(1)
+        stagingState.copySucceeded = false
         copyUris(uris)
     }
 
     private fun copyUris(uris: List<Uri?>) {
-        val latch = dataReadyLatch
+        val state = stagingState
+        val appCtx = applicationContext
+        val stagingRoot = File(appCtx.cacheDir, "share_staging")
+        val resolver = appCtx.contentResolver
         executor.execute {
             var success = true
             try {
                 for (uri in uris) {
+                    if (state.cancelled) {
+                        success = false
+                        break
+                    }
                     if (uri == null || uri.scheme == null || uri.path == null || !isAllowedShareUri(uri)) {
                         FLog.w(TAG, "Blocked unsafe or invalid shared uri")
                         success = false
@@ -279,35 +285,28 @@ class SharingActivity :
                         continue
                     }
 
-                    // Stage in a private non-FileProvider directory so external apps cannot be granted it.
-                    val cacheDir = File(cacheDir, "share_staging").apply { mkdirs() }
-                    val baseSafeName = sanitizeFileName(fileName)
-                    var outFile = File(cacheDir, baseSafeName)
-                    var suffix = 1
-                    while (outFile.exists()) {
-                        val dot = baseSafeName.lastIndexOf('.')
-                        val uniqueName = if (dot > 0) {
-                            "${baseSafeName.substring(0, dot)} (${suffix++})${baseSafeName.substring(dot)}"
-                        } else {
-                            "$baseSafeName (${suffix++})"
-                        }
-                        outFile = File(cacheDir, uniqueName)
-                    }
+                    // Stage each file in a unique subdirectory so concurrent/duplicate filenames never collide.
+                    val itemDir = File(stagingRoot, java.util.UUID.randomUUID().toString()).apply { mkdirs() }
+                    val safeName = sanitizeFileName(fileName)
+                    val outFile = File(itemDir, safeName)
                     try {
-                        val canonicalDir = cacheDir.canonicalPath + File.separator
+                        val canonicalDir = itemDir.canonicalPath + File.separator
                         if (!outFile.canonicalPath.startsWith(canonicalDir)) {
-                            FLog.w(TAG, "Blocked unsafe shared filename: %s", fileName)
+                            FLog.w(TAG, "Blocked unsafe shared filename")
+                            itemDir.deleteRecursively()
                             success = false
                             continue
                         }
                     } catch (e: IOException) {
+                        itemDir.deleteRecursively()
                         success = false
                         continue
                     }
 
                     try {
-                        val input = contentResolver.openInputStream(uri)
+                        val input = resolver.openInputStream(uri)
                         if (input == null) {
+                            itemDir.deleteRecursively()
                             success = false
                             continue
                         }
@@ -317,7 +316,7 @@ class SharingActivity :
                                 val buf = ByteArray(64 * 1024)
                                 var len: Int
                                 while (ins.read(buf).also { len = it } > 0) {
-                                    if (Thread.currentThread().isInterrupted) {
+                                    if (state.cancelled || Thread.currentThread().isInterrupted) {
                                         throw IOException("Share copy cancelled")
                                     }
                                     out.write(buf, 0, len)
@@ -327,34 +326,29 @@ class SharingActivity :
                             }
                         }
                         if (copied) {
-                            synchronized(uploadList) {
-                                uploadList.add(outFile.absolutePath)
+                            synchronized(state.uploadList) {
+                                state.uploadList.add(outFile.absolutePath)
                             }
                         }
                     } catch (e: SecurityException) {
-                        outFile.delete()
+                        itemDir.deleteRecursively()
                         FLog.e(TAG, "Copy security error: ", e)
                         success = false
                     } catch (e: IOException) {
-                        outFile.delete()
+                        itemDir.deleteRecursively()
                         FLog.e(TAG, "Copy error: ", e)
                         success = false
                     }
                 }
             } finally {
-                copySucceeded = success
-                if (!success) {
-                    synchronized(uploadList) {
-                        for (path in uploadList) {
-                            File(path).delete()
-                        }
-                        uploadList.clear()
-                    }
+                state.copySucceeded = success && !state.cancelled
+                if (!state.copySucceeded) {
+                    cleanupStateFiles(state)
                 }
-                latch.countDown()
+                state.dataReadyLatch.countDown()
             }
 
-            if (!success) {
+            if (!success && !state.cancelled) {
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
                     Toasty.error(this, getString(R.string.error_retrieving_files), Toast.LENGTH_LONG, true).show()
@@ -369,14 +363,10 @@ class SharingActivity :
         uploadFuture?.cancel(true)
         if (!isChangingConfigurations) {
             executor.shutdownNow()
+            stagingSessions.remove(shareSessionId)
             if (isFinishing && !uploadQueued) {
-                val toDelete = synchronized(uploadList) { ArrayList(uploadList).also { uploadList.clear() } }
-                for (path in toDelete) {
-                    try {
-                        File(path).delete()
-                    } catch (_: Exception) {
-                    }
-                }
+                stagingState.cancelled = true
+                cleanupStateFiles(stagingState)
             }
         }
         super.onDestroy()
@@ -419,10 +409,28 @@ class SharingActivity :
             cleaned = cleaned.substring(slash + 1)
         }
         cleaned = cleaned.trim()
-        if (cleaned.length > 200) {
-            cleaned = cleaned.substring(0, 200)
+        if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") return "unnamed"
+        val maxUtf8Bytes = 200
+        if (cleaned.toByteArray(Charsets.UTF_8).size <= maxUtf8Bytes) return cleaned
+        val dot = cleaned.lastIndexOf('.')
+        val ext = if (dot > 0 && cleaned.length - dot <= 16) cleaned.substring(dot) else ""
+        val extBytes = ext.toByteArray(Charsets.UTF_8).size
+        val stemBudget = (maxUtf8Bytes - extBytes).coerceAtLeast(1)
+        val stem = cleaned.substring(0, cleaned.length - ext.length)
+        val truncatedStem = StringBuilder()
+        var usedBytes = 0
+        var i = 0
+        while (i < stem.length) {
+            val cp = Character.codePointAt(stem, i)
+            val chStr = String(Character.toChars(cp))
+            val bLen = chStr.toByteArray(Charsets.UTF_8).size
+            if (usedBytes + bLen > stemBudget) break
+            truncatedStem.append(chStr)
+            usedBytes += bLen
+            i += Character.charCount(cp)
         }
-        return if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") "unnamed" else cleaned
+        val result = truncatedStem.toString().trimEnd() + ext
+        return if (result.isEmpty() || result == "." || result == "..") "unnamed" else result
     }
 
     private fun resolveName(uri: Uri): String {
@@ -439,9 +447,33 @@ class SharingActivity :
         return if (segments.isNotEmpty()) segments.last() else "unnamed"
     }
 
+    private class ShareStagingState {
+        val uploadList = ArrayList<String>()
+        val dataReadyLatch = CountDownLatch(1)
+        @Volatile var copyStarted: Boolean = false
+        @Volatile var copySucceeded: Boolean = false
+        @Volatile var cancelled: Boolean = false
+    }
+
     companion object {
         private const val TAG = "SharingActivity"
-        private const val SAVED_COPY_STARTED = "saved_share_copy_started"
-        private const val SAVED_UPLOAD_LIST = "saved_share_upload_list"
+        private const val SAVED_SESSION_ID = "saved_share_session_id"
+        private val stagingSessions = java.util.concurrent.ConcurrentHashMap<String, ShareStagingState>()
+
+        private fun cleanupStateFiles(state: ShareStagingState) {
+            val toDelete = synchronized(state.uploadList) { ArrayList(state.uploadList).also { state.uploadList.clear() } }
+            for (path in toDelete) {
+                try {
+                    val f = File(path)
+                    val parent = f.parentFile
+                    if (parent != null && parent.parentFile?.name == "share_staging") {
+                        parent.deleteRecursively()
+                    } else {
+                        f.delete()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 }

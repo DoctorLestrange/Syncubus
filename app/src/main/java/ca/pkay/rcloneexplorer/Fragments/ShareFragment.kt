@@ -268,10 +268,13 @@ class ShareFragment :
     }
 
     private fun showSFTPgoToDialog() {
-        GoToDialog().show(childFragmentManager, "go to dialog")
+        if (isAdded && !childFragmentManager.isStateSaved) {
+            GoToDialog().show(childFragmentManager, "go to dialog")
+        }
     }
 
     private fun showSortMenu() {
+        if (!isAdded || childFragmentManager.isStateSaved) return
         SortDialog()
             .setTitle(R.string.sort)
             .setNegativeButton(R.string.cancel)
@@ -365,7 +368,7 @@ class ShareFragment :
     }
 
     private fun onCreateNewDirectory() {
-        if (isAdded) {
+        if (isAdded && !childFragmentManager.isStateSaved) {
             InputDialog()
                 .setTitle(R.string.create_new_folder)
                 .setMessage(R.string.type_new_folder_name)
@@ -377,11 +380,15 @@ class ShareFragment :
 
     override fun onPositive(tag: String?, input: String) {
         val currentRemote = remote ?: return
-        if (input.isBlank()) return
+        val trimmed = input.trim()
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeSingleName(trimmed)) {
+            hostContext?.let { Toasty.error(it, getString(R.string.error_invalid_name), Toast.LENGTH_SHORT, true).show() }
+            return
+        }
         val newDir = if (directoryObject.currentPath == "//${currentRemote.name}") {
-            input
+            trimmed
         } else {
-            "${directoryObject.currentPath}/$input"
+            "${directoryObject.currentPath}/$trimmed"
         }
         val pathWhenStarted = directoryObject.currentPath
         swipeRefreshLayout?.isRefreshing = true

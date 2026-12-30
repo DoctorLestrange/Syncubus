@@ -39,6 +39,7 @@ class OnboardingActivity : AppCompatActivity() {
 
         private const val SAVED_STORAGE_REQUESTED = "saved_storage_requested"
         private const val SAVED_NOTIF_REQUESTED = "saved_notif_requested"
+        private const val SAVED_NOTIF_DENIED = "saved_notif_denied"
 
         fun completedIntro(context: Context): Boolean {
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
@@ -105,6 +106,7 @@ class OnboardingActivity : AppCompatActivity() {
         if (savedInstanceState != null) {
             requestedStorageOnce = savedInstanceState.getBoolean(SAVED_STORAGE_REQUESTED, false)
             requestedNotifOnce = savedInstanceState.getBoolean(SAVED_NOTIF_REQUESTED, false)
+            notificationsDeniedOnce = savedInstanceState.getBoolean(SAVED_NOTIF_DENIED, false)
         }
 
         cbStorage = findViewById(R.id.onboarding_cb_storage)
@@ -158,6 +160,7 @@ class OnboardingActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean(SAVED_STORAGE_REQUESTED, requestedStorageOnce)
         outState.putBoolean(SAVED_NOTIF_REQUESTED, requestedNotifOnce)
+        outState.putBoolean(SAVED_NOTIF_DENIED, notificationsDeniedOnce)
     }
 
     private fun refreshStates() {

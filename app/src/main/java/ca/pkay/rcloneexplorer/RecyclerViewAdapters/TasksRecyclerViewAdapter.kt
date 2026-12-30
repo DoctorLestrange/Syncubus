@@ -167,6 +167,9 @@ class TasksRecyclerViewAdapter(
     private fun showFileMenu(anchor: View, task: Task) {
         val popupMenu = PopupMenu(context, anchor)
         popupMenu.menuInflater.inflate(R.menu.task_item_menu, popupMenu.menu)
+        popupMenu.menu.findItem(R.id.action_add_to_home_screen)?.isVisible =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                ShortcutManagerCompat.isRequestPinShortcutSupported(context)
         popupMenu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 R.id.action_start_task -> startTask(task)
@@ -233,15 +236,22 @@ class TasksRecyclerViewAdapter(
         }
 
         private fun createShortcut(c: Context, task: Task) {
+            if (!ShortcutManagerCompat.isRequestPinShortcutSupported(c)) return
             val intent = Intent(TASK_SYNC_ACTION, Uri.EMPTY, c, ShortcutServiceActivity::class.java).apply {
                 action = TASK_SYNC_ACTION
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TASK
                 putExtra(EXTRA_TASK_ID, task.id)
+                putExtra(
+                    ca.pkay.rcloneexplorer.Activities.ShortcutServiceActivity.EXTRA_SHORTCUT_TOKEN,
+                    ca.pkay.rcloneexplorer.Activities.ShortcutServiceActivity.getOrCreateShortcutToken(c)
+                )
             }
-            val id = "${task.title}${task.localPath}${task.remotePath}${task.direction}"
+            val shortLabel = task.title.ifBlank { task.remoteId }.ifBlank { "Task ${task.id}" }
+            val longLabel = task.remotePath.ifBlank { shortLabel }
+            val id = "${task.id}:${shortLabel}:${task.localPath}:${task.remotePath}:${task.direction}"
             val shortcut = ShortcutInfoCompat.Builder(c, id)
-                .setShortLabel(task.title)
-                .setLongLabel(task.remotePath)
+                .setShortLabel(shortLabel)
+                .setLongLabel(longLabel)
                 .setIcon(IconCompat.createWithResource(c, R.drawable.ic_twotone_rounded_cloud_sync_24))
                 .setIntent(intent)
                 .build()

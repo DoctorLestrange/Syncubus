@@ -180,6 +180,7 @@ class FileExplorerFragment : Fragment(),
     private var searchTextWatcher: TextWatcher? = null
     private var remoteSearchEngine: RemoteSearchEngine? = null
     private var searchRecursive = true
+    @Volatile
     private var searchGeneration = 0L
     private val recursiveSearchResults = ArrayList<FileItem>()
     private val recursiveParentPaths = HashMap<String, String>()
@@ -1113,11 +1114,13 @@ class FileExplorerFragment : Fragment(),
 
         recursiveSearchResults.clear()
         recursiveParentPaths.clear()
-        synchronized(pendingSearchMatches) {
+        val generation = synchronized(pendingSearchMatches) {
             pendingSearchMatches.clear()
+            ++searchGeneration
         }
         hasFlushedRecursiveBatch = false
-        val generation = ++searchGeneration
+        var hadRemoteError = false
+        var hadRemoteTimeout = false
         searchProgress?.visibility = View.VISIBLE
         searchStatusText?.setText(R.string.search_recursive_running)
 
@@ -1161,6 +1164,8 @@ class FileExplorerFragment : Fragment(),
                         }
                         flushPendingSearchMatches(generation)
                         searchProgress?.visibility = View.GONE
+                        if (outcome.timedOut) hadRemoteTimeout = true
+                        if (outcome.errorMessage != null) hadRemoteError = true
                         searchStatusText?.text = when {
                             outcome.timedOut -> getString(R.string.search_timed_out_partial, outcome.matchCount)
                             outcome.truncated -> getString(R.string.search_capped_results, outcome.matchCount)
@@ -1178,7 +1183,7 @@ class FileExplorerFragment : Fragment(),
                         }
                         flushPendingSearchMatches(generation)
                         searchProgress?.visibility = View.GONE
-                        if (isSearchMode && totalMatches == 0) {
+                        if (isSearchMode && totalMatches == 0 && !hadRemoteError && !hadRemoteTimeout) {
                             recyclerViewAdapter?.clearRelativeParentPaths()
                             recyclerViewAdapter?.newData(ArrayList())
                             searchStatusText?.setText(R.string.no_search_results)
@@ -1440,7 +1445,9 @@ class FileExplorerFragment : Fragment(),
         cancelRecursiveSearch()
         cancelFetchDirectory()
         val currentActivity = hostContext as? FragmentActivity
-        val activeFragment = currentActivity?.supportFragmentManager?.findFragmentById(R.id.flFragment)
+        val activeFragment = currentActivity?.supportFragmentManager?.fragments
+            ?.lastOrNull { it.id == R.id.flFragment && it.isAdded && !it.isHidden }
+            ?: currentActivity?.supportFragmentManager?.findFragmentById(R.id.flFragment)
         // Only clear shared Activity toolbar views if no replacement FileExplorerFragment is now active
         if (activeFragment == null || activeFragment === this || activeFragment !is FileExplorerFragment) {
             breadcrumbView?.clearCrumbs()
@@ -1884,7 +1891,10 @@ class FileExplorerFragment : Fragment(),
         when (tag) {
             "new dir" -> {
                 val trimmed = value.trim()
-                if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeSingleName(trimmed)) return
+                if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeSingleName(trimmed)) {
+                    context?.let { Toasty.error(it, getString(R.string.error_invalid_name), Toast.LENGTH_SHORT, true).show() }
+                    return
+                }
                 val newDir = if (dir.currentPath == "//$remoteName") trimmed else "${dir.currentPath}/$trimmed"
                 runMakeDirectoryTask(newDir)
             }
@@ -1894,6 +1904,7 @@ class FileExplorerFragment : Fragment(),
                 if (item.name == trimmed) return
                 val newFilePath = RemoteFileActions.buildRenameTargetPath(item.path, trimmed)
                 if (newFilePath == null) {
+                    context?.let { Toasty.error(it, getString(R.string.error_invalid_name), Toast.LENGTH_SHORT, true).show() }
                     renameItem = null
                     return
                 }

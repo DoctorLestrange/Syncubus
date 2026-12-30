@@ -33,7 +33,10 @@ class PermissionFragment : Fragment() {
             mPermissionManager.requestStorage(this.requireActivity())
         }
         binding.buttonNotifications.setOnClickListener {
-            startActivity(PermissionManager.getNotificationSettingsIntent(requireContext()))
+            ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity(
+                requireContext(),
+                PermissionManager.getNotificationSettingsIntent(requireContext())
+            )
         }
         binding.buttonBatteryOptimizations.setOnClickListener {
             mPermissionManager.requestBatteryOptimizationException()

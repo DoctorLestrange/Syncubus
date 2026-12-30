@@ -58,7 +58,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback {
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
             REQUEST_CODE_FP_LOCAL -> {
-                if (data != null) {
+                if (resultCode == RESULT_OK && data != null) {
                     localPath.setText(data.getStringExtra(FilePicker.FILE_PICKER_RESULT))
                 }
                 localPath.clearFocus()

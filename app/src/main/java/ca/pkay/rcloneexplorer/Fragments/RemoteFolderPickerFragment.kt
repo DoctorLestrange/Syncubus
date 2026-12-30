@@ -479,7 +479,10 @@ class RemoteFolderPickerFragment :
         val currentRemote = remote ?: return
         if (!::rclone.isInitialized) return
         val trimmed = input.trim()
-        if (trimmed.isEmpty() || trimmed == "." || trimmed == "..") return
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeSingleName(trimmed)) {
+            context?.let { Toasty.error(it, getString(R.string.error_invalid_name), Toast.LENGTH_SHORT, true).show() }
+            return
+        }
         val newDir = if (directoryObject.currentPath == "//${currentRemote.name}") {
             trimmed
         } else {

@@ -371,7 +371,13 @@ object RemoteFileActions {
                 val baseCanonical = requestDir.canonicalPath + File.separator
                 if (!fileLocationFile.canonicalPath.startsWith(baseCanonical)) {
                     requestDir.deleteRecursively()
-                    mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
+                    mainHandler.post {
+                        Dialogs.dismissSilently(loadingDialog)
+                        val activeCtx = hostContextProvider()
+                        if (activeCtx != null && isActive()) {
+                            Toasty.error(activeCtx, activeCtx.getString(R.string.error_invalid_name), Toast.LENGTH_SHORT, true).show()
+                        }
+                    }
                     return@execute
                 }
             } catch (_: IOException) {
@@ -385,6 +391,7 @@ object RemoteFileActions {
             processRef.set(p)
             if (cancelled.get()) {
                 p?.destroy()
+                requestDir.deleteRecursively()
                 mainHandler.post { Dialogs.dismissSilently(loadingDialog) }
                 return@execute
             }
@@ -477,6 +484,7 @@ object RemoteFileActions {
                         resolvedFile
                     )
                 } catch (e: IllegalArgumentException) {
+                    requestDir.deleteRecursively()
                     FLog.e(TAG, "FileProvider failed for %s", e, fileLocation)
                     Toasty.error(
                         activeCtx,
@@ -641,7 +649,7 @@ object RemoteFileActions {
                         }
                         if (response.isSuccessful) {
                             available = true
-                        } else if (response.code in 400..499) {
+                        } else if (response.code in 300..399 || response.code in 400..499) {
                             serveError = "HTTP ${response.code}"
                         }
                     }

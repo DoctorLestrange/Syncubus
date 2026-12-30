@@ -281,14 +281,22 @@ class FilePicker :
 
     override fun onPositive(tag: String?, input: String) {
         val trimmed = input.trim()
-        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeSingleName(trimmed)) return
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isSafeSingleName(trimmed)) {
+            Toasty.error(this, getString(R.string.error_invalid_name), Toast.LENGTH_SHORT, true).show()
+            return
+        }
         val newDir = File(current, trimmed)
-        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isPathInside(newDir, current)) return
+        if (!ca.pkay.rcloneexplorer.security.SecurityUtils.isPathInside(newDir, current)) {
+            Toasty.error(this, getString(R.string.error_invalid_name), Toast.LENGTH_SHORT, true).show()
+            return
+        }
         if (newDir.mkdir()) {
             fileList.clear()
             current.listFiles()?.let { fileList.addAll(it) }
             sortDirectory()
             filePickerAdapter.setNewData(fileList)
+        } else {
+            Toasty.error(this, getString(R.string.error_mkdir), Toast.LENGTH_SHORT, true).show()
         }
     }
 
@@ -326,6 +334,7 @@ class FilePicker :
         current.listFiles()?.let { fileList.addAll(it) }
         sortDirectory()
         filePickerAdapter.setNewData(fileList)
+        supportActionBar?.setTitle(R.string.file_picker_root_title)
         breadcrumbView.clearCrumbs()
         buildCrumbsFromCurrent()
     }
@@ -442,14 +451,18 @@ class FilePicker :
         if (destinationPickerType && storageDirectories.isNotEmpty()) {
             val internalStorage = storageDirectories[0]
             for (f in externalMediaDirs) {
-                if (f != null && !f.absolutePath.startsWith(internalStorage)) {
+                if (f != null && !f.absolutePath.startsWith(internalStorage) && !storageDirectories.contains(f.absolutePath)) {
                     storageDirectories.add(f.absolutePath)
                 }
             }
         }
 
         if (!destinationPickerType && !TextUtils.isEmpty(rawSecondaryStoragesStr)) {
-            storageDirectories.addAll(rawSecondaryStoragesStr!!.split(File.pathSeparator))
+            for (p in rawSecondaryStoragesStr!!.split(File.pathSeparator)) {
+                if (p.isNotBlank() && !storageDirectories.contains(p)) {
+                    storageDirectories.add(p)
+                }
+            }
         }
 
         for (directory in getExternalFilesDirs(null)) {

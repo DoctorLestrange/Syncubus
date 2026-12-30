@@ -99,8 +99,7 @@ class TriggerActivity : AppCompatActivity() {
 
         dbHandler = DatabaseHandler.getInstance(applicationContext)
         mTaskList = dbHandler.allTasks
-        isSaving = savedInstanceState?.getBoolean(SAVED_IS_SAVING, false) ?: false
-
+        isSaving = false
         val extras = intent.extras
         var loadedTrigger: Trigger? = null
         if (extras != null) {
@@ -236,7 +235,6 @@ class TriggerActivity : AppCompatActivity() {
         if (::mTrigger.isInitialized) {
             outState.putString(SAVED_TRIGGER_JSON, mTrigger.asJSON().toString())
         }
-        outState.putBoolean(SAVED_IS_SAVING, isSaving)
     }
 
     override fun onDestroy() {

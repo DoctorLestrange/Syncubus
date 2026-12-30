@@ -96,15 +96,21 @@ class PermissionManager(private var mContext: Context) {
 
     fun requestStorage(activity: Activity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-            intent.data = Uri.fromParts(
-                "package",
-                BuildConfig.APPLICATION_ID,
-                null
-            )
-            ActivityHelper.tryStartActivityForResult(activity, intent,
-                REQ_ALL_FILES_ACCESS
-            )
+            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                data = Uri.fromParts("package", BuildConfig.APPLICATION_ID, null)
+            }
+            try {
+                @Suppress("DEPRECATION")
+                activity.startActivityForResult(intent, REQ_ALL_FILES_ACCESS)
+            } catch (_: android.content.ActivityNotFoundException) {
+                val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                if (!ActivityHelper.tryStartActivityForResult(activity, fallback, REQ_ALL_FILES_ACCESS)) {
+                    val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", BuildConfig.APPLICATION_ID, null)
+                    }
+                    ActivityHelper.tryStartActivityForResult(activity, appDetails, REQ_ALL_FILES_ACCESS)
+                }
+            }
         } else {
             ActivityCompat.requestPermissions(activity,
                 arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
