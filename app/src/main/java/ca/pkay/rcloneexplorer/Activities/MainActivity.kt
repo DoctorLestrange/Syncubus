@@ -54,7 +54,6 @@ import ca.pkay.rcloneexplorer.util.SharedPreferencesUtil
 import ca.pkay.rcloneexplorer.util.ThemeEngine
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationBarView
-import com.google.android.material.transition.MaterialFadeThrough
 import com.google.android.material.transition.MaterialSharedAxis
 import de.felixnuesse.extract.updates.UpdateChecker
 import es.dmoral.toasty.Toasty
@@ -89,6 +88,10 @@ class MainActivity : AppCompatActivity(),
 
     private val fileExplorerFragmentTag = "ca.pkay.rcexplorer.MAIN_ACTIVITY_FILE_EXPLORER_TAG"
     private var navBar: NavigationBarView? = null
+    private var lastChromeState: Int = -1
+    private var searchButtonView: View? = null
+    private var searchBarView: View? = null
+    private var breadcrumbViewRef: View? = null
     private var navDivider: View? = null
     private var isPhoneBottomNav = false
     private var isProgrammaticNavSelection = false
@@ -132,6 +135,9 @@ class MainActivity : AppCompatActivity(),
         isPhoneBottomNav = bottomNav != null
         navBar = bottomNav ?: railNav
         navDivider = findViewById(R.id.bottom_nav_divider)
+        searchButtonView = findViewById(R.id.searchButton)
+        searchBarView = findViewById(R.id.search_bar)
+        breadcrumbViewRef = findViewById(R.id.breadcrumb_view)
         navBar?.setOnItemSelectedListener { item ->
             if (isProgrammaticNavSelection) return@setOnItemSelectedListener true
             when (item.itemId) {
@@ -151,7 +157,9 @@ class MainActivity : AppCompatActivity(),
 
         setupBackPressedCallback()
         supportFragmentManager.addOnBackStackChangedListener {
-            fragment = supportFragmentManager.findFragmentById(R.id.flFragment)
+            fragment = supportFragmentManager.fragments
+                .lastOrNull { it.id == R.id.flFragment && it.isAdded && !it.isHidden }
+                ?: supportFragmentManager.findFragmentById(R.id.flFragment)
             syncChromeForCurrentFragment()
         }
 
@@ -189,13 +197,17 @@ class MainActivity : AppCompatActivity(),
 
     fun openPermissionScreen() {
         if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return
+        val fm = supportFragmentManager
         val perm = PermissionFragment.newInstance()
-        perm.enterTransition = MaterialSharedAxis(MaterialSharedAxis.X, true).setDuration(220)
-        perm.returnTransition = MaterialSharedAxis(MaterialSharedAxis.X, false).setDuration(180)
+        perm.enterTransition = MaterialSharedAxis(MaterialSharedAxis.X, true).setDuration(120)
+        perm.returnTransition = MaterialSharedAxis(MaterialSharedAxis.X, false).setDuration(100)
+        val current = fragment
         fragment = perm
-        supportFragmentManager.beginTransaction()
-            .setReorderingAllowed(true)
-            .replace(R.id.flFragment, perm)
+        val tx = fm.beginTransaction().setReorderingAllowed(true)
+        if (current != null && current.isAdded && !current.isHidden) {
+            tx.hide(current)
+        }
+        tx.add(R.id.flFragment, perm, "subpage_permissions")
             .addToBackStack(null)
             .commitAllowingStateLoss()
         syncChromeForCurrentFragment()
@@ -205,51 +217,38 @@ class MainActivity : AppCompatActivity(),
         val current = fragment
         val inExplorer = current is FileExplorerFragment
         val inPermission = current is PermissionFragment
+        val newState = when {
+            inExplorer -> 1
+            inPermission -> 2
+            else -> 0
+        }
+        if (newState == lastChromeState) {
+            return
+        }
+        lastChromeState = newState
         val showSubpageBack = inExplorer || inPermission
         supportActionBar?.setDisplayHomeAsUpEnabled(showSubpageBack)
         if (!inExplorer) {
-            findViewById<View>(R.id.searchButton)?.visibility = View.GONE
-            findViewById<View>(R.id.search_bar)?.visibility = View.GONE
-            findViewById<View>(R.id.breadcrumb_view)?.visibility = View.GONE
+            searchButtonView?.visibility = View.GONE
+            searchBarView?.visibility = View.GONE
+            breadcrumbViewRef?.visibility = View.GONE
         }
-        setBottomNavVisible(!showSubpageBack, animate = animate && (navBar?.isLaidOut == true))
+        setBottomNavVisible(!showSubpageBack, animate = false)
         invalidateOptionsMenu()
     }
 
-    fun setBottomNavVisible(visible: Boolean, animate: Boolean = true) {
+    fun setBottomNavVisible(visible: Boolean, animate: Boolean = false) {
         if (!isPhoneBottomNav) return
         val bar = navBar ?: return
         val divider = navDivider
-        val fallbackPx = 80f * resources.displayMetrics.density
-        val targetTranslation = if (visible) 0f else (bar.height.takeIf { it > 0 }?.toFloat() ?: fallbackPx)
-        if (!animate) {
-            bar.animate().cancel()
-            bar.translationY = targetTranslation
-            bar.visibility = if (visible) View.VISIBLE else View.GONE
-            divider?.visibility = if (visible) View.VISIBLE else View.GONE
+        val targetVis = if (visible) View.VISIBLE else View.GONE
+        if (bar.visibility == targetVis && (divider == null || divider.visibility == targetVis)) {
             return
         }
-        if (visible) {
-            if (bar.visibility == View.VISIBLE && bar.translationY == 0f) return
-            bar.animate().cancel()
-            bar.visibility = View.VISIBLE
-            divider?.visibility = View.VISIBLE
-            bar.animate()
-                .translationY(0f)
-                .setDuration(200)
-                .start()
-        } else {
-            if (bar.visibility == View.GONE) return
-            bar.animate().cancel()
-            bar.animate()
-                .translationY(targetTranslation)
-                .setDuration(180)
-                .withEndAction {
-                    bar.visibility = View.GONE
-                    divider?.visibility = View.GONE
-                }
-                .start()
-        }
+        bar.animate().cancel()
+        bar.translationY = 0f
+        bar.visibility = targetVis
+        divider?.visibility = targetVis
     }
 
     private fun selectNavItem(tabKey: String) {
@@ -336,7 +335,9 @@ class MainActivity : AppCompatActivity(),
         } else if (rclone.isConfigEncrypted()) {
             askForConfigPassword()
         } else if (savedInstanceState != null) {
-            val restored = supportFragmentManager.findFragmentById(R.id.flFragment)
+            val restored = supportFragmentManager.fragments
+                .lastOrNull { it.id == R.id.flFragment && it.isAdded && !it.isHidden }
+                ?: supportFragmentManager.findFragmentById(R.id.flFragment)
             fragment = restored
             if (restored == null) {
                 startRemotesFragment()
@@ -444,14 +445,19 @@ class MainActivity : AppCompatActivity(),
             return
         }
         val explorerFragment = FileExplorerFragment.newInstance(remoteItem, targetPath, moveItem)
-        explorerFragment.enterTransition = MaterialSharedAxis(MaterialSharedAxis.X, true).setDuration(220)
-        explorerFragment.returnTransition = MaterialSharedAxis(MaterialSharedAxis.X, false).setDuration(180)
+        explorerFragment.enterTransition = MaterialSharedAxis(MaterialSharedAxis.X, true).setDuration(120)
+        explorerFragment.returnTransition = MaterialSharedAxis(MaterialSharedAxis.X, false).setDuration(100)
+        val prev = fragment
         fragment = explorerFragment
-        val tx = supportFragmentManager.beginTransaction()
-            .setReorderingAllowed(true)
-            .replace(R.id.flFragment, explorerFragment, fileExplorerFragmentTag)
+        val tx = supportFragmentManager.beginTransaction().setReorderingAllowed(true)
         if (addToBackStack) {
+            if (prev != null && prev.isAdded && !prev.isHidden) {
+                tx.hide(prev)
+            }
+            tx.add(R.id.flFragment, explorerFragment, fileExplorerFragmentTag)
             tx.addToBackStack(null)
+        } else {
+            tx.replace(R.id.flFragment, explorerFragment, fileExplorerFragmentTag)
         }
         tx.commitAllowingStateLoss()
         syncChromeForCurrentFragment()
@@ -643,22 +649,60 @@ class MainActivity : AppCompatActivity(),
         backgroundExecutor.shutdown()
     }
 
+    private fun tabTagFor(tabKey: String): String = when (tabKey) {
+        SharedPreferencesUtil.TAB_FAVORITES -> "tab_favorites"
+        SharedPreferencesUtil.TAB_AUTOMATION -> "tab_automation"
+        SharedPreferencesUtil.TAB_LOGS -> "tab_logs"
+        else -> "tab_remotes"
+    }
+
     fun switchToTab(tabKey: String) {
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return
         val normalized = SharedPreferencesUtil.normalizeTabKey(tabKey)
+        val fm = supportFragmentManager
+        val onSubpage = fragment is FileExplorerFragment || fragment is PermissionFragment
+        if (normalized == currentTabKey && !onSubpage && fm.findFragmentByTag(tabTagFor(normalized)) != null) {
+            return
+        }
         currentTabKey = normalized
         SharedPreferencesUtil.setLastOpenTab(this, normalized)
         selectNavItem(normalized)
-        val target: Fragment = when (normalized) {
-            SharedPreferencesUtil.TAB_FAVORITES -> FavoritesFragment.newInstance()
-            SharedPreferencesUtil.TAB_AUTOMATION -> AutomationFragment.newInstance()
-            SharedPreferencesUtil.TAB_LOGS -> LogFragment.newInstance()
-            else -> RemotesFragment.newInstance()
+
+        if (fm.backStackEntryCount > 0) {
+            fm.popBackStackImmediate(null, androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE)
         }
-        if (target !is RemotesFragment && target !is AutomationFragment) {
-            target.enterTransition = MaterialFadeThrough().setDuration(180)
-            target.exitTransition = MaterialFadeThrough().setDuration(140)
+
+        val targetTag = tabTagFor(normalized)
+        var target = fm.findFragmentByTag(targetTag)
+        val tx = fm.beginTransaction().setReorderingAllowed(true)
+
+        for (existing in fm.fragments) {
+            if (existing.id == R.id.flFragment && existing.tag != targetTag) {
+                if (existing.tag?.startsWith("tab_") == true) {
+                    if (!existing.isHidden) {
+                        tx.hide(existing)
+                    }
+                } else {
+                    tx.remove(existing)
+                }
+            }
         }
-        startFragment(target)
+
+        if (target == null) {
+            target = when (normalized) {
+                SharedPreferencesUtil.TAB_FAVORITES -> FavoritesFragment.newInstance()
+                SharedPreferencesUtil.TAB_AUTOMATION -> AutomationFragment.newInstance()
+                SharedPreferencesUtil.TAB_LOGS -> LogFragment.newInstance()
+                else -> RemotesFragment.newInstance()
+            }
+            tx.add(R.id.flFragment, target, targetTag)
+        } else if (target.isHidden) {
+            tx.show(target)
+        }
+
+        fragment = target
+        tx.commitAllowingStateLoss()
+        syncChromeForCurrentFragment()
     }
 
     fun startConfigExportFlow() {
@@ -700,11 +744,26 @@ class MainActivity : AppCompatActivity(),
     }
 
     fun startRemotesFragment() {
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return
+        val fm = supportFragmentManager
         currentTabKey = SharedPreferencesUtil.TAB_REMOTES
         SharedPreferencesUtil.setLastOpenTab(this, currentTabKey)
         selectNavItem(currentTabKey)
+        if (fm.backStackEntryCount > 0) {
+            fm.popBackStackImmediate(null, androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE)
+        }
         val remotesFragment = RemotesFragment.newInstance()
-        startFragment(remotesFragment)
+        val tx = fm.beginTransaction().setReorderingAllowed(true)
+        for (existing in fm.fragments) {
+            if (existing.id == R.id.flFragment) {
+                tx.remove(existing)
+            }
+        }
+        tx.add(R.id.flFragment, remotesFragment, tabTagFor(SharedPreferencesUtil.TAB_REMOTES))
+            .commitAllowingStateLoss()
+        fragment = remotesFragment
+        lastChromeState = -1
+        syncChromeForCurrentFragment()
     }
 
     private fun warnUserAboutOverwritingConfiguration() {
@@ -812,14 +871,19 @@ class MainActivity : AppCompatActivity(),
             return
         }
         val explorerFragment = FileExplorerFragment.newInstance(remote)
-        explorerFragment.enterTransition = MaterialSharedAxis(MaterialSharedAxis.X, true).setDuration(220)
-        explorerFragment.returnTransition = MaterialSharedAxis(MaterialSharedAxis.X, false).setDuration(180)
+        explorerFragment.enterTransition = MaterialSharedAxis(MaterialSharedAxis.X, true).setDuration(120)
+        explorerFragment.returnTransition = MaterialSharedAxis(MaterialSharedAxis.X, false).setDuration(100)
+        val prev = fragment
         fragment = explorerFragment
-        val transaction = supportFragmentManager.beginTransaction()
-            .setReorderingAllowed(true)
-            .replace(R.id.flFragment, explorerFragment, fileExplorerFragmentTag)
+        val transaction = supportFragmentManager.beginTransaction().setReorderingAllowed(true)
         if (addToBackStack) {
+            if (prev != null && prev.isAdded && !prev.isHidden) {
+                transaction.hide(prev)
+            }
+            transaction.add(R.id.flFragment, explorerFragment, fileExplorerFragmentTag)
             transaction.addToBackStack(null)
+        } else {
+            transaction.replace(R.id.flFragment, explorerFragment, fileExplorerFragmentTag)
         }
         transaction.commitAllowingStateLoss()
         syncChromeForCurrentFragment()

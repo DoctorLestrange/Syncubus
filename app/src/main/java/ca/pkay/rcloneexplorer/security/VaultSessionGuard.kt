@@ -83,7 +83,10 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
         if (pendingImmediateLock) {
             pendingImmediateLock = false
             backgroundedAtMs = 0L
-            VaultManager.lock(context, "autolock_immediate_resume")
+            VaultManager.markPendingLock()
+            timerExecutor.execute {
+                VaultManager.lock(context, "autolock_immediate_resume")
+            }
             return
         }
         if (VaultManager.isExternalFlowActive) {
@@ -98,7 +101,10 @@ class VaultSessionGuard(private val context: Context) : DefaultLifecycleObserver
         }
         val elapsed = SystemClock.elapsedRealtime() - backgroundedAtMs
         if (elapsed >= timeout) {
-            VaultManager.lock(context, "autolock_timeout_${elapsed}ms")
+            VaultManager.markPendingLock()
+            timerExecutor.execute {
+                VaultManager.lock(context, "autolock_timeout_${elapsed}ms")
+            }
         } else {
             FLog.d(TAG, "onStart: resuming unlocked (elapsed=%dms < timeout=%dms)", elapsed, timeout)
         }

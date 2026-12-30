@@ -4,7 +4,6 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?android:attr/colorBackground"
     tools:context="ca.pkay.rcloneexplorer.Activities.MainActivity">
 
     <com.google.android.material.appbar.AppBarLayout
@@ -87,7 +86,6 @@
             android:layout_marginStart="16dp"
             android:layout_marginEnd="16dp"
             android:layout_marginBottom="4dp"
-            android:animateLayoutChanges="true"
             android:scrollbars="none"
             android:visibility="gone" />
 
@@ -106,8 +104,7 @@
             <androidx.appcompat.widget.SearchView
                 android:id="@+id/search_view"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:animateLayoutChanges="true" />
+                android:layout_height="wrap_content" />
         </com.google.android.material.appbar.MaterialToolbar>
 
     </com.google.android.material.appbar.AppBarLayout>

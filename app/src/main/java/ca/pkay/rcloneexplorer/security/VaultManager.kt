@@ -78,6 +78,9 @@ object VaultManager {
     @Volatile
     private var isLocking: Boolean = false
 
+    @Volatile
+    private var pendingLock: Boolean = false
+
     private val kdfInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile
@@ -238,7 +241,12 @@ object VaultManager {
     fun isUnlocked(): Boolean = masterKey != null && !isLocking
 
     @JvmStatic
-    fun isLocked(context: Context): Boolean = isVaultEnabled(context) && !isUnlocked()
+    fun markPendingLock() {
+        pendingLock = true
+    }
+
+    @JvmStatic
+    fun isLocked(context: Context): Boolean = isVaultEnabled(context) && (pendingLock || !isUnlocked())
 
     @JvmStatic
     fun getRemainingBackoffSeconds(): Int {
@@ -796,6 +804,7 @@ object VaultManager {
             masterKey = null
             ca.pkay.rcloneexplorer.Rclone.invalidateConfigCache()
         } finally {
+            pendingLock = false
             isLocking = false
         }
     }

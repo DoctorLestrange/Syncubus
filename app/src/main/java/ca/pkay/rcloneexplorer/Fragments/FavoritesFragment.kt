@@ -43,7 +43,6 @@ import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.snackbar.Snackbar
-import com.google.android.material.transition.MaterialFadeThrough
 import es.dmoral.toasty.Toasty
 import java.util.concurrent.Executors
 
@@ -108,11 +107,11 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enterTransition = MaterialFadeThrough().setDuration(180)
-        exitTransition = MaterialFadeThrough().setDuration(140)
         @Suppress("DEPRECATION")
         setHasOptionsMenu(true)
-        activity?.setTitle(R.string.favorites)
+        if (!isHidden) {
+            activity?.setTitle(R.string.favorites)
+        }
 
         val ctx = context ?: return
         val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
@@ -182,8 +181,18 @@ class FavoritesFragment : Fragment(), OpenAsDialog.OnClickListener {
 
     override fun onResume() {
         super.onResume()
-        activity?.setTitle(R.string.favorites)
-        loadFavorites()
+        if (!isHidden) {
+            activity?.setTitle(R.string.favorites)
+            loadFavorites()
+        }
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (!hidden && view != null) {
+            activity?.setTitle(R.string.favorites)
+            loadFavorites()
+        }
     }
 
     @Deprecated("Deprecated in Java")

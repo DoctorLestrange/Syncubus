@@ -47,13 +47,17 @@ class TasksRecyclerViewAdapter(
         return ViewHolder(view)
     }
 
+    private val iconCache = HashMap<Int, android.graphics.drawable.Drawable?>()
+
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val selectedTask = tasks[position]
         holder.taskName.text = selectedTask.title
 
-        val remote = RemoteItem(selectedTask.remoteId, selectedTask.remoteType.toString())
         holder.taskIcon.setImageDrawable(
-            AppCompatResources.getDrawable(context, remote.getRemoteIcon(selectedTask.remoteType))
+            iconCache.getOrPut(selectedTask.remoteType) {
+                val remote = RemoteItem(selectedTask.remoteId, selectedTask.remoteType.toString())
+                AppCompatResources.getDrawable(context, remote.getRemoteIcon(selectedTask.remoteType))
+            }
         )
 
         val direction = selectedTask.direction

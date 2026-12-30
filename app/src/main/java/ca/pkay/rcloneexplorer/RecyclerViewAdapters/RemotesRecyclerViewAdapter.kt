@@ -43,6 +43,8 @@ class RemotesRecyclerViewAdapter(
         }
     }
 
+    private val iconCache = HashMap<Int, android.graphics.drawable.Drawable?>()
+
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         when (val row = rows[position]) {
             is Row.Header -> {
@@ -55,7 +57,9 @@ class RemotesRecyclerViewAdapter(
                 h.remoteName = item.name
                 h.tvName.text = item.displayName
                 h.tvType.text = item.typeReadable
-                h.ivIcon.setImageDrawable(AppCompatResources.getDrawable(ctx, item.remoteIcon))
+                h.ivIcon.setImageDrawable(iconCache.getOrPut(item.remoteIcon) {
+                    AppCompatResources.getDrawable(ctx, item.remoteIcon)
+                })
                 h.pinIcon.visibility = if (isEffectivelyPinned(item)) View.VISIBLE else View.GONE
 
                 h.options.setOnClickListener {
@@ -74,14 +78,41 @@ class RemotesRecyclerViewAdapter(
     }
 
     fun newData(data: List<RemoteItem>) {
-        rows = buildRows(data)
-        notifyDataSetChanged()
+        val next = buildRows(data)
+        val old = rows
+        val diff = androidx.recyclerview.widget.DiffUtil.calculateDiff(object : androidx.recyclerview.widget.DiffUtil.Callback() {
+            override fun getOldListSize(): Int = old.size
+            override fun getNewListSize(): Int = next.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                val a = old[oldItemPosition]
+                val b = next[newItemPosition]
+                return when {
+                    a is Row.Header && b is Row.Header -> a.titleRes == b.titleRes
+                    a is Row.Remote && b is Row.Remote -> a.item.name == b.item.name
+                    else -> false
+                }
+            }
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                val a = old[oldItemPosition]
+                val b = next[newItemPosition]
+                return when {
+                    a is Row.Header && b is Row.Header -> a.titleRes == b.titleRes
+                    a is Row.Remote && b is Row.Remote ->
+                        a.item.displayName == b.item.displayName &&
+                            a.item.typeReadable == b.item.typeReadable &&
+                            a.item.remoteIcon == b.item.remoteIcon &&
+                            isEffectivelyPinned(a.item) == isEffectivelyPinned(b.item)
+                    else -> false
+                }
+            }
+        })
+        rows = next
+        diff.dispatchUpdatesTo(this)
     }
 
     fun removeItem(remoteItem: RemoteItem) {
         val remaining = rows.mapNotNull { (it as? Row.Remote)?.item }.filter { it.name != remoteItem.name }
-        rows = buildRows(remaining)
-        notifyDataSetChanged()
+        newData(remaining)
     }
 
     override fun getItemCount(): Int = rows.size

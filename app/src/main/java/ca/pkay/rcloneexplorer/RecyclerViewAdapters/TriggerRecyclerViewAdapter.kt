@@ -81,13 +81,24 @@ class TriggerRecyclerViewAdapter(
         }
     }
 
+    private var cachedEnabledIcon: android.graphics.drawable.Drawable? = null
+    private var cachedDisabledIcon: android.graphics.drawable.Drawable? = null
+
     private fun updateStatusIcon(trigger: Trigger, button: ImageButton) {
-        val iconRes = if (trigger.isEnabled) {
-            R.drawable.ic_twotone_check_circle_24
+        val drawable = if (trigger.isEnabled) {
+            cachedEnabledIcon ?: ResourcesCompat.getDrawable(
+                context.resources,
+                R.drawable.ic_twotone_check_circle_24,
+                context.theme
+            ).also { cachedEnabledIcon = it }
         } else {
-            R.drawable.ic_twotone_cancel_24
+            cachedDisabledIcon ?: ResourcesCompat.getDrawable(
+                context.resources,
+                R.drawable.ic_twotone_cancel_24,
+                context.theme
+            ).also { cachedDisabledIcon = it }
         }
-        button.setImageDrawable(ResourcesCompat.getDrawable(context.resources, iconRes, null))
+        button.setImageDrawable(drawable)
     }
 
     private fun setIconListener(trigger: Trigger, button: ImageButton) {

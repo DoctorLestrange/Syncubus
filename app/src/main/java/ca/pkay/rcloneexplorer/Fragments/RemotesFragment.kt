@@ -37,7 +37,6 @@ import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FavoritesRepository
 import ca.pkay.rcloneexplorer.util.PermissionManager
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
-import com.google.android.material.transition.MaterialFadeThrough
 import java.util.concurrent.Executors
 
 class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsClick {
@@ -57,8 +56,6 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enterTransition = MaterialFadeThrough().setDuration(180)
-        exitTransition = MaterialFadeThrough().setDuration(140)
         val ctx = context ?: return
         @Suppress("DEPRECATION")
         setHasOptionsMenu(true)
@@ -89,9 +86,9 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
         view.findViewById<View>(R.id.remotes_permissions_action)?.setOnClickListener {
             (activity as? MainActivity)?.openPermissionScreen()
         }
-        updatePermissionsBanner(ctx)
 
         val recyclerView = view.findViewById<RecyclerView>(R.id.remotes_list)
+        recyclerView.setHasFixedSize(true)
         recyclerView.itemAnimator = DefaultItemAnimator()
         recyclerView.layoutManager = LinearLayoutManager(ctx)
         val adapter = RemotesRecyclerViewAdapter(remotes, remoteClickListener, this)
@@ -139,8 +136,18 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
 
     override fun onResume() {
         super.onResume()
-        activity?.setTitle(R.string.remotes)
-        context?.let { updatePermissionsBanner(it) }
+        if (!isHidden) {
+            activity?.setTitle(R.string.remotes)
+            context?.let { updatePermissionsBanner(it) }
+        }
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (!hidden) {
+            activity?.setTitle(R.string.remotes)
+            context?.let { updatePermissionsBanner(it) }
+        }
     }
 
     override fun onDestroyView() {

@@ -10,7 +10,6 @@ import androidx.viewpager2.widget.ViewPager2
 import ca.pkay.rcloneexplorer.R
 import com.google.android.material.tabs.TabLayout
 import com.google.android.material.tabs.TabLayoutMediator
-import com.google.android.material.transition.MaterialFadeThrough
 
 /**
  * Container tab combining Tasks and Triggers under a Material 3 TabLayout + ViewPager2.
@@ -19,12 +18,6 @@ class AutomationFragment : Fragment() {
 
     private var viewPager: ViewPager2? = null
     private var tabMediator: TabLayoutMediator? = null
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enterTransition = MaterialFadeThrough().setDuration(180)
-        exitTransition = MaterialFadeThrough().setDuration(140)
-    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -61,7 +54,16 @@ class AutomationFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        activity?.setTitle(R.string.automation)
+        if (!isHidden) {
+            activity?.setTitle(R.string.automation)
+        }
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (!hidden) {
+            activity?.setTitle(R.string.automation)
+        }
     }
 
     fun selectTab(index: Int) {

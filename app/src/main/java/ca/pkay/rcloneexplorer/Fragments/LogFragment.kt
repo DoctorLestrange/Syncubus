@@ -14,7 +14,6 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.LogRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.util.SyncLog
 import com.google.android.material.chip.ChipGroup
-import com.google.android.material.transition.MaterialFadeThrough
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
@@ -28,8 +27,6 @@ class LogFragment : Fragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enterTransition = MaterialFadeThrough().setDuration(180)
-        exitTransition = MaterialFadeThrough().setDuration(140)
         @Suppress("DEPRECATION")
         setHasOptionsMenu(false)
     }
@@ -63,8 +60,18 @@ class LogFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        activity?.setTitle(R.string.logFragment)
-        loadLogsAsync()
+        if (!isHidden) {
+            activity?.setTitle(R.string.logFragment)
+            loadLogsAsync()
+        }
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (!hidden && view != null) {
+            activity?.setTitle(R.string.logFragment)
+            loadLogsAsync()
+        }
     }
 
     override fun onDestroyView() {
@@ -93,7 +100,7 @@ class LogFragment : Fragment() {
             FILTER_INFO -> allEntries.filter { it.optInt(SyncLog.TYPE, SyncLog.TYPE_INFO) != SyncLog.TYPE_ERROR }
             else -> allEntries
         }
-        adapter?.setList(ArrayList(filtered))
+        adapter?.setList(filtered)
         emptyState?.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
     }
 
